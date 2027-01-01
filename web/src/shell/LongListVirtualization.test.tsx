@@ -1,12 +1,17 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useFocusReturn } from '@/components/overlay/useFocusReturn';
 import type { EditorBlock, TaskSection, TreeListResult } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { readRawStylesheet } from '@/test/stylesheets';
+import { readRawStylesheet, readStylesheet } from '@/test/stylesheets';
 import { AllPagesView } from '@/views/AllPagesView';
+import { useJournalRichBlocks } from '@/views/journalRichBlocks';
 import { TasksView } from '@/views/TasksView';
 import { BlockOutliner } from './BlockOutliner';
 import { GlobalReplaceModal } from './GlobalReplaceModal';
+import { ImageEmbed } from './MediaEmbedTiles';
+import { useVirtualList, type VirtualSegment } from './useVirtualList';
 
 function makeScrollViewport(height = 600) {
   const scroller = document.createElement('div');
@@ -405,5 +410,296 @@ describe('Long list virtualization & WebKitGTK perf optimizations', () => {
       useAppStore.setState({ taskSections: makeTaskSections(400) });
     });
     expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('skips React re-renders and getBoundingClientRect reads during in-buffer scrolling in useVirtualList', async () => {
+    const scroller = makeScrollViewport(600);
+    let renderCount = 0;
+    let lastSegments: VirtualSegment[] | null = null;
+    let lastStart = 0;
+    let lastEnd = 0;
+    let jumpTo: ((index: number) => void) | null = null;
+
+    function VirtualHarness() {
+      renderCount += 1;
+      const listRef = useRef<HTMLDivElement>(null);
+      const virt = useVirtualList(listRef, {
+        count: 500,
+        getKey: (i) => `blk-${i}`,
+        estimatedItemHeight: 36,
+        overscan: 14,
+        threshold: 200,
+      });
+      lastSegments = virt.segments;
+      lastStart = virt.startIndex;
+      lastEnd = virt.endIndex;
+      jumpTo = virt.scrollToIndex;
+      return (
+        <div ref={listRef}>
+          {virt.segments.map((seg) =>
+            seg.kind === 'spacer' ? (
+              <div key={seg.key} className="virtual-spacer" style={{ height: seg.height }} />
+            ) : (
+              Array.from({ length: seg.end - seg.start }, (_, offset) => {
+                const idx = seg.start + offset;
+                return (
+                  <div key={`blk-${idx}`} data-virtual-index={idx}>
+                    Wiersz {idx} — ąćęłńóśźż
+                  </div>
+                );
+              })
+            ),
+          )}
+        </div>
+      );
+    }
+
+    render(<VirtualHarness />, { container: scroller });
+
+    // Start at scrollTop = 2000 so both top and bottom overscan margins are active.
+    await act(async () => {
+      scroller.scrollTop = 2000;
+      fireEvent.scroll(scroller);
+    });
+    expect(lastStart).toBeGreaterThan(0);
+    expect(lastEnd).toBeGreaterThan(lastStart);
+
+    const rendersBefore = renderCount;
+    const segmentsBefore = lastSegments;
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+
+    // Small wheel ticks inside the overscan hysteresis band must perform zero layout reads
+    // and zero React re-renders, keeping `segments` referentially identical.
+    for (const nextTop of [2036, 2072, 2108, 2144, 2180]) {
+      await act(async () => {
+        scroller.scrollTop = nextTop;
+        fireEvent.scroll(scroller);
+      });
+    }
+
+    expect(renderCount).toBe(rendersBefore);
+    expect(rectSpy).not.toHaveBeenCalled();
+    expect(lastSegments).toBe(segmentsBefore);
+
+    // Crossing the hysteresis boundary advances the mounted window cleanly.
+    await act(async () => {
+      scroller.scrollTop = 9000;
+      fireEvent.scroll(scroller);
+    });
+    expect(renderCount).toBeGreaterThan(rendersBefore);
+    expect(lastStart).toBeGreaterThan(200);
+    expect(scroller.querySelector('[data-virtual-index="250"]')).not.toBeNull();
+
+    // Direct jump via scrollToIndex mounts the target immediately.
+    await act(async () => {
+      jumpTo?.(450);
+    });
+    expect(scroller.querySelector('[data-virtual-index="450"]')).not.toBeNull();
+  });
+
+  it('keeps desktop journal and outliner blocks free of per-row WebKit RenderLayer triggers while preserving editing, drag, and mobile positioning', () => {
+    const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const desktopRulesFor = (sheet: string, exactSelector: string): string => {
+      const plain = stripComments(readStylesheet(sheet));
+      // Strip `@media (max-width: 600px) { ... }` blocks when auditing desktop base rules.
+      let desktop = '';
+      for (let i = 0; i < plain.length; ) {
+        const mediaIdx = plain.indexOf('@media', i);
+        if (mediaIdx < 0) {
+          desktop += plain.slice(i);
+          break;
+        }
+        desktop += plain.slice(i, mediaIdx);
+        const open = plain.indexOf('{', mediaIdx);
+        if (open < 0) break;
+        const header = plain.slice(mediaIdx, open);
+        let depth = 0;
+        let end = open;
+        for (; end < plain.length; end += 1) {
+          if (plain[end] === '{') depth += 1;
+          else if (plain[end] === '}') {
+            depth -= 1;
+            if (depth === 0) break;
+          }
+        }
+        if (!/max-width:\s*600px/.test(header)) {
+          desktop += plain.slice(mediaIdx, end + 1);
+        }
+        i = end + 1;
+      }
+      const blocks: string[] = [];
+      const re = /([^{}]+)\{([^{}]*)\}/g;
+      for (let m = re.exec(desktop); m !== null; m = re.exec(desktop)) {
+        const selectors = m[1]!
+          .split(',')
+          .map((s) => s.trim().replace(/\s+/g, ' '))
+          .filter(Boolean);
+        if (selectors.includes(exactSelector)) {
+          blocks.push(m[2]!);
+        }
+      }
+      return blocks.join(';\n');
+    };
+
+    const appSheets = ['app.css', 'editor-outliner.css', 'nocny2-clean.css'] as const;
+    const allDesktopRules = (selector: string) =>
+      appSheets.map((s) => desktopRulesFor(s, selector)).join(';\n');
+
+    // None of these repeated per-day / per-block desktop selectors may create a RenderLayer at rest.
+    const noPositionOrOpacity = [
+      '.journal-day',
+      '.journal-day + .journal-day::before',
+      '.block-list',
+      '.block-body',
+      '.block-body--indented::before',
+      '.block-fold-btn',
+      '.block-actions-btn',
+      '.block-comment-badge',
+      '.inline-link-anchor',
+      '.block-bullet--ghost',
+      '.block-append-trigger__text',
+      '.inline-link.wiki-link--unresolved',
+      '.inline-block-id',
+    ];
+    for (const sel of noPositionOrOpacity) {
+      const decl = allDesktopRules(sel);
+      expect(decl, `${sel} must not set position on desktop`).not.toMatch(
+        /\bposition\s*:\s*(?:relative|absolute|fixed|sticky)\b/,
+      );
+      expect(decl, `${sel} must not set fractional opacity on desktop`).not.toMatch(
+        /\bopacity\s*:\s*0(?:\.\d+)?\b/,
+      );
+    }
+
+    // Intentional stateful exceptions stay intact:
+    expect(desktopRulesFor('app.css', '.block-body--editing')).toMatch(/\bposition\s*:\s*relative\b/);
+    expect(desktopRulesFor('app.css', '.block-body--editing')).toMatch(
+      /\bbackground-color\s*:/,
+    );
+    expect(desktopRulesFor('app.css', '.block-body--editing')).not.toMatch(
+      /(?:^|[;\s])background\s*:/,
+    );
+    expect(desktopRulesFor('editor-outliner.css', '.block-outliner--dragging .block-list')).toMatch(
+      /\bposition\s*:\s*relative\b/,
+    );
+    // `.block-actions-btn` stays hidden from hit-testing and `domItems.isShown()` via visibility
+    // and reveals on `:focus` so Escape focus return keeps it visible.
+    expect(desktopRulesFor('editor-outliner.css', '.block-actions-btn')).toMatch(
+      /\bvisibility\s*:\s*hidden\b/,
+    );
+    expect(desktopRulesFor('editor-outliner.css', '.block-actions-btn:focus')).toMatch(
+      /\bvisibility\s*:\s*visible\b/,
+    );
+    // Hairlines use static-flow `::before` rather than `background-image` so `layoutProbe`
+    // contrast checks remain active across all journal days and indented blocks.
+    expect(desktopRulesFor('app.css', '.journal-day + .journal-day')).not.toMatch(
+      /\bbackground-image\s*:/,
+    );
+    expect(desktopRulesFor('app.css', '.block-body--indented')).not.toMatch(
+      /\bbackground-image\s*:/,
+    );
+
+    // Mobile shell & narrow viewport still restore absolute positioning for 44px touch targets.
+    const outlinerRaw = stripComments(readRawStylesheet('editor-outliner.css'));
+    const mobileRaw = stripComments(readRawStylesheet('android-mobile.css'));
+    expect(outlinerRaw).toMatch(
+      /:root\[data-mobile-shell='true'\]\s+\.block-body\s*\{[^}]*position:\s*relative/,
+    );
+    expect(outlinerRaw).toMatch(/@media\s*\(max-width:\s*600px\)\s*\{[\s\S]*?\.block-body\s*\{[^}]*position:\s*relative/);
+    expect(mobileRaw).toMatch(
+      /:root\[data-mobile-shell='true'\]\s+\.block-fold-btn\s*\{[^}]*position:\s*absolute/,
+    );
+  });
+
+  it('keeps useJournalRichBlocks result referentially stable when days have no rich blocks', async () => {
+    const fetchRichBlocks = vi.fn(async () => null);
+    let renderCount = 0;
+    const days = [
+      { pageId: 'journals/2026-12-28.md', blocks: makeBlocks(3) },
+      { pageId: 'journals/2026-12-27.md', blocks: makeBlocks(3) },
+    ];
+
+    function RichHarness() {
+      renderCount += 1;
+      useJournalRichBlocks(days, fetchRichBlocks);
+      return null;
+    }
+
+    await act(async () => {
+      render(<RichHarness />);
+      await Promise.resolve();
+    });
+
+    // Empty rich-blocks resolution must not replace `{}` with a new `{}` and force an extra render.
+    expect(fetchRichBlocks).not.toHaveBeenCalled();
+    expect(renderCount).toBe(1);
+  });
+
+  it('sets decoding="async" and loading="lazy" on embedded note images', () => {
+    render(
+      <ImageEmbed
+        index={0}
+        src="https://example.com/zdjecie-zazolc.png"
+        alt="Zażółć gęślą jaźń"
+      />,
+    );
+    const img = document.querySelector('img');
+    expect(img).not.toBeNull();
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('decoding', 'async');
+  });
+
+  it('restores focus to a visibility:hidden hover-revealed trigger when :focus makes it visible', () => {
+    function FocusHarness({ open }: { open: boolean }) {
+      const surfaceRef = useRef<HTMLDivElement>(null);
+      useFocusReturn(open, surfaceRef);
+      return (
+        <div className="block-row">
+          <button type="button" className="block-actions-btn" data-testid="trigger-btn">
+            Akcje
+          </button>
+          {open ? (
+            <div ref={surfaceRef} role="menu">
+              <button type="button" data-testid="menu-item">
+                Pozycja
+              </button>
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    const { rerender, getByTestId } = render(<FocusHarness open={false} />);
+    const trigger = getByTestId('trigger-btn');
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    rerender(<FocusHarness open={true} />);
+    const menuItem = getByTestId('menu-item');
+    menuItem.focus();
+    expect(document.activeElement).toBe(menuItem);
+
+    // Simulate WebKitGTK refusing `.focus()` while computed visibility is `hidden`,
+    // and CSS `:focus` revealing the button once it receives focus.
+    const nativeFocus = HTMLElement.prototype.focus;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(
+      (el) =>
+        ({
+          visibility:
+            el === trigger &&
+            trigger.style.visibility !== 'visible' &&
+            document.activeElement !== trigger
+              ? 'hidden'
+              : 'visible',
+        }) as CSSStyleDeclaration,
+    );
+    vi.spyOn(trigger, 'focus').mockImplementation(function (this: HTMLElement, opts?: FocusOptions) {
+      if (window.getComputedStyle(this).visibility === 'hidden') return;
+      nativeFocus.call(this, opts);
+    });
+
+    rerender(<FocusHarness open={false} />);
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.style.visibility).toBe('');
   });
 });

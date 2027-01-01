@@ -355,6 +355,7 @@ export function ImageEmbed({
           height={liveWidth !== undefined && liveWidth !== width ? undefined : height}
           className="met-img__el ofm-embed__img"
           loading="lazy"
+          decoding="async"
           referrerPolicy={isWebImage ? 'no-referrer' : undefined}
           onError={() => setFailedSrc(src)}
           onLoad={() => setFailedSrc(null)}
@@ -654,7 +655,7 @@ export function PdfEmbedTile({
         }}
       >
         {previewUrl ? (
-          <img src={previewUrl} alt={name} className="met-img__el" loading="lazy" />
+          <img src={previewUrl} alt={name} className="met-img__el" loading="lazy" decoding="async" />
         ) : (
           <FileText size={28} aria-hidden="true" />
         )}

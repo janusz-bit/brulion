@@ -81,6 +81,25 @@ function restoreFocusToTarget(target: Element, row: HTMLElement | null): boolean
   if (control && (control === target || !row || row.contains(control))) {
     control.focus();
     if (document.activeElement === control) return true;
+    // A hover/focus-revealed control (e.g. `.block-actions-btn`, hidden via `visibility: hidden`
+    // at rest so desktop rows avoid per-block WebKit RenderLayers) cannot take focus while hidden,
+    // even though `:focus` / `:focus-within` keeps it visible once focused. Reveal briefly only if
+    // its focused CSS state keeps it visible after removing the inline override.
+    if (typeof window !== 'undefined' && window.getComputedStyle(control).visibility === 'hidden') {
+      const prevVisibility = control.style.visibility;
+      control.style.visibility = 'visible';
+      control.focus();
+      control.style.visibility = prevVisibility;
+      if (
+        document.activeElement === control &&
+        window.getComputedStyle(control).visibility !== 'hidden'
+      ) {
+        return true;
+      }
+      if (document.activeElement === control) {
+        control.blur();
+      }
+    }
   }
   return focusRow(row, target);
 }

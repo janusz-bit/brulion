@@ -1,8 +1,8 @@
 import { AlarmClock, Bell, Check, ImagePlus, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BrulionIcon, Button, EmptyState, Modal } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { normalizeRpcError, type MarginTick } from '@/rpc';
+import { normalizeRpcError, type JournalDay, type MarginTick, type PageRichBlocksResult } from '@/rpc';
 import { resolveNoteAssetUrl } from '@/shell/assetUrls';
 import { BlockOutliner, type BlockOutlinerImageHandle } from '@/shell/BlockOutliner';
 import { collectLightboxGallery, ImageLightbox, type LightboxImageItem } from '@/shell/OfmBlocks';
@@ -142,6 +142,176 @@ function resolveMissedReminderLine(item: { id: string; line?: number }): number 
   return 0;
 }
 
+interface JournalDaySectionProps {
+  day: JournalDay;
+  todayIso: string | undefined;
+  compact: boolean;
+  editorSourceMode: boolean;
+  richBlocks: PageRichBlocksResult | null;
+  todayLabel: string;
+  yesterdayLabel: string;
+  openAsPageLabel: string;
+  insertImageLabel: string;
+  encLockedTitle: string;
+  onOpenDayAsPage: (pageId: string) => void;
+  onOpenLinkedTitle: (title: string, originHeading: string, originPageId: string) => void;
+  onClickTag: (tag: string) => void;
+  onOpenImage: (src: string, alt: string, imgVaultPath?: string) => void;
+  resolveAssetUrl: (target: string) => string | null;
+  onClickTick: (tick: MarginTick) => void;
+  onOpenImagePicker: (pageId: string) => void;
+  onDayImageHandleChange: (pageId: string, handle: BlockOutlinerImageHandle | null) => void;
+}
+
+const JournalDaySection = memo(function JournalDaySection({
+  day,
+  todayIso,
+  compact,
+  editorSourceMode,
+  richBlocks,
+  todayLabel,
+  yesterdayLabel,
+  openAsPageLabel,
+  insertImageLabel,
+  encLockedTitle,
+  onOpenDayAsPage,
+  onOpenLinkedTitle,
+  onClickTag,
+  onOpenImage,
+  resolveAssetUrl,
+  onClickTick,
+  onOpenImagePicker,
+  onDayImageHandleChange,
+}: JournalDaySectionProps) {
+  const { weekday, dateText } = splitDayHeading(day.heading);
+  const isYesterday = !day.isToday && isYesterdayIso(day.date, todayIso);
+  const relative = day.isToday ? todayLabel : isYesterday ? yesterdayLabel : '';
+  const eyebrow = [relative, weekday].filter(Boolean).join(' · ');
+
+  const handleOpenLink = useCallback(
+    (title: string) => onOpenLinkedTitle(title, day.heading, day.pageId),
+    [onOpenLinkedTitle, day.heading, day.pageId],
+  );
+  const handleImageHandleChange = useCallback(
+    (handle: BlockOutlinerImageHandle | null) => onDayImageHandleChange(day.pageId, handle),
+    [onDayImageHandleChange, day.pageId],
+  );
+
+  return (
+    <section
+      className={`journal-day${day.isToday ? ' journal-day--today' : ''}`}
+      aria-label={day.heading}
+      data-testid={day.isToday ? 'journal-day-today' : `journal-day-${day.date}`}
+      data-focus-scope="day"
+    >
+      <div className="journal-day__head">
+        {compact ? (
+          <div className="journal-day__mobile-row">
+            <div className="journal-day__mobile-titles">
+              {eyebrow ? (
+                <div
+                  className={`journal-day__eyebrow ${day.isToday ? 'journal-day__eyebrow--today' : ''}`.trim()}
+                >
+                  {eyebrow}
+                </div>
+              ) : null}
+              <h1 className="day-heading">
+                <button
+                  type="button"
+                  className="day-heading__link"
+                  onClick={() => onOpenDayAsPage(day.pageId)}
+                >
+                  {dateText}
+                </button>
+              </h1>
+            </div>
+            <button
+              type="button"
+              className="journal-day__open-btn"
+              aria-label={openAsPageLabel}
+              title={openAsPageLabel}
+              onClick={() => onOpenDayAsPage(day.pageId)}
+            >
+              <BrulionIcon name="external-link" size={16} />
+            </button>
+          </div>
+        ) : (
+          <div className="journal-day__title-row">
+            <h1 className="day-heading">
+              <button
+                type="button"
+                className="day-heading__link"
+                onClick={() => onOpenDayAsPage(day.pageId)}
+              >
+                {day.heading}
+              </button>
+            </h1>
+            {relative ? (
+              <span
+                className={`journal-day__badge${day.isToday ? ' journal-day__badge--today' : ''}`}
+              >
+                {relative}
+              </span>
+            ) : null}
+            {editorSourceMode || day.encrypted ? null : (
+              <Button
+                type="button"
+                variant="icon"
+                size="sm"
+                className="journal-day__open"
+                aria-label={insertImageLabel}
+                title={insertImageLabel}
+                data-testid={
+                  day.isToday
+                    ? 'journal-today-insert-image-btn'
+                    : `journal-day-${day.date}-insert-image-btn`
+                }
+                icon={<ImagePlus size={14} />}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onOpenImagePicker(day.pageId)}
+              />
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="journal-day__open"
+              icon={<BrulionIcon name="external-link" size={14} />}
+              onClick={() => onOpenDayAsPage(day.pageId)}
+            >
+              {openAsPageLabel}
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {day.encrypted ? (
+        // Its text is on its page only, behind the password: "Open as page" is above.
+        <EmptyState className="journal-day__encrypted" message={encLockedTitle} />
+      ) : editorSourceMode ? (
+        <JournalDaySource
+          pageId={day.pageId}
+          heading={day.heading}
+          revision={day.blocks.map((b) => `${b.id}:${b.text}`).join('\n')}
+        />
+      ) : (
+        <BlockOutliner
+          pageId={day.pageId}
+          pageTitle={day.heading}
+          blocks={day.blocks}
+          richBlocks={richBlocks}
+          onOpenLink={handleOpenLink}
+          onClickTag={onClickTag}
+          onOpenImage={onOpenImage}
+          resolveAssetUrl={resolveAssetUrl}
+          onClickTick={onClickTick}
+          onImageHandleChange={handleImageHandleChange}
+        />
+      )}
+    </section>
+  );
+});
+
 export function JournalView({ compact = false, focusMode = false }: JournalViewProps) {
   const { t, tp } = useI18n();
   const vaultPath = useAppStore((s) => s.vaultPath);
@@ -162,8 +332,11 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
   // The picture last clicked: tells two embeds of one file apart when the gallery opens.
   const clickedImageRef = useRef<Element | null>(null);
   const dayImageHandlesRef = useRef<Map<string, BlockOutlinerImageHandle>>(new Map());
-  const resolveAssetUrl = (target: string): string | null =>
-    resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated });
+  const resolveAssetUrl = useCallback(
+    (target: string): string | null =>
+      resolveNoteAssetUrl(target, vaultPath, attachments, { attachmentsHydrated }),
+    [vaultPath, attachments, attachmentsHydrated],
+  );
   const openPage = useAppStore((s) => s.openPage);
   const openJournalDay = useAppStore((s) => s.openJournalDay);
   const captureToToday = useAppStore((s) => s.captureToToday);
@@ -411,33 +584,74 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
     });
   };
 
-  const openLinkedTitle = (title: string, originHeading: string, originPageId: string) => {
-    void followLink(title, {
-      fromPageId: originPageId,
-      origin: {
-        title: originHeading,
-        target: { destination: 'journal', pageId: originPageId },
-        fromLink: true,
-      },
-    });
-  };
+  const openLinkedTitle = useCallback(
+    (title: string, originHeading: string, originPageId: string) => {
+      void followLink(title, {
+        fromPageId: originPageId,
+        origin: {
+          title: originHeading,
+          target: { destination: 'journal', pageId: originPageId },
+          fromLink: true,
+        },
+      });
+    },
+    [followLink],
+  );
 
-  const openDayAsPage = (pageId: string) => {
-    void openPage(pageId, {
-      title: t('navJournal'),
-      target: { destination: 'journal' },
-    });
-  };
+  const openDayAsPage = useCallback(
+    (pageId: string) => {
+      void openPage(pageId, {
+        title: t('navJournal'),
+        target: { destination: 'journal' },
+      });
+    },
+    [openPage, t],
+  );
 
-  const handleTickClick = (tick: MarginTick) => {
-    if (tick.kind === 'overdue') {
-      void navigate({ destination: 'tasks' });
-    } else if (tick.kind === 'reminder') {
-      void navigate({ destination: 'calendar' });
-    } else if (tick.kind === 'agent') {
-      void navigate({ destination: 'agents', threadId: tick.targetId });
-    }
-  };
+  const handleTickClick = useCallback(
+    (tick: MarginTick) => {
+      if (tick.kind === 'overdue') {
+        void navigate({ destination: 'tasks' });
+      } else if (tick.kind === 'reminder') {
+        void navigate({ destination: 'calendar' });
+      } else if (tick.kind === 'agent') {
+        void navigate({ destination: 'agents', threadId: tick.targetId });
+      }
+    },
+    [navigate],
+  );
+
+  const handleClickTag = useCallback(
+    (tag: string) => {
+      void navigate({ destination: 'tags', tag });
+    },
+    [navigate],
+  );
+
+  const handleOpenImage = useCallback((src: string, alt: string, imgVaultPath?: string) => {
+    setLightbox(
+      collectLightboxGallery(
+        streamRef.current,
+        { src, alt, ...(imgVaultPath ? { vaultPath: imgVaultPath } : {}) },
+        clickedImageRef.current,
+      ),
+    );
+  }, []);
+
+  const handleOpenImagePicker = useCallback((pageId: string) => {
+    dayImageHandlesRef.current.get(pageId)?.openImagePicker();
+  }, []);
+
+  const handleDayImageHandleChange = useCallback(
+    (pageId: string, handle: BlockOutlinerImageHandle | null) => {
+      if (handle) {
+        dayImageHandlesRef.current.set(pageId, handle);
+      } else {
+        dayImageHandlesRef.current.delete(pageId);
+      }
+    },
+    [],
+  );
 
   const visibleMissed = (journalDayContext?.missedReminders ?? []).filter(
     (m) => !dismissedMissedIds.has(m.id),
@@ -628,145 +842,29 @@ export function JournalView({ compact = false, focusMode = false }: JournalViewP
         </button>
       </div>
 
-      {days.map((day) => {
-        const { weekday, dateText } = splitDayHeading(day.heading);
-        const isYesterday = !day.isToday && isYesterdayIso(day.date, todayIso);
-        const relative = day.isToday
-          ? t('todayLabel')
-          : isYesterday
-            ? t('yesterdayLabel')
-            : '';
-        const eyebrow = [relative, weekday].filter(Boolean).join(' · ');
-
-        return (
-          <section
-            key={day.date}
-            className={`journal-day${day.isToday ? ' journal-day--today' : ''}`}
-            aria-label={day.heading}
-            data-testid={day.isToday ? 'journal-day-today' : `journal-day-${day.date}`}
-            data-focus-scope="day"
-          >
-            <div className="journal-day__head">
-              {compact ? (
-                <div className="journal-day__mobile-row">
-                  <div className="journal-day__mobile-titles">
-                    {eyebrow ? (
-                      <div
-                        className={`journal-day__eyebrow ${day.isToday ? 'journal-day__eyebrow--today' : ''}`.trim()}
-                      >
-                        {eyebrow}
-                      </div>
-                    ) : null}
-                    <h1 className="day-heading">
-                      <button
-                        type="button"
-                        className="day-heading__link"
-                        onClick={() => openDayAsPage(day.pageId)}
-                      >
-                        {dateText}
-                      </button>
-                    </h1>
-                  </div>
-                  <button
-                    type="button"
-                    className="journal-day__open-btn"
-                    aria-label={t('openAsPage')}
-                    title={t('openAsPage')}
-                    onClick={() => openDayAsPage(day.pageId)}
-                  >
-                    <BrulionIcon name="external-link" size={16} />
-                  </button>
-                </div>
-              ) : (
-                <div className="journal-day__title-row">
-                  <h1 className="day-heading">
-                    <button
-                      type="button"
-                      className="day-heading__link"
-                      onClick={() => openDayAsPage(day.pageId)}
-                    >
-                      {day.heading}
-                    </button>
-                  </h1>
-                  {relative ? (
-                    <span
-                      className={`journal-day__badge${day.isToday ? ' journal-day__badge--today' : ''}`}
-                    >
-                      {relative}
-                    </span>
-                  ) : null}
-                  {editorSourceMode || day.encrypted ? null : (
-                    <Button
-                      type="button"
-                      variant="icon"
-                      size="sm"
-                      className="journal-day__open"
-                      aria-label={t('editorInsertImageBtn')}
-                      title={t('editorInsertImageBtn')}
-                      data-testid={
-                        day.isToday
-                          ? 'journal-today-insert-image-btn'
-                          : `journal-day-${day.date}-insert-image-btn`
-                      }
-                      icon={<ImagePlus size={14} />}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => dayImageHandlesRef.current.get(day.pageId)?.openImagePicker()}
-                    />
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="journal-day__open"
-                    icon={<BrulionIcon name="external-link" size={14} />}
-                    onClick={() => openDayAsPage(day.pageId)}
-                  >
-                    {t('openAsPage')}
-                  </Button>
-                </div>
-              )}
-            </div>
-
-            {day.encrypted ? (
-              // Its text is on its page only, behind the password: "Open as page" is above.
-              <EmptyState className="journal-day__encrypted" message={t('encLockedTitle')} />
-            ) : editorSourceMode ? (
-              <JournalDaySource
-                pageId={day.pageId}
-                heading={day.heading}
-                revision={day.blocks.map((b) => `${b.id}:${b.text}`).join('\n')}
-              />
-            ) : (
-              <BlockOutliner
-                pageId={day.pageId}
-                pageTitle={day.heading}
-                blocks={day.blocks}
-                richBlocks={dayRichBlocks[day.pageId] ?? null}
-                onOpenLink={(title) => openLinkedTitle(title, day.heading, day.pageId)}
-                onClickTag={(tag) => void navigate({ destination: 'tags', tag })}
-                onOpenImage={(src, alt, imgVaultPath) =>
-                  setLightbox(
-                    collectLightboxGallery(
-                      streamRef.current,
-                      { src, alt, ...(imgVaultPath ? { vaultPath: imgVaultPath } : {}) },
-                      clickedImageRef.current,
-                    ),
-                  )
-                }
-                resolveAssetUrl={resolveAssetUrl}
-                onClickTick={handleTickClick}
-                onImageHandleChange={(handle) => {
-                  if (handle) {
-                    dayImageHandlesRef.current.set(day.pageId, handle);
-                  } else {
-                    dayImageHandlesRef.current.delete(day.pageId);
-                  }
-                }}
-              />
-            )}
-          </section>
-        );
-      })}
+      {days.map((day) => (
+        <JournalDaySection
+          key={day.date}
+          day={day}
+          todayIso={todayIso}
+          compact={compact}
+          editorSourceMode={editorSourceMode}
+          richBlocks={dayRichBlocks[day.pageId] ?? null}
+          todayLabel={t('todayLabel')}
+          yesterdayLabel={t('yesterdayLabel')}
+          openAsPageLabel={t('openAsPage')}
+          insertImageLabel={t('editorInsertImageBtn')}
+          encLockedTitle={t('encLockedTitle')}
+          onOpenDayAsPage={openDayAsPage}
+          onOpenLinkedTitle={openLinkedTitle}
+          onClickTag={handleClickTag}
+          onOpenImage={handleOpenImage}
+          resolveAssetUrl={resolveAssetUrl}
+          onClickTick={handleTickClick}
+          onOpenImagePicker={handleOpenImagePicker}
+          onDayImageHandleChange={handleDayImageHandleChange}
+        />
+      ))}
 
       {lightbox ? (
         <ImageLightbox

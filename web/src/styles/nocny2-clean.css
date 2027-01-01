@@ -61,11 +61,11 @@
 
 /* Soft subtle background tint on active/editing block without red/coral margin bar */
 :root[data-borderless-sheet='true'] .block-body {
-  transition: background var(--brulion-duration-fast) var(--brulion-ease-enter);
+  transition: background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
 :root[data-borderless-sheet='true'] .block-body--editing {
-  background: var(--brulion-bg-sunken);
+  background-color: var(--brulion-bg-sunken);
   border-radius: var(--brulion-radius-sm);
   border-left: none;
 }
@@ -214,7 +214,6 @@
    ========================================================================== */
 
 .inline-link-anchor {
-  position: relative;
   display: inline;
 }
 
@@ -337,21 +336,20 @@
   margin-left: 6px;
   padding: 0 5px;
   border-radius: var(--brulion-radius-xs);
-  background: var(--brulion-bg-sunken);
-  color: var(--brulion-fg-faint);
+  background: color-mix(in srgb, var(--brulion-bg-sunken) 72%, transparent);
+  color: color-mix(in srgb, var(--brulion-fg-faint) 72%, transparent);
   font-family: var(--brulion-font-mono);
   font-size: var(--brulion-text-margin);
   line-height: 1.3;
   vertical-align: baseline;
-  opacity: 0.72;
   cursor: default;
   transition:
-    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
+    background-color var(--brulion-duration-fast) var(--brulion-ease-enter),
     color var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
 .inline-block-id:hover {
-  opacity: 1;
+  background: var(--brulion-bg-sunken);
   color: var(--brulion-fg-muted);
 }
 

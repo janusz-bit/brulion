@@ -800,7 +800,7 @@
 
 :root[data-borderless-sheet='true'] .note-canvas--mobile .block-body--editing {
   position: relative;
-  background: transparent;
+  background-color: transparent;
   box-shadow: none;
   border-radius: var(--brulion-radius-sm);
 }
@@ -2797,9 +2797,19 @@ input[type='search']::-webkit-search-decoration {
   padding-top: calc((var(--brulion-touch-target) - 26px) / 2);
 }
 
+:root[data-mobile-shell='true'] .block-body--indented::before {
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  bottom: 2px;
+  margin: 0;
+}
+
 :root[data-mobile-shell='true'] .block-fold-btn {
+  position: absolute;
   left: -14px;
   top: calc(3px + (24px - var(--brulion-touch-target)) / 2);
+  margin: 0;
   width: var(--brulion-touch-target);
   height: var(--brulion-touch-target);
 }

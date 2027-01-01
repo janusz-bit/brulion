@@ -193,11 +193,14 @@ test('no scrollbar of the page is painted over an open menu', async (t) => {
     await x11.warpPointer(origin.x + right - 200, origin.y + 500);
     // The strip at the sheet's right edge, where its scrollbar is.
     const strip = () => x11.captureRootRect(origin.x + right - 16, origin.y + 60, 14, 400);
-    // The page may still glide after the wheel, and a scroll closes a menu: then once more.
+    // The page may still glide after the wheel, and a scroll closes a menu: then once more without
+    // restarting the wheel glide while the overlay scrollbar is already visible.
     await until(async () => {
-      await x11.wheelDown(1);
-      await app.idle();
-      if (longestVerticalLine(await strip()) < 60) return false;
+      if (longestVerticalLine(await strip()) < 60) {
+        await x11.wheelDown(1);
+        await app.idle();
+        if (longestVerticalLine(await strip()) < 60) return false;
+      }
       await app.click({ x: Math.round(right - 150), y: 500 }, { button: 'right' });
       await app.idle();
       return app.exists({ objectName: 'block-menu' });

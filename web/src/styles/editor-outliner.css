@@ -6,10 +6,13 @@
 /* ── Shared geometry & floating primitives ─────────────────────────────────── */
 
 .block-list {
-  position: relative;
   --eo-gutter: 108px;
   --eo-indent: 24px;
   --eo-body-pad: 22px;
+}
+
+.block-outliner--dragging .block-list {
+  position: relative;
 }
 
 .note-canvas--mobile .block-list {
@@ -271,11 +274,7 @@
   outline-offset: 2px;
 }
 
-.block-body {
-  position: relative;
-}
-
-/* Reserve space for the absolute block menu trigger so it never overlaps InlineRichBlock actions ("Edit source"). */
+/* Reserve space for the block menu trigger so it never overlaps InlineRichBlock actions ("Edit source"). */
 .block-body--has-rich {
   padding-right: 32px;
 }
@@ -285,11 +284,10 @@
 }
 
 .block-actions-btn {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+  flex-shrink: 0;
   width: 24px;
   height: 24px;
+  margin: -1px -30px -4px -2px;
   padding: 0;
   border: none;
   border-radius: var(--brulion-radius-sm);
@@ -299,17 +297,19 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0;
+  visibility: hidden;
   transition:
-    opacity var(--brulion-duration-instant),
     background var(--brulion-duration-instant),
     color var(--brulion-duration-instant);
 }
 
 .block-row:hover .block-actions-btn,
 .block-row:focus-within .block-actions-btn,
+.block-row[data-focused='true'] .block-actions-btn,
+.block-actions-btn:focus,
+.block-actions-btn:focus-visible,
 .block-actions-btn[aria-expanded='true'] {
-  opacity: 1;
+  visibility: visible;
 }
 
 .block-actions-btn:hover {
@@ -426,7 +426,7 @@
 }
 
 .block-row--selected .block-body {
-  background: var(--brulion-bg-selected);
+  background-color: var(--brulion-bg-selected);
   border-radius: 0;
 }
 
@@ -448,7 +448,7 @@
 }
 
 .block-row--selected.block-row--vim-visual .block-body {
-  background: var(--brulion-selection);
+  background-color: var(--brulion-selection);
 }
 
 .block-row--vim-cursor .block-body {
@@ -1959,19 +1959,26 @@
   display: none;
 }
 
+:root[data-mobile-shell='true'] .block-body {
+  position: relative;
+}
+
 :root[data-mobile-shell='true'] .block-actions-btn {
   display: none;
   position: absolute;
   right: 0;
   top: 2px;
+  margin: 0;
   width: var(--brulion-touch-target);
   height: var(--brulion-touch-target);
+  visibility: visible;
   opacity: 0;
 }
 
 :root[data-mobile-shell='true'] .block-row[data-focused='true'] .block-actions-btn,
 :root[data-mobile-shell='true'] .block-actions-btn[aria-expanded='true'] {
   display: inline-flex;
+  visibility: visible;
   opacity: 1;
 }
 
@@ -1991,6 +1998,10 @@
 }
 
 @media (max-width: 600px) {
+  .block-body {
+    position: relative;
+  }
+
   .block-body--has-rich {
     padding-right: 0;
   }
@@ -2000,8 +2011,10 @@
     position: absolute;
     right: 0;
     top: 2px;
+    margin: 0;
     width: var(--brulion-touch-target);
     height: var(--brulion-touch-target);
+    visibility: visible;
     opacity: 0;
   }
 
@@ -2009,6 +2022,7 @@
   .block-actions-btn:focus-visible,
   .block-actions-btn[aria-expanded='true'] {
     display: inline-flex;
+    visibility: visible;
     opacity: 1;
   }
 
@@ -2178,21 +2192,18 @@
 /* ── Wiki-links to pages that do not exist yet ────────────────────────────── */
 
 .inline-link.wiki-link--unresolved {
-  color: var(--brulion-link-missing, var(--brulion-fg-muted));
+  color: color-mix(in srgb, var(--brulion-link-missing, var(--brulion-fg-muted)) 85%, transparent);
   text-decoration: none;
   border-bottom: 1px dashed var(--brulion-border-strong, var(--brulion-border));
-  opacity: 0.85;
   transition:
     color var(--brulion-duration-instant),
-    border-color var(--brulion-duration-instant),
-    opacity var(--brulion-duration-instant);
+    border-color var(--brulion-duration-instant);
 }
 
 .inline-link.wiki-link--unresolved:hover,
 .inline-link.wiki-link--unresolved:focus-visible {
   color: var(--brulion-fg);
   border-bottom-color: var(--brulion-link);
-  opacity: 1;
 }
 
 /* ------------------------------------------------------------------------------------------ */

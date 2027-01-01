@@ -243,6 +243,7 @@ export function WebLinkPreviewCard({
               src={safeThumbSrc}
               alt=""
               loading="lazy"
+              decoding="async"
             />
           </div>
         ) : null}
