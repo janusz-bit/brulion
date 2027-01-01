@@ -53,7 +53,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import pkg from '../../package.json';
-import { Badge, Button, Chip, EmptyState, SegmentedControl } from '@/components';
+import { Badge, Button, Chip, EmptyState, Field, SegmentedControl } from '@/components';
 import { SUPPORTED_LANGUAGES, type TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
 import { useLatestWins } from '@/utils/latestWins';
@@ -367,6 +367,14 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const setAppLockModalOpen = useAppStore((s) => s.setAppLockModalOpen);
   const setShortcutsOpen = useAppStore((s) => s.setShortcutsOpen);
 
+  const desktopSettings = useAppStore((s) => s.desktopSettings);
+  const loadDesktopSettings = useAppStore((s) => s.loadDesktopSettings);
+  const saveDesktopSettings = useAppStore((s) => s.saveDesktopSettings);
+  const [bloodPathDraft, setBloodPathDraft] = useState(
+    () => desktopSettings?.bloodToolchainPath ?? '',
+  );
+  const [bloodPathSaving, setBloodPathSaving] = useState(false);
+
   const [extSourceModal, setExtSourceModal] = useState<{
     id: string;
     name: string;
@@ -377,6 +385,35 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
   const [extSourceError, setExtSourceError] = useState<string | null>(null);
   const [extSourceSaving, setExtSourceSaving] = useState(false);
   const [confirmRestoreExtId, setConfirmRestoreExtId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBloodPathDraft(desktopSettings?.bloodToolchainPath ?? '');
+  }, [desktopSettings?.bloodToolchainPath]);
+
+  const handleSaveBloodToolchainPath = useCallback(
+    async (nextPath: string) => {
+      setBloodPathSaving(true);
+      try {
+        const trimmed = nextPath.trim();
+        await saveDesktopSettings({ bloodToolchainPath: trimmed });
+        setBloodPathDraft(trimmed);
+        pushToast({
+          id: `blood-toolchain-saved-${Date.now()}`,
+          message: t('settingsBloodToolchainSaved'),
+          tone: 'success',
+        });
+      } catch (err) {
+        pushToast({
+          id: `blood-toolchain-err-${Date.now()}`,
+          message: normalizeRpcError(err).message,
+          tone: 'danger',
+        });
+      } finally {
+        setBloodPathSaving(false);
+      }
+    },
+    [pushToast, saveDesktopSettings, t],
+  );
 
   const handleOpenExtSource = useCallback(
     async (id: string, fallbackName: string, builtIn: boolean, customized: boolean) => {
@@ -7790,6 +7827,59 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                 )
               }
             />
+            {desktopNative ? (
+              <>
+                <div className="sheet-divider" />
+                <div
+                  className="sheet-row settings-row--stack-mobile"
+                  data-testid="settings-blood-toolchain-row"
+                >
+                  <Field
+                    label={t('settingsBloodToolchainTitle')}
+                    hint={t('settingsBloodToolchainDesc')}
+                    className="sp-ext__body"
+                  >
+                    {(control) => (
+                      <input
+                        {...control}
+                        type="text"
+                        value={bloodPathDraft}
+                        placeholder={t('settingsBloodToolchainPlaceholder')}
+                        data-testid="settings-blood-toolchain-input"
+                        onFocus={() => {
+                          if (!desktopSettings) void loadDesktopSettings();
+                        }}
+                        onChange={(e) => setBloodPathDraft(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  <div className="sp-ext__actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={bloodPathSaving}
+                      data-testid="settings-blood-toolchain-save"
+                      onClick={() => void handleSaveBloodToolchainPath(bloodPathDraft)}
+                    >
+                      {t('settingsBloodToolchainSave')}
+                    </Button>
+                    {bloodPathDraft.trim().length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={bloodPathSaving}
+                        data-testid="settings-blood-toolchain-clear"
+                        onClick={() => void handleSaveBloodToolchainPath('')}
+                      >
+                        {t('settingsBloodToolchainClear')}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </>
+            ) : null}
             <div className="sheet-divider" />
 
             {extensions.map((ext) => {

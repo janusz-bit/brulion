@@ -12,6 +12,8 @@ export const EXTENSION_TIMERS_EVENT = 'brulion://extension-timers';
 
 export const EXTENSION_NOTIFY_EVENT = 'brulion://extension-notify';
 
+export const EPHEMERAL_PLUGIN_APPROVAL_EVENT = 'brulion://ephemeral-plugin-approval';
+
 export interface ExtRunningTimerDto {
   id: string;
   extensionId: string;
@@ -55,7 +57,7 @@ export interface ExtNotificationEventDto {
   deliveredOs: boolean;
 }
 
-// Wave 10: Live Sandboxed Luau Extensions VM, ViewTree & Exercise Catalog DTOs
+// Wave 10 / Plugin Kernel: Live Sandboxed WASM Extensions VM, ViewTree & Exercise Catalog DTOs
 export interface ExtensionCommandRefDto {
   id: string;
   label: string;
@@ -64,6 +66,54 @@ export interface ExtensionCommandRefDto {
 export interface ExtensionViewRefDto {
   id: string;
   title: string;
+}
+
+export interface PendingEphemeralApprovalDto {
+  id: string;
+  title: string;
+  who: string;
+  sha256: string;
+  byteLen: number;
+  sourceLang: string;
+  abiVersion: number;
+  permissions: string[];
+  declaredCaps: string[];
+  commands: ExtensionCommandRefDto[];
+  views: ExtensionViewRefDto[];
+  contributions: string[];
+  decorators: string[];
+  toolsetIds: string[];
+  seamKeys: string[];
+  middleware: string[];
+  createdAt?: string;
+}
+
+export interface EphemeralApproveResultDto {
+  ok: boolean;
+  outcome: 'ok' | 'changed' | 'not_found' | 'error';
+  id: string;
+  sha256?: string;
+  generation?: number;
+  message?: string;
+  error?: string;
+}
+
+export interface EphemeralExportResultDto {
+  ok: boolean;
+  path: string;
+  sha256: string;
+  requiresApproval: boolean;
+  error?: string;
+}
+
+export interface BloodToolchainStatusDto {
+  available: boolean;
+  platform: string;
+  bloodPath?: string;
+  bloodVersion?: string;
+  wasmLdPath?: string;
+  errorCode?: string;
+  error?: string;
 }
 
 export interface ExtensionRuntimeDto {
@@ -81,6 +131,14 @@ export interface ExtensionRuntimeDto {
   reactionsStopped?: string;
   /** Loaded for this run of the app (`brulion-cli app load`): who sent it. */
   live?: string;
+  /** Session-only ephemeral plugin (clears on app restart or notebook switch). */
+  ephemeral?: boolean;
+  /** Active generation number inside the Plugin Kernel. */
+  generation?: number;
+  /** Negotiated WASM ABI version (1 or 2). */
+  abiVersion?: number;
+  /** Source language declared by the manifest (e.g. `blood`, `rust`). */
+  sourceLang?: string;
 }
 
 export interface ExtVmListDto {
@@ -88,6 +146,7 @@ export interface ExtVmListDto {
   vmVersion: string;
   extensions: ExtensionRuntimeDto[];
   activeVaultPath: string | null;
+  pendingEphemeral?: PendingEphemeralApprovalDto[];
 }
 
 export interface ExtTimerDto {
@@ -586,6 +645,85 @@ export function subscribeExtensionNotify(
   };
 }
 
+function normalizeStringArray(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function normalizePendingEphemeralApproval(raw: unknown): PendingEphemeralApprovalDto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+  if (!id) return null;
+  return {
+    id,
+    title: typeof obj.title === 'string' && obj.title.trim().length > 0 ? obj.title : id,
+    who: typeof obj.who === 'string' ? obj.who : '',
+    sha256: typeof obj.sha256 === 'string' ? obj.sha256 : '',
+    byteLen: typeof obj.byteLen === 'number' && Number.isFinite(obj.byteLen) ? obj.byteLen : 0,
+    sourceLang: typeof obj.sourceLang === 'string' ? obj.sourceLang : 'wasm',
+    abiVersion:
+      typeof obj.abiVersion === 'number' && Number.isFinite(obj.abiVersion) ? obj.abiVersion : 2,
+    permissions: normalizeStringArray(obj.permissions),
+    declaredCaps: normalizeStringArray(obj.declaredCaps),
+    commands: Array.isArray(obj.commands)
+      ? obj.commands
+          .filter((c): c is ExtensionCommandRefDto => Boolean(c && typeof (c as Record<string, unknown>).id === 'string'))
+          .map((c) => ({
+            id: c.id,
+            label: typeof c.label === 'string' && c.label.length > 0 ? c.label : c.id,
+          }))
+      : [],
+    views: Array.isArray(obj.views)
+      ? obj.views
+          .filter((v): v is ExtensionViewRefDto => Boolean(v && typeof (v as Record<string, unknown>).id === 'string'))
+          .map((v) => ({
+            id: v.id,
+            title: typeof v.title === 'string' && v.title.length > 0 ? v.title : v.id,
+          }))
+      : [],
+    contributions: normalizeStringArray(obj.contributions),
+    decorators: normalizeStringArray(obj.decorators),
+    toolsetIds: normalizeStringArray(obj.toolsetIds),
+    seamKeys: normalizeStringArray(obj.seamKeys),
+    middleware: normalizeStringArray(obj.middleware),
+    ...(typeof obj.createdAt === 'string' && obj.createdAt.length > 0
+      ? { createdAt: obj.createdAt }
+      : {}),
+  };
+}
+
+/** Subscribes to privileged ephemeral session plugin approval requests (`brulion://ephemeral-plugin-approval`). */
+export function subscribeEphemeralPluginApproval(
+  onPending: (pending: PendingEphemeralApprovalDto) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  listen<Partial<PendingEphemeralApprovalDto>>(EPHEMERAL_PLUGIN_APPROVAL_EVENT, (event) => {
+    if (disposed) return;
+    const normalized = normalizePendingEphemeralApproval(event.payload);
+    if (normalized) {
+      onPending(normalized);
+    }
+  }).then(
+    (fn) => {
+      if (disposed) safeUnlisten(fn);
+      else unlisten = fn;
+    },
+    (error: unknown) => {
+      void diagLogEvent(
+        'app',
+        'warning',
+        `cannot listen to ${EPHEMERAL_PLUGIN_APPROVAL_EVENT}: ${String(error)}`,
+      );
+    },
+  );
+  return () => {
+    disposed = true;
+    safeUnlisten(unlisten);
+  };
+}
+
 export async function extVmList(locale?: string): Promise<ExtVmListDto> {
   if (!isTauriRuntime()) {
     return { ...DEFAULT_EXT_VM_LIST, extensions: [] };
@@ -596,49 +734,74 @@ export async function extVmList(locale?: string): Promise<ExtVmListDto> {
       args.locale = locale.trim();
     }
     const res = await invokeTyped('ext_vm_list', args);
-    const extensions: ExtensionRuntimeDto[] = Array.isArray(res?.extensions)
-      ? res.extensions
+    const rawList = res as (typeof res & { pendingEphemeral?: unknown[] }) | null | undefined;
+    const extensions: ExtensionRuntimeDto[] = Array.isArray(rawList?.extensions)
+      ? rawList.extensions
           .filter((ext) => Boolean(ext && typeof ext.id === 'string'))
-          .map((ext) => ({
-            id: ext.id,
-            name: typeof ext.name === 'string' ? ext.name : ext.id,
-            description: typeof ext.description === 'string' ? ext.description : '',
-            builtin: Boolean(ext.builtin),
-            enabled: ext.enabled !== false,
-            permissions: Array.isArray(ext.permissions)
-              ? ext.permissions.filter((p): p is string => typeof p === 'string')
-              : [],
-            ...(typeof ext.path === 'string' && ext.path.length > 0 ? { path: ext.path } : {}),
-            commands: Array.isArray(ext.commands)
-              ? ext.commands
-                  .filter((c): c is ExtensionCommandRefDto => Boolean(c && typeof c.id === 'string'))
-                  .map((c) => ({
-                    id: c.id,
-                    label: typeof c.label === 'string' && c.label.length > 0 ? c.label : c.id,
-                  }))
-              : [],
-            views: Array.isArray(ext.views)
-              ? ext.views
-                  .filter((v): v is ExtensionViewRefDto => Boolean(v && typeof v.id === 'string'))
-                  .map((v) => ({
-                    id: v.id,
-                    title: typeof v.title === 'string' && v.title.length > 0 ? v.title : v.id,
-                  }))
-              : [],
-            errors: Array.isArray(ext.errors)
-              ? ext.errors.filter((e): e is string => typeof e === 'string')
-              : [],
-            ...(typeof ext.reactionsStopped === 'string'
-              ? { reactionsStopped: ext.reactionsStopped }
-              : {}),
-            ...(typeof ext.live === 'string' ? { live: ext.live } : {}),
-          }))
+          .map((ext) => {
+            const extra = ext as typeof ext & {
+              ephemeral?: unknown;
+              generation?: unknown;
+              abiVersion?: unknown;
+              sourceLang?: unknown;
+            };
+            return {
+              id: ext.id,
+              name: typeof ext.name === 'string' ? ext.name : ext.id,
+              description: typeof ext.description === 'string' ? ext.description : '',
+              builtin: Boolean(ext.builtin),
+              enabled: ext.enabled !== false,
+              permissions: Array.isArray(ext.permissions)
+                ? ext.permissions.filter((p): p is string => typeof p === 'string')
+                : [],
+              ...(typeof ext.path === 'string' && ext.path.length > 0 ? { path: ext.path } : {}),
+              commands: Array.isArray(ext.commands)
+                ? ext.commands
+                    .filter((c): c is ExtensionCommandRefDto => Boolean(c && typeof c.id === 'string'))
+                    .map((c) => ({
+                      id: c.id,
+                      label: typeof c.label === 'string' && c.label.length > 0 ? c.label : c.id,
+                    }))
+                : [],
+              views: Array.isArray(ext.views)
+                ? ext.views
+                    .filter((v): v is ExtensionViewRefDto => Boolean(v && typeof v.id === 'string'))
+                    .map((v) => ({
+                      id: v.id,
+                      title: typeof v.title === 'string' && v.title.length > 0 ? v.title : v.id,
+                    }))
+                : [],
+              errors: Array.isArray(ext.errors)
+                ? ext.errors.filter((e): e is string => typeof e === 'string')
+                : [],
+              ...(typeof ext.reactionsStopped === 'string'
+                ? { reactionsStopped: ext.reactionsStopped }
+                : {}),
+              ...(typeof ext.live === 'string' ? { live: ext.live } : {}),
+              ...(typeof extra.ephemeral === 'boolean' ? { ephemeral: extra.ephemeral } : {}),
+              ...(typeof extra.generation === 'number' && Number.isFinite(extra.generation)
+                ? { generation: extra.generation }
+                : {}),
+              ...(typeof extra.abiVersion === 'number' && Number.isFinite(extra.abiVersion)
+                ? { abiVersion: extra.abiVersion }
+                : {}),
+              ...(typeof extra.sourceLang === 'string' && extra.sourceLang.length > 0
+                ? { sourceLang: extra.sourceLang }
+                : {}),
+            };
+          })
+      : [];
+    const pendingEphemeral = Array.isArray(rawList?.pendingEphemeral)
+      ? rawList.pendingEphemeral
+          .map(normalizePendingEphemeralApproval)
+          .filter((item): item is PendingEphemeralApprovalDto => item !== null)
       : [];
     return {
-      available: res?.available !== false,
-      vmVersion: typeof res?.vmVersion === 'string' ? res.vmVersion : '',
+      available: rawList?.available !== false,
+      vmVersion: typeof rawList?.vmVersion === 'string' ? rawList.vmVersion : '',
       extensions,
-      activeVaultPath: typeof res?.activeVaultPath === 'string' ? res.activeVaultPath : null,
+      activeVaultPath: typeof rawList?.activeVaultPath === 'string' ? rawList.activeVaultPath : null,
+      ...(pendingEphemeral.length > 0 ? { pendingEphemeral } : {}),
     };
   } catch {
     return { ...DEFAULT_EXT_VM_LIST, extensions: [] };
@@ -861,9 +1024,163 @@ export async function extVmUnloadLive(id: string): Promise<boolean> {
   }
 }
 
+/**
+ * Approves a staged privileged ephemeral session plugin by id and SHA-256 (WebView-only gate).
+ * Returns `outcome: 'changed'` if the staged bytes were superseded since review began.
+ */
+export async function extVmApproveEphemeral(
+  id: string,
+  expectedSha256: string,
+): Promise<EphemeralApproveResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      outcome: 'error',
+      id,
+      error: EXT_VM_DESKTOP_ONLY_MSG,
+    };
+  }
+  try {
+    const res = await invokeTyped('ext_vm_approve_ephemeral', { id, expectedSha256 });
+    const rawOutcome = typeof res?.outcome === 'string' ? res.outcome : res?.ok ? 'ok' : 'error';
+    const outcome: EphemeralApproveResultDto['outcome'] =
+      rawOutcome === 'ok' || rawOutcome === 'changed' || rawOutcome === 'not_found'
+        ? rawOutcome
+        : 'error';
+    return {
+      ok: Boolean(res?.ok),
+      outcome,
+      id: typeof res?.id === 'string' ? res.id : id,
+      ...(typeof res?.sha256 === 'string' && res.sha256.length > 0 ? { sha256: res.sha256 } : {}),
+      ...(typeof res?.generation === 'number' && Number.isFinite(res.generation)
+        ? { generation: res.generation }
+        : {}),
+      ...(typeof res?.message === 'string' && res.message.length > 0
+        ? { message: res.message }
+        : {}),
+      ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      outcome: 'error',
+      id,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+/** Discards a staged pending ephemeral session plugin without activating it. */
+export async function extVmRejectEphemeral(id: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return (await invokeTyped('ext_vm_reject_ephemeral', { id })) === true;
+  } catch (err) {
+    throw new Error(extractNativeErrorMessage(err));
+  }
+}
+
+/**
+ * Promotes an active ephemeral session WASM plugin into a durable vault note under `Plugins/`
+ * (`Wtyczki/` / `Erweiterungen/`). Never auto-approves the note in `ext-approvals.json`.
+ */
+export async function extVmExportEphemeral(
+  id: string,
+  outPath?: string,
+): Promise<EphemeralExportResultDto> {
+  if (!isTauriRuntime()) {
+    return {
+      ok: false,
+      path: '',
+      sha256: '',
+      requiresApproval: true,
+      error: EXT_VM_DESKTOP_ONLY_MSG,
+    };
+  }
+  try {
+    const args: TauriCommandArgs<'ext_vm_export_ephemeral'> = { id };
+    if (typeof outPath === 'string' && outPath.trim().length > 0) {
+      args.outPath = outPath.trim();
+    }
+    const res = await invokeTyped('ext_vm_export_ephemeral', args);
+    return {
+      ok: Boolean(res?.ok),
+      path: typeof res?.path === 'string' ? res.path : '',
+      sha256: typeof res?.sha256 === 'string' ? res.sha256 : '',
+      requiresApproval: res?.requiresApproval !== false,
+      ...(typeof res?.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      path: '',
+      sha256: '',
+      requiresApproval: true,
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+/** Probes availability of the external desktop Blood toolchain for Blood Scratch / REPL. */
+export async function extVmBloodStatus(): Promise<BloodToolchainStatusDto> {
+  if (!isTauriRuntime()) {
+    return {
+      available: false,
+      platform: 'web',
+      errorCode: 'blood_toolchain_unavailable',
+      error: 'Blood Scratch / REPL requires the desktop app with an external Blood toolchain.',
+    };
+  }
+  try {
+    const res = await invokeTyped('ext_vm_blood_status');
+    if (!res || typeof res !== 'object') {
+      return {
+        available: false,
+        platform: 'desktop',
+        errorCode: 'blood_toolchain_unavailable',
+      };
+    }
+    return {
+      available: Boolean(res.available),
+      platform: typeof res.platform === 'string' && res.platform.length > 0 ? res.platform : 'desktop',
+      ...(typeof res.bloodPath === 'string' && res.bloodPath.length > 0
+        ? { bloodPath: res.bloodPath }
+        : {}),
+      ...(typeof res.bloodVersion === 'string' && res.bloodVersion.length > 0
+        ? { bloodVersion: res.bloodVersion }
+        : {}),
+      ...(typeof res.wasmLdPath === 'string' && res.wasmLdPath.length > 0
+        ? { wasmLdPath: res.wasmLdPath }
+        : {}),
+      ...(typeof res.errorCode === 'string' && res.errorCode.length > 0
+        ? { errorCode: res.errorCode }
+        : {}),
+      ...(typeof res.error === 'string' && res.error.length > 0 ? { error: res.error } : {}),
+    };
+  } catch (err) {
+    return {
+      available: false,
+      platform: 'desktop',
+      errorCode: 'blood_toolchain_unavailable',
+      error: extractNativeErrorMessage(err),
+    };
+  }
+}
+
+/** Clears accumulated Blood Scratch / REPL session definitions and removes its cache dir. */
+export async function extVmBloodScratchReset(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return (await invokeTyped('ext_vm_blood_scratch_reset')) === true;
+  } catch (err) {
+    throw new Error(extractNativeErrorMessage(err));
+  }
+}
+
 export async function extVmEvalConsole(
   code: string,
   extensionId?: string,
+  allowWrite?: boolean,
 ): Promise<ExtConsoleResultDto> {
   if (!isTauriRuntime()) {
     return {
@@ -881,6 +1198,9 @@ export async function extVmEvalConsole(
     const args: TauriCommandArgs<'ext_vm_eval_console'> = { code };
     if (typeof extensionId === 'string' && extensionId.trim().length > 0) {
       args.extensionId = extensionId.trim();
+    }
+    if (typeof allowWrite === 'boolean') {
+      args.allowWrite = allowWrite;
     }
     const res = await invokeTyped('ext_vm_eval_console', args);
     return {

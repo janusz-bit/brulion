@@ -282,7 +282,7 @@ pub fn offered(c: &Command, policy: &McpPolicy) -> bool {
         return false;
     }
     // Over the network: nothing of this computer's app.
-    !(policy.remote && d.id.starts_with("app."))
+    !(policy.remote && (d.id.starts_with("app.") || d.app_control))
 }
 
 /// The command behind a tool name the policy offers.

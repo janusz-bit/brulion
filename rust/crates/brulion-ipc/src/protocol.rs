@@ -686,10 +686,11 @@ fn build_methods() -> Vec<MethodSpec> {
         // Live changes (docs/CLI.md "Live changes").
         method(
             "eval",
-            "Removed in Plugin Kernel Stage 2 (Luau removed); always returns luau_removed",
+            "Evaluate a Blood Scratch / REPL snippet in the running desktop app (read-only by default; returns blood_toolchain_unavailable when no Blood toolchain is installed)",
             vec![
                 param("code", T::String, true),
                 param("extension", T::String, false),
+                param("allowWrite", T::Bool, false),
             ],
         ),
         method(
@@ -699,7 +700,7 @@ fn build_methods() -> Vec<MethodSpec> {
         ),
         method(
             "load",
-            "Load a WASM module (wasmBase64) as a live plugin for this run (source/Luau is rejected with luau_removed)",
+            "Load a WASM module (wasmBase64) as a live plugin for this run (privileged permissions stage for explicit UI approval; source/Luau is rejected with luau_removed)",
             vec![
                 param("id", T::String, true),
                 param("source", T::String, false),
@@ -710,8 +711,29 @@ fn build_methods() -> Vec<MethodSpec> {
         ),
         method(
             "unload",
-            "Take out a live plugin (the page or built-in of its id runs again)",
+            "Take out a live plugin or discard a pending ephemeral approval (the page or built-in of its id runs again)",
             vec![param("id", T::String, true)],
+        ),
+        method(
+            "pluginApply",
+            "Atomically hot-swap a compiled WASM plugin (wasmBase64) in the running app with rollback on failure (privileged permissions still require explicit UI approval)",
+            vec![
+                param("id", T::String, true),
+                param("wasmBase64", T::String, true),
+                param("title", T::String, false),
+                param("permissions", T::StringList, false),
+            ],
+        ),
+        method(
+            "pluginExport",
+            "Export an active ephemeral session WASM plugin into a durable vault note under Plugins/ (never auto-approves in ext-approvals.json)",
+            vec![
+                param("id", T::String, true),
+                param("title", T::String, false),
+                param("out", T::String, false),
+                param("raw", T::Bool, false),
+                param("link", T::Bool, false),
+            ],
         ),
         method(
             "runtimeInspect",
@@ -1350,6 +1372,38 @@ pub fn check_request(request: &ControlRequest) -> Option<ControlFailure> {
                 request,
                 "load needs the plugin's wasmBase64".to_owned(),
                 "wasmBase64",
+            ));
+        }
+    }
+    if spec.name == "pluginApply" {
+        if text("id").trim().is_empty() {
+            return Some(bad_params(
+                request,
+                "pluginApply needs the plugin's id".to_owned(),
+                "id",
+            ));
+        }
+        if text("wasmBase64").trim().is_empty() {
+            return Some(bad_params(
+                request,
+                "pluginApply needs the plugin's wasmBase64".to_owned(),
+                "wasmBase64",
+            ));
+        }
+    }
+    if spec.name == "pluginExport" {
+        if text("id").trim().is_empty() {
+            return Some(bad_params(
+                request,
+                "pluginExport needs the plugin's id".to_owned(),
+                "id",
+            ));
+        }
+        if params.value("raw").to_bool() && params.value("link").to_bool() {
+            return Some(bad_params(
+                request,
+                "pluginExport takes raw or link, not both".to_owned(),
+                "link",
             ));
         }
     }

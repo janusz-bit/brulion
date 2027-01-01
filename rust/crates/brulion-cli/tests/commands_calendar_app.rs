@@ -1863,16 +1863,12 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
         }),
     );
 
-    // Exercise live-change commands. `app eval` was removed in Plugin Kernel Stage 2.
-    let r = sandbox.cli(&["app", "eval", "return 1 + 1"]);
-    assert_eq!(
-        (r.code, r.error_code()),
-        (2, "luau_removed".to_owned()),
-        "{}",
-        r.describe()
-    );
+    // Exercise live-change commands. `app eval` routes Blood Scratch / REPL snippets over IPC `eval`.
+    let r = sandbox.cli(&["app", "eval", "brulion.today()"]);
+    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(r.result("method").to_qstring(), "eval", "{}", r.describe());
     let r = sandbox.cli(&["app", "eval", "błąd"]);
-    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
+    assert_eq!((r.code, r.error_code()), (6, "extension_error".to_owned()));
     assert_eq!(sandbox.cli(&["app", "theme", "--clear"]).code, 0);
     assert_eq!(
         sandbox
@@ -1934,11 +1930,11 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
         assert_eq!(sandbox.cli(&["--read-only", "app", word]).code, 0, "{word}");
     }
 
-    // MCP over stdio: load with file path refused, eval returns luau_removed, screenshot attaches PNG image content.
+    // MCP over stdio: load with file path refused, eval forwards to IPC eval, screenshot attaches PNG image content.
     let mcp_input = concat!(
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_load\",\"arguments\":{\"id\":\"zywy\",\"wasm\":\"/tmp/x.wasm\"}}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_eval\",\"arguments\":{\"code\":\"return 2\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_eval\",\"arguments\":{\"code\":\"brulion.today()\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_screenshot\",\"arguments\":{}}}\n",
     );
     let r = sandbox.spawn(&["mcp", "--app-control"], mcp_input.as_bytes(), &[]);
@@ -1957,15 +1953,15 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
         "bad_arguments"
     );
     let eval_resp = parse(lines[2].as_bytes()).expect("eval json");
-    assert!(eval_resp.get("result").get("isError").to_bool());
+    assert!(!eval_resp.get("result").get("isError").to_bool());
     assert_eq!(
         eval_resp
             .get("result")
             .get("structuredContent")
-            .get("error")
-            .get("code")
+            .get("result")
+            .get("method")
             .to_qstring(),
-        "luau_removed"
+        "eval"
     );
     let shot_resp = parse(lines[3].as_bytes()).expect("screenshot json");
     assert!(!shot_resp.get("result").get("isError").to_bool());

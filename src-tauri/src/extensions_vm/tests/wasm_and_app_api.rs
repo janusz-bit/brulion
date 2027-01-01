@@ -802,13 +802,13 @@ fn live_wasm_load_rollback_unload_and_inspect_docs() {
 
     let mut notebook = Notebook::opened(tempdir().expect("temp vault"), switches(&[]));
 
-    // 1. Load live WASM plugin (gen 1).
+    // 1. Load read-only live WASM plugin (gen 1 — activates immediately).
     let loaded = notebook.session.load_live_extension(
         super::super::dto::LiveExtensionSnapshot {
             id: "live-wasm-test".to_owned(),
             title: "Live WASM Żółć".to_owned(),
             source: String::new(),
-            permissions: vec!["write".to_owned()],
+            permissions: Vec::new(),
             who: "agent".to_owned(),
             wasm_base64: Some(valid_b64.clone()),
         },
@@ -832,7 +832,7 @@ fn live_wasm_load_rollback_unload_and_inspect_docs() {
             id: "live-wasm-test".to_owned(),
             title: "Broken".to_owned(),
             source: String::new(),
-            permissions: vec!["write".to_owned()],
+            permissions: Vec::new(),
             who: "agent".to_owned(),
             wasm_base64: Some(encode_base64(b"not a wasm module")),
         },

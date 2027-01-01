@@ -19,9 +19,11 @@ use crate::rpc::{RpcError, SHELL_EVENT};
 
 use super::EnabledMap;
 use super::app_bridge::apply_pending_app_actions;
+use super::blood_scratch::probe_blood_status;
 use super::calls::{CallDone, CallStep, WaitingReaction, call_given_up};
 use super::convert::normalize_locale;
 use super::dto::{
+    BloodToolchainStatusDto, EphemeralApproveResultDto, EphemeralExportResultDto,
     ExtActionResultDto, ExtCommandResultDto, ExtConsoleHistoryDto, ExtConsoleResultDto,
     ExtMacroEvalResultDto, ExtViewResultDto, ExtVmListDto, LiveExtensionInfoDto,
     LiveExtensionSnapshot, LiveLoadOutcome, LiveReloadResultDto, LiveUnloadResultDto,
@@ -500,13 +502,15 @@ pub(super) fn answer_model_in_vm<R: Runtime>(
         .map_err(|_| "Luau VM worker disconnected".to_owned())?
 }
 
-/// Evaluates an ad-hoc Luau snippet synchronously on the VM worker thread (used by `ipc_server`).
+/// Evaluates a Blood Scratch / REPL snippet synchronously on the VM worker thread (used by `ipc_server`).
 impl ExtensionsVmRuntime {
     pub fn eval_console_blocking(
         &self,
         notebook: Option<&VmNotebook>,
         code: &str,
         extension_id: Option<&str>,
+        allow_write: bool,
+        blood_toolchain_path: Option<&str>,
     ) -> ExtConsoleResultDto {
         let Some(notebook) = notebook else {
             return ExtConsoleResultDto {
@@ -530,6 +534,8 @@ impl ExtensionsVmRuntime {
             enabled_map: None,
             code: code.to_owned(),
             extension_id: extension_id.map(str::to_owned),
+            allow_write,
+            blood_toolchain_path: blood_toolchain_path.map(str::to_owned),
             reply: tx,
         }) {
             return ExtConsoleResultDto {
@@ -565,13 +571,13 @@ impl ExtensionsVmRuntime {
                 logs: Vec::new(),
                 elapsed_ms: 0,
                 mutated_paths: Vec::new(),
-                error: Some("Luau VM worker disconnected".to_owned()),
+                error: Some("Extensions VM worker disconnected".to_owned()),
                 app_actions: Vec::new(),
             },
         }
     }
 
-    /// Returns numbered Luau console lines from the bounded ring buffer (`app console`).
+    /// Returns numbered console lines from the bounded ring buffer (`app console`).
     pub fn console_lines(&self, since: Option<u64>, limit: usize) -> ExtConsoleHistoryDto {
         self.shared
             .console_log
@@ -580,7 +586,7 @@ impl ExtensionsVmRuntime {
             .query(since, limit)
     }
 
-    /// Appends a line directly to the bounded Luau console ring buffer.
+    /// Appends a line directly to the bounded console ring buffer.
     pub fn record_console_line(&self, kind: &str, text: &str, source: &str) -> u64 {
         self.shared
             .console_log
@@ -616,7 +622,7 @@ impl ExtensionsVmRuntime {
             .collect()
     }
 
-    /// Loads or replaces a live Luau extension in the active VM session (`app load`).
+    /// Loads or stages a live WASM plugin in the active VM session (`app load`).
     pub fn load_live_blocking(
         &self,
         notebook: &VmNotebook,
@@ -633,10 +639,61 @@ impl ExtensionsVmRuntime {
             reply: tx,
         })?;
         rx.recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
     }
 
-    /// Unloads a live Luau extension and restores any shadowed page/built-in (`app unload`).
+    /// Atomically hot-swaps a compiled WASM plugin with rollback on failure (`pluginApply`).
+    pub fn apply_plugin_blocking(
+        &self,
+        notebook: &VmNotebook,
+        dark: bool,
+        spec: LiveExtensionSnapshot,
+    ) -> Result<LiveLoadOutcome, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::ApplyPlugin {
+            notebook: notebook.clone(),
+            locale: None,
+            enabled_map: None,
+            dark,
+            spec,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
+    }
+
+    /// Exports an active ephemeral WASM plugin into a durable vault note under `Plugins/`
+    /// (`pluginExport` / `ext_vm_export_ephemeral`). Never writes `.brulion/ext-approvals.json`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn export_ephemeral_blocking(
+        &self,
+        notebook: &VmNotebook,
+        locale: Option<&str>,
+        enabled_map: Option<EnabledMap>,
+        id: &str,
+        title: Option<&str>,
+        out_path: Option<&str>,
+        raw: bool,
+        link: bool,
+    ) -> Result<(EphemeralExportResultDto, Vec<String>), String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::ExportEphemeral {
+            notebook: notebook.clone(),
+            locale: locale.map(str::to_owned),
+            enabled_map,
+            id: id.to_owned(),
+            title: title.map(str::to_owned),
+            out_path: out_path.map(str::to_owned),
+            raw,
+            link,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
+    }
+
+    /// Unloads a live extension (or pending ephemeral approval) and restores any shadowed
+    /// page/built-in (`app unload`).
     pub fn unload_live_blocking(
         &self,
         notebook: &VmNotebook,
@@ -653,7 +710,7 @@ impl ExtensionsVmRuntime {
             reply: tx,
         })?;
         rx.recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
     }
 
     /// Reloads all vault and built-in extensions from disk while keeping live extensions (`app reload`).
@@ -671,17 +728,19 @@ impl ExtensionsVmRuntime {
             reply: tx,
         })?;
         rx.recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())?
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
     }
 }
 
-/// Evaluates an ad-hoc Luau snippet inside the Interactive Luau Console with sandbox limits and
-/// live vault API access, capturing logs, return values, timing, and mutated paths.
+/// Compiles and evaluates a Blood Scratch / REPL snippet inside a sandboxed `wasmi` instance
+/// (read-only by default; `allow_write: true` grants `"write"` only, never `"ai"` or `"app"`).
+/// Returns `status: "blood_toolchain_unavailable"` on Android or when `blood` / `wasm-ld` is absent.
 #[tauri::command]
 pub async fn ext_vm_eval_console<R: Runtime>(
     app: AppHandle<R>,
     code: String,
     extension_id: Option<String>,
+    allow_write: Option<bool>,
 ) -> Result<ExtConsoleResultDto, String> {
     let app_for_work = app.clone();
     let (vault_root, mut result) = tauri::async_runtime::spawn_blocking(move || {
@@ -689,6 +748,8 @@ pub async fn ext_vm_eval_console<R: Runtime>(
         let notebook = ctx
             .notebook
             .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let configured_blood =
+            crate::platform_desktop::configured_blood_toolchain_path(&app_for_work);
         let runtime = app_for_work.state::<ExtensionsVmRuntime>();
         let (tx, rx) = mpsc::channel();
         runtime.send(WorkerCommand::EvalConsole {
@@ -697,11 +758,13 @@ pub async fn ext_vm_eval_console<R: Runtime>(
             enabled_map: Some(ctx.enabled_map),
             code,
             extension_id,
+            allow_write: allow_write.unwrap_or(false),
+            blood_toolchain_path: configured_blood,
             reply: tx,
         })?;
         let res = rx
             .recv()
-            .map_err(|_| "Luau VM worker disconnected".to_owned())??;
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())??;
         Ok::<_, String>((notebook.root, res))
     })
     .await
@@ -895,4 +958,170 @@ pub async fn ext_vm_exercises_search<R: Runtime>(
     })
     .await
     .map_err(|e| format!("ext_vm_exercises_search worker failed: {e}"))?
+}
+
+/// Explicitly approves a staged privileged ephemeral WASM plugin for this session only.
+///
+/// Security invariant: Tauri WebView command ONLY — never exposed on the IPC remote-control
+/// socket or any `GrantScope`, refused behind App Lock, verifies `expected_sha256` fail-closed,
+/// and never writes `.brulion/ext-approvals.json`.
+#[tauri::command]
+pub async fn ext_vm_approve_ephemeral<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    expected_sha256: String,
+) -> Result<EphemeralApproveResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None)?;
+        let notebook = ctx
+            .notebook
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let (tx, rx) = mpsc::channel();
+        app.state::<ExtensionsVmRuntime>()
+            .send(WorkerCommand::ApproveEphemeral {
+                notebook,
+                locale: ctx.locale,
+                enabled_map: ctx.enabled_map,
+                dark: ctx.dark,
+                id,
+                expected_sha256,
+                reply: tx,
+            })?;
+        let outcome = rx
+            .recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())??;
+        if let Some(overlay) = outcome.overlay {
+            push_host_overlay_to_backend(&app, Some(overlay));
+        }
+        if outcome.result.ok {
+            #[cfg(any(
+                all(unix, not(any(target_os = "android", target_os = "ios"))),
+                windows,
+                test,
+                feature = "e2e"
+            ))]
+            crate::ipc_server::record_approved_ephemeral_load(
+                &app,
+                &outcome.result.id,
+                &outcome.title,
+                &outcome.permissions,
+                &outcome.who,
+                outcome.previous.as_ref(),
+            );
+        }
+        Ok(outcome.result)
+    })
+    .await
+    .map_err(|e| format!("ext_vm_approve_ephemeral worker failed: {e}"))?
+}
+
+/// Discards a staged privileged ephemeral WASM plugin without activating it.
+///
+/// Security invariant: Tauri WebView command ONLY — never exposed on the IPC socket and refused
+/// behind App Lock.
+#[tauri::command]
+pub async fn ext_vm_reject_ephemeral<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None)?;
+        let notebook = ctx
+            .notebook
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let (tx, rx) = mpsc::channel();
+        app.state::<ExtensionsVmRuntime>()
+            .send(WorkerCommand::RejectEphemeral {
+                notebook,
+                locale: ctx.locale,
+                enabled_map: ctx.enabled_map,
+                dark: ctx.dark,
+                id,
+                reply: tx,
+            })?;
+        let (removed, overlay) = rx
+            .recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())??;
+        if let Some(overlay) = overlay {
+            push_host_overlay_to_backend(&app, Some(overlay));
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|e| format!("ext_vm_reject_ephemeral worker failed: {e}"))?
+}
+
+/// Exports an active ephemeral session WASM plugin into a durable vault note under `Plugins/`
+/// (`Wtyczki/` / `Erweiterungen/` per UI language). Never writes `.brulion/ext-approvals.json`.
+#[tauri::command]
+pub async fn ext_vm_export_ephemeral<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    out_path: Option<String>,
+) -> Result<EphemeralExportResultDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None)?;
+        let notebook = ctx
+            .notebook
+            .ok_or_else(|| "No active vault is open.".to_owned())?;
+        let res = app
+            .state::<ExtensionsVmRuntime>()
+            .export_ephemeral_blocking(
+                &notebook,
+                Some(&ctx.locale),
+                Some(ctx.enabled_map),
+                &id,
+                None,
+                out_path.as_deref(),
+                false,
+                false,
+            );
+        match res {
+            Ok((dto, mutated)) => {
+                show_extension_writes(&app, &notebook.root, &mutated);
+                Ok(dto)
+            }
+            Err(err) => Ok(EphemeralExportResultDto {
+                ok: false,
+                path: String::new(),
+                sha256: String::new(),
+                requires_approval: true,
+                error: Some(err),
+            }),
+        }
+    })
+    .await
+    .map_err(|e| format!("ext_vm_export_ephemeral worker failed: {e}"))?
+}
+
+/// Probes whether the external Blood compiler (`blood`) and `wasm-ld` linker are available on
+/// this platform/device. Honestly reports `blood_toolchain_unavailable` on Android or when absent.
+#[tauri::command]
+pub async fn ext_vm_blood_status<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<BloodToolchainStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let configured = crate::platform_desktop::configured_blood_toolchain_path(&app);
+        Ok(probe_blood_status(configured.as_deref()))
+    })
+    .await
+    .map_err(|e| format!("ext_vm_blood_status worker failed: {e}"))?
+}
+
+/// Resets Blood Scratch / REPL accumulated definitions and removes its private scratch cache dir.
+#[tauri::command]
+pub async fn ext_vm_blood_scratch_reset<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = read_backend_context(&app, None)?;
+        let (tx, rx) = mpsc::channel();
+        app.state::<ExtensionsVmRuntime>()
+            .send(WorkerCommand::ResetBloodScratch {
+                notebook: ctx.notebook,
+                reply: tx,
+            })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
+    })
+    .await
+    .map_err(|e| format!("ext_vm_blood_scratch_reset worker failed: {e}"))?
 }

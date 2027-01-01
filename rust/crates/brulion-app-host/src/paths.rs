@@ -2613,6 +2613,10 @@ pub struct PersistedDesktopConfig {
     pub onboarding_completed: bool,
     #[serde(default)]
     pub tray_language: String,
+    /// Optional explicit path to the local `blood` compiler executable for Desktop Blood Scratch / REPL.
+    /// Persisted strictly in device-local `shell-state.json` (never synced into `.brulion/config.json`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub blood_toolchain_path: String,
 }
 
 impl Default for PersistedDesktopConfig {
@@ -2627,6 +2631,7 @@ impl Default for PersistedDesktopConfig {
             detailed_log: false,
             onboarding_completed: false,
             tray_language: String::new(),
+            blood_toolchain_path: String::new(),
         }
     }
 }
@@ -2635,6 +2640,7 @@ impl PersistedDesktopConfig {
     pub fn normalize(&mut self) {
         self.global_capture_shortcut = self.global_capture_shortcut.trim().to_owned();
         self.dismissed_update_version = self.dismissed_update_version.trim().to_owned();
+        self.blood_toolchain_path = self.blood_toolchain_path.trim().to_owned();
         let lang = self.tray_language.trim().to_ascii_lowercase();
         self.tray_language = match lang.as_str() {
             "pl" | "en" | "de" => lang,
@@ -3015,6 +3021,22 @@ mod tests {
             assert_eq!(state.code_mode, PersistedCodeModeState::default());
         }
         assert_eq!(shell_state_reads_on_this_thread() - reads_before, 1);
+    }
+
+    #[test]
+    fn desktop_config_persists_and_normalizes_blood_toolchain_path() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let state_file = vault_state_path(dir.path());
+        let mut cfg = PersistedDesktopConfig::default();
+        assert!(cfg.blood_toolchain_path.is_empty());
+        cfg.blood_toolchain_path = "  /opt/blood/bin/blood  ".into();
+        save_desktop_config(&state_file, &cfg).expect("save desktop config");
+
+        let raw = std::fs::read_to_string(&state_file).expect("read shell-state.json");
+        assert!(raw.contains("\"bloodToolchainPath\": \"/opt/blood/bin/blood\""));
+
+        let loaded = load_desktop_config(&state_file);
+        assert_eq!(loaded.blood_toolchain_path, "/opt/blood/bin/blood");
     }
 
     #[test]

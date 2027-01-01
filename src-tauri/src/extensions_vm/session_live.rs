@@ -1,26 +1,28 @@
 //! Interactive Luau console, live extension hot-reload, macros, and question suspension/resumption.
 
+use std::path::Path;
 use std::time::Instant;
 
 use brulion_app_shell::{
     ExtensionAppOverlayDto, PluginDocHeadingDto, PluginDocSummaryDto, PluginDocsListResult,
     PluginDocsReadResult, RuntimeInspectResult,
 };
-use brulion_crypto::{Base64Mode, decode_base64};
 use brulion_extensions::{CallResult, Status, Variant, VariantExt, VariantMap, vtext};
 use brulion_wasm_plugins::{
-    ABI_VERSION_V1, ABI_VERSION_V2, MAX_WASM_BYTES, WASM_MAGIC, WasmEngine, WasmPlugin,
-    wasm_plugin_hash,
+    ABI_VERSION_V1, ABI_VERSION_V2, WasmEngine, WasmPlugin, wasm_plugin_hash,
 };
 use serde_json::Value as JsonValue;
 
 use super::EnabledMap;
 use super::calls::{CallCapture, CallDone, CallOrigin, CallStep, GivenAnswers, OpenCall};
-use super::convert::{builtin_name, elapsed_ms_since, parse_question_field, serde_json_to_variant};
+use super::convert::{builtin_name, parse_question_field, serde_json_to_variant};
 use super::dto::{
     ExtCommandResultDto, ExtConsoleResultDto, ExtMacroEvalResultDto, ExtSuspendedQuestionDto,
     LiveExtensionSnapshot, LiveLoadOutcome, LiveLoadResultDto, LiveReloadResultDto,
     LiveUnloadResultDto,
+};
+use super::ephemeral_approval::{
+    build_pending_ephemeral, requires_ephemeral_approval, validate_and_probe_ephemeral_wasm,
 };
 use super::session::{LiveOverride, LoadedRecord, VmSession};
 use super::session_discovery::runtime_plugin_to_dto;
@@ -29,26 +31,19 @@ use super::worker::luau_contribution_to_dto;
 impl VmSession {
     pub(super) fn eval_console(
         &mut self,
-        _code: &str,
-        _extension_id: Option<&str>,
+        code: &str,
+        extension_id: Option<&str>,
+        allow_write: bool,
+        configured_blood_path: Option<&str>,
+        cache_base: Option<&Path>,
     ) -> ExtConsoleResultDto {
-        let started = Instant::now();
-        let err_msg = "Luau scripting was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead.".to_owned();
-        self.console_log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push("error", &err_msg, "console");
-        ExtConsoleResultDto {
-            ok: false,
-            status: "luau_removed".to_owned(),
-            output: String::new(),
-            value: JsonValue::Null,
-            logs: Vec::new(),
-            elapsed_ms: elapsed_ms_since(started),
-            mutated_paths: Vec::new(),
-            error: Some(err_msg),
-            app_actions: Vec::new(),
-        }
+        self.eval_blood_scratch(
+            code,
+            extension_id,
+            allow_write,
+            configured_blood_path,
+            cache_base,
+        )
     }
 
     pub(super) fn sync_live_registry(&self) {
@@ -139,11 +134,16 @@ impl VmSession {
             error: Some(err_msg),
             generation: None,
             abi_version: None,
+            pending_approval: false,
+            state: Some("error".to_owned()),
+            sha256: None,
+            declared_caps: Vec::new(),
         };
         LiveLoadOutcome {
             result: dto,
             previous: None,
             overlay: self.collect_host_overlay(dark),
+            pending_approval: None,
         }
     }
 
@@ -179,31 +179,126 @@ impl VmSession {
                 line: None,
                 generation: session.wasm_engine.generation_of(&run_id),
                 abi_version: session.wasm_engine.abi_version_of(&run_id),
+                pending_approval: false,
+                state: Some("error".to_owned()),
+                sha256: None,
+                declared_caps: Vec::new(),
             },
             previous: None,
             overlay: session.collect_host_overlay(dark),
+            pending_approval: None,
         };
 
-        let cleaned: String = raw_b64.chars().filter(|c| !c.is_whitespace()).collect();
-        let Some(bytes) = decode_base64(&cleaned, Base64Mode::Forgiving) else {
-            return fail_dto(self, "Invalid base64 in wasmBase64 payload".to_owned());
+        let candidate = match validate_and_probe_ephemeral_wasm(
+            &run_id,
+            &effective_title,
+            &raw_b64,
+            &permissions,
+            &self.locale,
+        ) {
+            Ok(c) => c,
+            Err(err_msg) => {
+                self.console_log
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push("error", &err_msg, &clean_id);
+                return fail_dto(self, err_msg);
+            }
         };
-        if bytes.is_empty() {
-            return fail_dto(self, "WASM payload is empty".to_owned());
-        }
-        if bytes.len() > MAX_WASM_BYTES {
-            return fail_dto(
-                self,
-                format!(
-                    "WASM payload exceeds maximum size of {} bytes",
-                    MAX_WASM_BYTES
-                ),
+
+        let who = if who.trim().is_empty() {
+            "agent".to_owned()
+        } else {
+            who.trim().to_owned()
+        };
+
+        // Non-bypassable UI approval gate: privileged ephemeral plugins (`write`, `ai`, `app`)
+        // NEVER activate directly from IPC `load` — they stage in memory and wait for explicit
+        // user approval via the Tauri WebView command `ext_vm_approve_ephemeral`.
+        if requires_ephemeral_approval(&permissions, &candidate.summary.declared_caps) {
+            let pending = build_pending_ephemeral(
+                clean_id.clone(),
+                effective_title.clone(),
+                who,
+                permissions.clone(),
+                candidate,
             );
-        }
-        if bytes.len() < 8 || &bytes[..4] != WASM_MAGIC {
-            return fail_dto(self, "WASM payload missing \\0asm magic header".to_owned());
+            let pending_dto = pending.to_dto();
+            let sha256 = pending.sha256.clone();
+            let declared_caps = pending.declared_caps.clone();
+            let abi_version = pending.abi_version;
+            let commands: Vec<String> = pending.commands.iter().map(|c| c.id.clone()).collect();
+            let views: Vec<String> = pending.views.iter().map(|v| v.id.clone()).collect();
+            let contributions = pending.contributions.len();
+            self.pending_ephemeral.insert(clean_id.clone(), pending);
+            self.sync_live_registry();
+
+            return LiveLoadOutcome {
+                result: LiveLoadResultDto {
+                    ok: true,
+                    id: clean_id,
+                    title: effective_title,
+                    replaced: false,
+                    commands,
+                    views,
+                    hooks: Vec::new(),
+                    contributions,
+                    permissions,
+                    theme: None,
+                    input_rules: None,
+                    tag_styles: None,
+                    replaced_views: None,
+                    error: None,
+                    line: None,
+                    generation: self.wasm_engine.generation_of(&run_id),
+                    abi_version: Some(abi_version),
+                    pending_approval: true,
+                    state: Some("pending_approval".to_owned()),
+                    sha256: Some(sha256),
+                    declared_caps,
+                },
+                previous: None,
+                overlay: self.collect_host_overlay(dark),
+                pending_approval: Some(pending_dto),
+            };
         }
 
+        // Read-only ephemeral plugin: supersede any prior pending privileged request and activate
+        // immediately in memory.
+        self.pending_ephemeral.remove(&clean_id);
+        let declared_caps = candidate.summary.declared_caps;
+        self.commit_live_wasm(
+            clean_id,
+            effective_title,
+            run_id,
+            replaced,
+            prev_live,
+            candidate.cleaned_b64,
+            candidate.bytes,
+            permissions,
+            who,
+            declared_caps,
+            dark,
+        )
+    }
+
+    /// Commits validated (and, when privileged, explicitly UI-approved) WASM bytes into the live
+    /// `WasmEngine` with atomic `old_gen -> new_gen` swap and rollback on failure.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_live_wasm(
+        &mut self,
+        clean_id: String,
+        effective_title: String,
+        run_id: String,
+        replaced: bool,
+        prev_live: Option<LiveOverride>,
+        cleaned_b64: String,
+        bytes: Vec<u8>,
+        permissions: Vec<String>,
+        who: String,
+        declared_caps: Vec<String>,
+        dark: bool,
+    ) -> LiveLoadOutcome {
         let plugin = WasmPlugin::new(run_id.clone(), bytes.clone())
             .named(effective_title.clone())
             .permissions(permissions.clone())
@@ -225,10 +320,37 @@ impl VmSession {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push("error", &err_msg, &clean_id);
-            return fail_dto(self, err_msg);
+            return LiveLoadOutcome {
+                result: LiveLoadResultDto {
+                    ok: false,
+                    id: clean_id,
+                    title: effective_title,
+                    replaced: false,
+                    commands: Vec::new(),
+                    views: Vec::new(),
+                    hooks: Vec::new(),
+                    contributions: 0,
+                    permissions,
+                    theme: None,
+                    input_rules: None,
+                    tag_styles: None,
+                    replaced_views: None,
+                    error: Some(err_msg),
+                    line: None,
+                    generation: self.wasm_engine.generation_of(&run_id),
+                    abi_version: self.wasm_engine.abi_version_of(&run_id),
+                    pending_approval: false,
+                    state: Some("error".to_owned()),
+                    sha256: None,
+                    declared_caps,
+                },
+                previous: None,
+                overlay: self.collect_host_overlay(dark),
+                pending_approval: None,
+            };
         }
 
-        // Now that the new WASM generation committed, end any pending AI calls and shadow Luau.
+        // Now that the new WASM generation committed, end any pending AI calls for the replaced id.
         let waiting: Vec<u64> = self
             .ai_calls
             .iter()
@@ -242,11 +364,6 @@ impl VmSession {
 
         let hash = wasm_plugin_hash(&bytes, &permissions);
         let key = format!("live-wasm:{hash}");
-        let who = if who.trim().is_empty() {
-            "agent".to_owned()
-        } else {
-            who.trim().to_owned()
-        };
         self.live_overrides.insert(
             clean_id.clone(),
             LiveOverride {
@@ -255,7 +372,7 @@ impl VmSession {
                 source: String::new(),
                 permissions: permissions.clone(),
                 who,
-                wasm_base64: Some(cleaned),
+                wasm_base64: Some(cleaned_b64),
                 wasm_bytes: Some(bytes),
             },
         );
@@ -342,11 +459,16 @@ impl VmSession {
             line: None,
             generation: self.wasm_engine.generation_of(&run_id),
             abi_version: self.wasm_engine.abi_version_of(&run_id),
+            pending_approval: false,
+            state: Some("running".to_owned()),
+            sha256: Some(hash),
+            declared_caps,
         };
         LiveLoadOutcome {
             result: dto,
             previous: prev_live.map(|p| p.to_snapshot()),
             overlay: self.collect_host_overlay(dark),
+            pending_approval: None,
         }
     }
 
@@ -478,13 +600,44 @@ impl VmSession {
             .filter(|_| !self.live_overrides.contains_key(named))
             .map_or_else(|| named.to_owned(), |(live_id, _)| live_id.clone());
         let clean_id = clean_id.as_str();
-        let unloaded = self.live_overrides.remove(clean_id).is_some();
-        if unloaded {
+        let run_id = self.live_run_id(clean_id);
+        let removed_active = self.live_overrides.remove(clean_id).is_some();
+        let removed_pending = self.pending_ephemeral.remove(clean_id).is_some()
+            || (named != clean_id && self.pending_ephemeral.remove(named).is_some());
+        let unloaded = removed_active || removed_pending;
+
+        if removed_active {
+            // Unwind effects (`brulion_dispose` + contributions/decorators/seams/middleware)
+            // and stop any timers owned by this live plugin.
             self.unload_extension(clean_id);
+            if run_id != clean_id {
+                self.unload_extension(&run_id);
+            }
+            let mut stopped_timers = self.timers.stop(clean_id, None);
+            if run_id != clean_id {
+                stopped_timers.extend(self.timers.stop(&run_id, None));
+            }
+            if !stopped_timers.is_empty() {
+                if let Some(host) = self.current_host_bridge() {
+                    let vault_id = self.vault.borrow().id().to_owned();
+                    for (ext_id, timer_id) in &stopped_timers {
+                        host.cancel_platform_timer(
+                            &crate::extension_timers::timer_notification_id(
+                                &vault_id, ext_id, timer_id,
+                            ),
+                        );
+                    }
+                }
+                self.keep_timers();
+                self.emit_timers_state(Vec::new());
+            }
             self.inputs = None;
             self.refresh_extensions(true);
             self.sync_live_registry();
+        } else if removed_pending {
+            self.sync_live_registry();
         }
+
         let live: Vec<String> = self.live_overrides.keys().cloned().collect();
         (
             LiveUnloadResultDto {

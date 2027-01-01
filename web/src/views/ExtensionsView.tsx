@@ -1,4 +1,15 @@
-import { Cpu, FilePlus2, Globe, Layers, Settings2, ShieldAlert } from 'lucide-react';
+import {
+  Clock,
+  Cpu,
+  Download,
+  FilePlus2,
+  Globe,
+  Layers,
+  RotateCcw,
+  Settings2,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Badge,
@@ -11,20 +22,26 @@ import {
 } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
 import {
+  extVmBloodScratchReset,
+  extVmBloodStatus,
   extVmDispatchAction,
   extVmEvalConsole,
   extVmExercisesSearch,
+  extVmExportEphemeral,
   extVmList,
+  extVmRejectEphemeral,
   extVmRenderView,
   extVmRunCommand,
   extVmUnloadLive,
   isTauriRuntime,
+  type BloodToolchainStatusDto,
   type ExerciseItemDto,
   type ExerciseMuscleGroupDto,
   type ExtConsoleResultDto,
   type ExtensionRuntimeDto,
   type ExtViewResultDto,
   type ExtVmListDto,
+  type PendingEphemeralApprovalDto,
 } from '@/rpc';
 import { isLuauOfNotebook } from '@/shell/destinations';
 import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
@@ -66,10 +83,10 @@ const CONSOLE_SEARCH_WORDS: Record<string, string> = {
 export function consoleSnippets(language: string): Array<{ label: string; code: string }> {
   const word = CONSOLE_SEARCH_WORDS[language] ?? CONSOLE_SEARCH_WORDS.en!;
   return [
-    { label: '#brulion.pages()', code: 'return #brulion.pages()' },
-    { label: 'brulion.today()', code: 'print(brulion.today())\nreturn brulion.today()' },
-    { label: 'brulion.pages()', code: 'return brulion.pages()' },
-    { label: `brulion.search("${word}")`, code: `return brulion.search("${word}", 5)` },
+    { label: 'brulion.today()', code: 'brulion.today()' },
+    { label: 'brulion.pages()', code: 'brulion.pages()' },
+    { label: 'brulion.read("…")', code: 'brulion.read(brulion.today())' },
+    { label: `brulion.search("${word}")`, code: `brulion.search("${word}", 5)` },
   ];
 }
 
@@ -99,8 +116,10 @@ export function ExtensionsView() {
   const toggleExtension = useAppStore((s) => s.toggleExtension);
   const runExtensionCommand = useAppStore((s) => s.runExtensionCommand);
   const language = useAppStore((s) => s.language);
+  const platform = useAppStore((s) => s.platform);
   // The browser build ships Gym as a built-in WebAssembly plugin (same as desktop/Android).
-  const isWebPlatform = useAppStore((s) => s.platform) === 'web';
+  const isWebPlatform = platform === 'web';
+  const isAndroidPlatform = platform === 'android';
   const dark = useAppStore((s) => s.dark);
   const vaultPath = useAppStore((s) => s.vaultPath);
   const tree = useAppStore((s) => s.tree);
@@ -112,14 +131,16 @@ export function ExtensionsView() {
   const restrictedMode = useAppStore((s) => s.restrictedMode);
   const setRestrictedMode = useAppStore((s) => s.setRestrictedMode);
   const client = useAppStore((s) => s.client);
+  const desktopSettings = useAppStore((s) => s.desktopSettings);
   const openExtensionApproval = useAppStore((s) => s.openExtensionApproval);
+  const openEphemeralPluginApproval = useAppStore((s) => s.openEphemeralPluginApproval);
   const openExtensionSettings = useAppStore((s) => s.openExtensionSettings);
   const openExtensionQuestion = useAppStore((s) => s.openExtensionQuestion);
 
   const [sectionTab, setSectionTab] = useState<ExtensionsSectionTab>('installed');
   const [filter, setFilter] = useState<ExtensionFilter>('all');
 
-  // Native Luau VM runtime state
+  // Native WASM VM runtime state
   const [vmList, setVmList] = useState<ExtVmListDto | null>(null);
   const [vmLoading, setVmLoading] = useState(false);
 
@@ -140,11 +161,18 @@ export function ExtensionsView() {
   const [exerciseLoading, setExerciseLoading] = useState(false);
   const [expandedExerciseId, setExpandedExerciseId] = useState<string | null>(null);
 
-  // Interactive Luau Console state
+  // Blood Scratch / REPL state
   const [consoleTarget, setConsoleTarget] = useState('');
-  const [consoleCode, setConsoleCode] = useState('return #brulion.pages()');
+  const [consoleCode, setConsoleCode] = useState('brulion.today()');
+  const [consoleAllowWrite, setConsoleAllowWrite] = useState(false);
   const [consoleBusy, setConsoleBusy] = useState(false);
+  const [consoleResetting, setConsoleResetting] = useState(false);
   const [consoleHistory, setConsoleHistory] = useState<ConsoleHistoryEntry[]>([]);
+  const [bloodStatus, setBloodStatus] = useState<BloodToolchainStatusDto | null>(null);
+
+  // Ephemeral plugin action busy flags
+  const [exportingLiveId, setExportingLiveId] = useState<string | null>(null);
+  const [rejectingPendingId, setRejectingPendingId] = useState<string | null>(null);
 
   // Gym quick access (direct launch from Command Palette / quick card)
   const gymCardRef = useRef<HTMLElement | null>(null);
@@ -733,6 +761,18 @@ export function ExtensionsView() {
     ],
   );
 
+  const refreshBloodStatus = useCallback(async () => {
+    const status = await extVmBloodStatus();
+    if (mountedRef.current) {
+      setBloodStatus(status);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sectionTab !== 'console' || locked) return;
+    void refreshBloodStatus();
+  }, [sectionTab, locked, desktopSettings?.bloodToolchainPath, refreshBloodStatus]);
+
   const handleConsoleRun = useCallback(async () => {
     const trimmed = consoleCode.trim();
     if (!trimmed || consoleBusy) return;
@@ -744,9 +784,10 @@ export function ExtensionsView() {
           code: trimmed,
           ...(consoleTarget ? { extensionId: consoleTarget } : {}),
         });
+        const unavailable = Boolean(res.error?.includes('blood_toolchain_unavailable'));
         const mapped: ExtConsoleResultDto = {
           ok: res.ok,
-          status: res.ok ? 'ok' : 'error',
+          status: res.ok ? 'ok' : unavailable ? 'blood_toolchain_unavailable' : 'error',
           output: res.output,
           value: res.output,
           logs: res.logs,
@@ -776,7 +817,11 @@ export function ExtensionsView() {
     }
     setConsoleBusy(true);
     try {
-      const result = await extVmEvalConsole(trimmed, consoleTarget || undefined);
+      const result = await extVmEvalConsole(
+        trimmed,
+        consoleTarget || undefined,
+        consoleAllowWrite,
+      );
       setConsoleHistory((prev) => [
         {
           id: `eval-${Date.now()}-${prev.length}`,
@@ -798,7 +843,31 @@ export function ExtensionsView() {
     } finally {
       setConsoleBusy(false);
     }
-  }, [client, consoleBusy, consoleCode, consoleTarget, pushToast, refreshCoreData]);
+  }, [client, consoleAllowWrite, consoleBusy, consoleCode, consoleTarget, pushToast, refreshCoreData]);
+
+  const handleConsoleReset = useCallback(async () => {
+    if (consoleResetting) return;
+    setConsoleResetting(true);
+    try {
+      if (isTauriRuntime()) {
+        await extVmBloodScratchReset();
+      }
+      setConsoleHistory([]);
+      pushToast({
+        id: `blood-scratch-reset-${Date.now()}`,
+        message: t('bloodScratchResetDone'),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `blood-scratch-reset-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setConsoleResetting(false);
+    }
+  }, [consoleResetting, pushToast, t]);
 
   const handleConsoleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -807,9 +876,12 @@ export function ExtensionsView() {
     }
   };
 
-  // Merge RPC extensions list with any extra vault extensions discovered by the Luau VM. One
-  // loaded for this run (`brulion-cli app load`) runs without the notebook's approval: it has
-  // nothing there to approve or to switch, only its own way out.
+  const pendingEphemeral = useMemo(
+    () => vmList?.pendingEphemeral ?? [],
+    [vmList?.pendingEphemeral],
+  );
+
+  // Merge RPC extensions list with any extra vault or ephemeral extensions discovered by the WASM VM.
   const mergedInstalled = useMemo(() => {
     const rpcIds = new Set(extensions.map((ext) => ext.id));
     const extras = (vmList?.extensions ?? [])
@@ -817,11 +889,14 @@ export function ExtensionsView() {
       .map((vmExt) => ({
         id: vmExt.id,
         name: vmExt.name,
-        description: vmExt.live === undefined ? vmExt.description : t('extensionsLiveDesc'),
+        description:
+          vmExt.live === undefined && !vmExt.ephemeral
+            ? vmExt.description
+            : t('extensionsLiveDesc'),
         enabled: vmExt.enabled,
         builtIn: false,
         trusted: false,
-        loadedForRun: vmExt.live !== undefined,
+        loadedForRun: vmExt.live !== undefined || Boolean(vmExt.ephemeral),
         commands: vmExt.commands.map((c) => ({ id: c.id, title: c.label })),
       }));
     return [...extensions, ...extras];
@@ -851,6 +926,67 @@ export function ExtensionsView() {
         message: err instanceof Error ? err.message : String(err),
         tone: 'danger',
       });
+    }
+  };
+
+  const exportLive = async (id: string) => {
+    if (exportingLiveId) return;
+    setExportingLiveId(id);
+    try {
+      const res = await extVmExportEphemeral(id);
+      if (!res.ok) {
+        pushToast({
+          id: `ext-live-export-err-${Date.now()}`,
+          message: t('extensionsLiveExportFailed', { message: res.error || 'error' }),
+          tone: 'danger',
+        });
+        return;
+      }
+      await refreshCoreData();
+      await refreshVmList();
+      pushToast({
+        id: `ext-live-exported-${Date.now()}`,
+        message: t('extensionsLiveExportedToast', { path: res.path }),
+        tone: 'success',
+        ...(res.path
+          ? {
+              actionLabel: res.path,
+              onAction: () => handleOpenPageTitle(res.path),
+            }
+          : {}),
+      });
+    } catch (err) {
+      pushToast({
+        id: `ext-live-export-err-${Date.now()}`,
+        message: t('extensionsLiveExportFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+        tone: 'danger',
+      });
+    } finally {
+      setExportingLiveId(null);
+    }
+  };
+
+  const rejectPendingEphemeral = async (pending: PendingEphemeralApprovalDto) => {
+    if (rejectingPendingId) return;
+    setRejectingPendingId(pending.id);
+    try {
+      await extVmRejectEphemeral(pending.id);
+      await refreshVmList();
+      pushToast({
+        id: `ext-ephemeral-rejected-${Date.now()}`,
+        message: t('extEphemeralRejectedToast', { name: pending.title || pending.id }),
+        tone: 'neutral',
+      });
+    } catch (err) {
+      pushToast({
+        id: `ext-ephemeral-reject-err-${Date.now()}`,
+        message: err instanceof Error ? err.message : String(err),
+        tone: 'danger',
+      });
+    } finally {
+      setRejectingPendingId(null);
     }
   };
 
@@ -1113,6 +1249,75 @@ export function ExtensionsView() {
             </div>
           ) : null}
 
+          {pendingEphemeral.length > 0 ? (
+            <section
+              className="ext-ephemeral-pending"
+              aria-label={t('extEphemeralPendingHeading')}
+              data-testid="ext-ephemeral-pending-list"
+            >
+              <h2 className="ext-ephemeral-pending__heading">
+                <ShieldAlert size={15} />
+                <span>{t('extEphemeralPendingHeading')}</span>
+              </h2>
+              <div className="ext-ephemeral-pending__cards">
+                {pendingEphemeral.map((pending) => (
+                  <article
+                    key={pending.id}
+                    className="ext-ephemeral-pending__card"
+                    data-testid={`ext-ephemeral-pending-${pending.id}`}
+                  >
+                    <div className="ext-ephemeral-pending__info">
+                      <div className="ext-ephemeral-pending__title-line">
+                        <strong className="extension-row__name">
+                          {pending.title || pending.id}
+                        </strong>
+                        {pending.who ? (
+                          <Badge kind="agent">
+                            {t('extensionsLiveFrom', { who: pending.who })}
+                          </Badge>
+                        ) : null}
+                        <Badge kind="warning">{t('extEphemeralSessionBadge')}</Badge>
+                        <Badge kind="neutral">
+                          {t('extAbiVersionBadge', { version: pending.abiVersion })}
+                        </Badge>
+                        {pending.sha256 ? (
+                          <code className="pp-code-meta">{pending.sha256.slice(0, 12)}</code>
+                        ) : null}
+                      </div>
+                      <div className="ext-ephemeral-pending__perms">
+                        {pending.permissions.map((perm) => (
+                          <Badge key={perm} kind="warning">
+                            <ShieldCheck size={12} />
+                            <span>{perm}</span>
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="ext-ephemeral-pending__actions">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid={`ext-ephemeral-approve-${pending.id}`}
+                        onClick={() => openEphemeralPluginApproval(pending)}
+                      >
+                        {t('extEphemeralReviewApproveBtn')}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={rejectingPendingId === pending.id}
+                        data-testid={`ext-ephemeral-reject-${pending.id}`}
+                        onClick={() => void rejectPendingEphemeral(pending)}
+                      >
+                        {t('extEphemeralDiscardBtn')}
+                      </Button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
           {visible.length === 0 ? (
             <EmptyState message={t('extensionsEmpty')} />
           ) : (
@@ -1123,11 +1328,12 @@ export function ExtensionsView() {
                 const vmViews = vmExt?.views ?? [];
                 const vmErrors = vmExt?.errors ?? [];
                 const loadedForRun = 'loadedForRun' in ext && ext.loadedForRun;
+                const isEphemeral = Boolean(vmExt?.ephemeral || vmExt?.live !== undefined);
                 const reactionsStopped = REACTIONS_STOPPED[vmExt?.reactionsStopped ?? ''];
-                // The commands of a page's Luau, and of live code in whatever place it runs, only
+                // The commands of a page's plugin, and of live code in whatever place it runs, only
                 // the VM knows.
                 const commands =
-                  isLuauOfNotebook(ext.id) || vmExt?.live !== undefined
+                  isLuauOfNotebook(ext.id) || isEphemeral
                     ? (vmExt?.commands ?? []).map((c) => ({ id: c.id, title: c.label }))
                     : ext.commands;
                 return (
@@ -1150,6 +1356,31 @@ export function ExtensionsView() {
                               <Chip kind="agent">
                                 {t('extensionsLiveFrom', { who: vmExt.live })}
                               </Chip>
+                            ) : null}
+                            {isEphemeral ? (
+                              <Badge
+                                kind="warning"
+                                data-testid={`ext-ephemeral-badge-${ext.id}`}
+                              >
+                                <Clock size={11} />
+                                <span>{t('extEphemeralSessionBadge')}</span>
+                              </Badge>
+                            ) : null}
+                            {typeof vmExt?.generation === 'number' && vmExt.generation > 0 ? (
+                              <Badge
+                                kind="neutral"
+                                data-testid={`ext-gen-badge-${ext.id}`}
+                              >
+                                {t('extGenerationBadge', { gen: vmExt.generation })}
+                              </Badge>
+                            ) : null}
+                            {typeof vmExt?.abiVersion === 'number' && vmExt.abiVersion > 0 ? (
+                              <Badge
+                                kind="neutral"
+                                data-testid={`ext-abi-badge-${ext.id}`}
+                              >
+                                {t('extAbiVersionBadge', { version: vmExt.abiVersion })}
+                              </Badge>
                             ) : null}
                             {loadedForRun ? null : (
                               <>
@@ -1238,17 +1469,30 @@ export function ExtensionsView() {
                               <Settings2 size={15} />
                             </Button>
                           ) : null}
-                          {vmExt?.live !== undefined ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              icon={<BrulionIcon name="x" size={13} />}
-                              aria-label={t('extensionsLiveRemoveAria', { name: ext.name })}
-                              data-testid={`ext-live-remove-${ext.id}`}
-                              onClick={() => void removeLive(ext.id, ext.name)}
-                            >
-                              {t('extensionsLiveRemove')}
-                            </Button>
+                          {isEphemeral ? (
+                            <>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                loading={exportingLiveId === ext.id}
+                                icon={<Download size={13} />}
+                                aria-label={t('extensionsLiveExportAria', { name: ext.name })}
+                                data-testid={`ext-live-export-${ext.id}`}
+                                onClick={() => void exportLive(ext.id)}
+                              >
+                                {t('extensionsLiveExport')}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon={<BrulionIcon name="x" size={13} />}
+                                aria-label={t('extensionsLiveRemoveAria', { name: ext.name })}
+                                data-testid={`ext-live-remove-${ext.id}`}
+                                onClick={() => void removeLive(ext.id, ext.name)}
+                              >
+                                {t('extensionsLiveRemove')}
+                              </Button>
+                            </>
                           ) : null}
                           {loadedForRun ? null : (
                             <button
@@ -1618,7 +1862,19 @@ export function ExtensionsView() {
         <section className="ext-console-section" data-testid="luau-console-panel">
           <div className="ext-console-header">
             <div>
-              <h2 className="ext-console-header__title">{t('extensionsConsoleTitle')}</h2>
+              <div className="ext-console-header__title-row">
+                <h2 className="ext-console-header__title">{t('extensionsConsoleTitle')}</h2>
+                <Badge
+                  kind={bloodStatus?.available ? 'success' : 'warning'}
+                  data-testid="blood-toolchain-status"
+                >
+                  {bloodStatus?.available
+                    ? t('bloodScratchStatusReady', {
+                        version: bloodStatus.bloodVersion || 'Blood',
+                      })
+                    : t('bloodScratchStatusUnavailable')}
+                </Badge>
+              </div>
               <p className="ext-console-header__subtitle">{t('extensionsConsoleSubtitle')}</p>
             </div>
             <div className="ext-console-header__controls">
@@ -1640,6 +1896,24 @@ export function ExtensionsView() {
               </label>
             </div>
           </div>
+
+          {bloodStatus && !bloodStatus.available ? (
+            <div
+              className="ext-runtime-notice"
+              role="status"
+              data-testid="blood-toolchain-unavailable-notice"
+            >
+              <BrulionIcon name="circle-alert" size={15} />
+              <span>
+                {t('bloodScratchUnavailableNotice', {
+                  code: bloodStatus.errorCode || 'blood_toolchain_unavailable',
+                })}
+                {isNative && !isAndroidPlatform
+                  ? ` ${t('bloodScratchUnavailableDesktopHint')}`
+                  : ''}
+              </span>
+            </div>
+          ) : null}
 
           <div className="ext-console-snippets">
             <span className="ext-console-snippets__label">{t('extensionsConsoleSnippetsLabel')}:</span>
@@ -1680,6 +1954,26 @@ export function ExtensionsView() {
                 onClick={() => void handleConsoleRun()}
               >
                 {t('extensionsConsoleRunBtn')}
+              </Button>
+              <Button
+                variant={consoleAllowWrite ? 'danger' : 'secondary'}
+                size="sm"
+                aria-pressed={consoleAllowWrite}
+                aria-label={t('bloodScratchWriteToggleAria')}
+                data-testid="blood-scratch-write-toggle"
+                onClick={() => setConsoleAllowWrite((prev) => !prev)}
+              >
+                {consoleAllowWrite ? t('bloodScratchWriteEnabled') : t('bloodScratchReadOnly')}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={consoleResetting}
+                icon={<RotateCcw size={13} />}
+                data-testid="blood-scratch-reset-btn"
+                onClick={() => void handleConsoleReset()}
+              >
+                {t('bloodScratchResetBtn')}
               </Button>
               {consoleHistory.length > 0 ? (
                 <Button

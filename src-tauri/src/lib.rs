@@ -352,6 +352,11 @@ pub fn run() {
                 extensions_vm::ext_vm_eval_macro,
                 extensions_vm::ext_vm_answer_question,
                 extensions_vm::ext_vm_unload_live,
+                extensions_vm::ext_vm_approve_ephemeral,
+                extensions_vm::ext_vm_reject_ephemeral,
+                extensions_vm::ext_vm_export_ephemeral,
+                extensions_vm::ext_vm_blood_status,
+                extensions_vm::ext_vm_blood_scratch_reset,
                 extensions_vm::ext_vm_list_timers,
                 extensions_vm::ext_vm_stop_timer,
                 extensions_vm::ext_vm_exercises_search,
@@ -656,6 +661,9 @@ pub fn run() {
             // On a computer the device state of a notebook lives where `brulion-cli` keeps it;
             // on Android it lives in Tauri's private `app_data_dir` (`<app data>/vaults/<id>`).
             let device_state = backend::device_state_config(&ipc_data_dir, app_data_dir.as_deref());
+            if let Ok(cache_dir) = app.path().app_cache_dir() {
+                extensions_vm::sweep_stale_scratch_dirs(&cache_dir);
+            }
             let gym_photo_cache_fallback = app
                 .path()
                 .app_cache_dir()

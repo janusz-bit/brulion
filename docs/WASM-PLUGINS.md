@@ -1,13 +1,12 @@
 # WebAssembly Plugins (`wasmi`)
 
-Brulion supports two complementary scripting layers sharing one notebook API (`Host`), one
-declarative UI tree (`brulion.ui` / `viewtree`), one permission model (`write`, `ai`, `app`), and
-one suspend/resume model (`ask`, `choose`, `form`, `ai`):
-
-| Layer | Runtime | Best for | Where it lives |
-|---|---|---|---|
-| **Luau** (`brulion-extensions`) | `mlua` (Luau 0.748) | Quick inline scripts edited directly inside notes, live Luau console, AI-generated extensions | Any note tagged `#extension` / `#rozszerzenie` |
-| **WASM** (`brulion-wasm-plugins`) | `wasmi` (100% pure Rust) | Built-in modules (`nawyki`, `silownia`, `fiszki`, `asystent`) and heavier third-party plugins written in Rust, Go/TinyGo, Zig, C, or AssemblyScript | Markdown notes inside the special folder `Plugins/` (`Wtyczki/` in Polish, `Erweiterungen/` in German) |
+Brulion runs **all** plugins — built-in modules (`nawyki`, `silownia`, `fiszki`, `asystent`),
+synced notebook plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`), ephemeral session plugins
+(`app load --wasm`), and desktop Blood Scratch / REPL snippets — inside one pure-Rust
+**WebAssembly Plugin Kernel** (`brulion-wasm-plugins` over `wasmi`, ABI v1/v2) sharing one notebook
+API (`Host`), one declarative UI tree (`brulion.ui` / `viewtree`), one permission model (`write`,
+`ai`, `app`), and one suspend/resume model (`ask`, `choose`, `form`, `ai`). Legacy Luau scripting
+(`mlua` / `luau0-src`) was retired in Plugin Kernel Stage 2 (`docs/PLUGIN-KERNEL.md`).
 
 Because `wasmi` is 100% pure Rust with zero C/C++ dependencies, WASM plugins execute identically
 across **Tauri desktop** (Linux/Windows/macOS), **Android**, **`brulion-cli`**, and the
@@ -533,3 +532,25 @@ The desktop and the Android app make these calls; the browser edition makes none
 * **Atomic stage-and-swap & `brulion_dispose`:** Reloading a plugin instantiates and stages the new generation (`gen_id`) before committing; if compilation, validation, manifest checks, or `brulion_init` fails, the previous generation stays active untouched. When a new generation commits or a plugin unloads, the engine runs optional `brulion_dispose()` best-effort, stops tracked plugin timers (`timer.set`/`timer.clear`/`timer.list`), and atomically unwinds old effects.
 * **Host extensions:** Adds `timer.set`, `timer.clear`, `timer.list`, `app.decorate`, `app.decorators`, and `app.remove` for `"decorate"`.
 * **Live control & introspection:** Exposed via `app load --wasm <file>` (IPC `wasmBase64`), `runtime.inspect` / `runtimeInspect` / `brulion-cli wasm inspect [--app]`, and `plugin.docs.{list,read}` / `pluginDocsList` / `pluginDocsRead` / `brulion-cli wasm docs`.
+
+---
+
+## Dual-Track Self-Extension & Blood Scratch / REPL (Plugin Kernel Stage 5)
+
+### Track 1: Ephemeral Session Plugins (`app load --wasm`)
+
+* `brulion-cli app load <id> --wasm <file.wasm> [--permissions ...]` (or `--project <dir>` to compile and relink locally) loads a `.wasm` binary strictly in memory for the current session (`ephemeral: true`, cleared automatically on restart or notebook switch).
+* Read-only plugins (no `write`/`ai`/`app` permissions or privileged `declaredCaps`) activate immediately.
+* Privileged ephemeral plugins stage in memory (`pending_ephemeral`) and emit `brulion://ephemeral-plugin-approval`, opening `ShellExtensionApproval` in the desktop window to show the sender, short SHA-256, byte size, `sourceLang`, ABI version, requested permissions, `declaredCaps`, and declared commands/views/slots/decorators/toolsets/seams/middleware before execution. Approval (`ext_vm_approve_ephemeral`) and rejection (`ext_vm_reject_ephemeral`) are WebView-only Tauri commands — never reachable over the IPC socket.
+* In **Extensions → Installed**, active ephemeral plugins display `Session only`, `gen #<N>`, and `ABI v2` badges alongside one-click **Export to notebook** (`ext_vm_export_ephemeral` / `brulion-cli plugin export <id>`, which writes a note under `Plugins/` without auto-approving it) and **Revert / Unload** (`ext_vm_unload_live`).
+
+### Track 2: Durable Authoring (`plugin new` / `check` / `test` / `apply`)
+
+* `brulion-cli plugin new <name> --lang blood|rust [--dir <path>]` scaffolds a standalone ABI v2 plugin package (manifest, command, view, toolset, unit tests, and `README.md`).
+* `brulion-cli plugin check <path>` and `plugin test <path>` run guest tests, enforce zero WASI imports via the pure-Rust Section-2 relinker (`rust/crates/brulion-wasm-plugins/src/relink.rs`), validate `declaredCaps` against requested permissions, and dry-run `brulion_manifest` inside `wasmi`.
+* `brulion-cli plugin apply <path>` compiles Blood (`blood build --target wasm32-unknown --emit cdylib --opt=z --lto=full` + Section-2 `env -> brulion` relink) or Rust (`wasm32-unknown-unknown` with `--remap-path-prefix`), repacks `--vault-note` files preserving surrounding prose without ever writing `ext-approvals.json`, or hot-swaps generations atomically via IPC `pluginApply` with rollback on failure.
+
+### Optional Desktop Blood Scratch / REPL
+
+* In **Extensions → Plugin console** (and `brulion-cli app eval`), desktop builds with an external `blood` toolchain on `PATH` (or configured per device in **Settings → Extensions → Blood toolchain path**, persisted in `shell-state.json` only) compile Blood snippets into zero-WASI `wasm32-unknown` modules inside an owner-only `0o700` cache directory and run them in `wasmi` (`timeout_ms = 2000`, `64 MiB`, read-only by default unless **Allow writes** is toggled on).
+* On Browser WASM, Android, or desktop machines without `blood`/`wasm-ld`, Brulion honestly reports `blood_toolchain_unavailable` in both UI and CLI.

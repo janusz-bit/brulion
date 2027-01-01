@@ -34,10 +34,13 @@ use brulion_extensions::builtin::builtin_extensions;
 
 mod app_bridge;
 mod app_settings;
+mod blood_scratch;
 mod calls;
 mod commands;
 mod convert;
 mod dto;
+mod ephemeral_approval;
+mod plugin_apply;
 mod policy;
 mod session;
 mod session_calls;
@@ -48,6 +51,7 @@ mod session_reactions;
 pub(crate) mod tests;
 mod worker;
 
+pub use self::blood_scratch::sweep_stale_scratch_dirs;
 pub(crate) use self::calls::ReactionRound;
 // Re-export Tauri commands via glob so `#[tauri::command]` macro-generated `__cmd__*` and
 // `__tauri_command_name_*` items remain visible to `tauri::generate_handler!` in `lib.rs`.
@@ -61,6 +65,7 @@ pub(crate) use self::commands::list_blocking;
 pub use self::commands::*;
 pub(crate) use self::commands::{ai_model_info, show_extension_writes};
 pub use self::dto::*;
+pub use self::ephemeral_approval::EPHEMERAL_PLUGIN_APPROVAL_EVENT;
 pub use self::session::VmNotebook;
 pub use self::worker::{ExtensionsVmRuntime, search_exercises};
 // Keep crate-visible types reachable at `extensions_vm::{PendingAppAction, WaitingReaction}`

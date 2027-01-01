@@ -349,6 +349,13 @@ Never compute a hash yourself.
 | `wasm toolset <key>` | `--scope global\|notebook\|project\|thread [--scope-id ID] (--enable \| --disable \| --inherit) [--app]` | set or clear a `switchedTools` override (`<plugin_id>:<toolset_id>`) at global/project (device store), notebook (`.brulion/profile.toml`), or thread (`.brulion/chats/<id>.json`) scope; honors `--read-only` and `--dry-run` (host-local device scopes refused over remote MCP) | yes |
 | `wasm seams` | `[--seam tools\|prompt-sections\|importer\|exporter\|webhook-trigger] [--app]` | list registered capability seams (and toolsets when `--seam` is omitted or `tools`) declared by built-in and approved vault WASM plugins | |
 | `wasm presets` | `[--app]` | list built-in and custom Agent Presets resolved across all 4 profile layers (`--app` queries live `agentsPresetsList`) | |
+| `plugin new <name>` | `--lang blood\|rust [--dir PATH] [--permissions LIST] [--force]` | scaffold a standalone ABI v2 Blood or Rust WebAssembly plugin package with starter command, view, toolset, unit tests, and `README.md` | yes |
+| `plugin check <path>` | `[--permissions LIST]` | validate a `.wasm` binary, plugin note, or Blood/Rust project directory: fail-closed zero-WASI Section-2 import audit, `wasmi` manifest dry-run, `validate_manifest_v2` (`declaredCaps` vs permissions + cycle check), and static `package.blood` `caps: [...]` check | |
+| `plugin test <path>` | `[--permissions LIST]` | run guest unit tests (`cargo test` / `blood test`), full `plugin check` validation, and dry-run `wasmi` view/command smoke checks | |
+| `plugin apply <path>` | `[--id ID] [--title T] [--permissions LIST] [--vault-note] [--out PATH] [--raw \| --link] [--app]` | compile/relink (Blood/Rust) or read `.wasm`, validate zero-WASI + ABI v2 manifest, then pack/update a vault note preserving surrounding prose (`--vault-note`, never writing `ext-approvals.json`) and/or atomically hot-swap into the running app (`--app`, IPC `pluginApply`) | yes |
+| `plugin export <id>` | `[--title T] [--out PATH] [--raw \| --link]` | promote an active ephemeral session WASM plugin from the running app (IPC `pluginExport`) into a durable vault note under `Plugins/` / `Wtyczki/` / `Erweiterungen/` (never auto-approves in `ext-approvals.json`) | yes |
+| `plugin inspect` | `[--app]` | alias of `wasm inspect`: inspect WASM Plugin Kernel runtime, generation leases, ABI versions, and reversible effect graph | |
+| `plugin docs [plugin]` | `[--topic T] [--outline] [--section H] [--app]` | alias of `wasm docs`: list or read embedded Markdown plugin documentation (`README` and `docs/<topic>.md`) | |
 | `uri build <action>` | `[--page P] [--title T] [--heading H] [--date D] [--text T \| --stdin] [--due D] [--remind D] [--query Q] [--partner P] [--params JSON] [--named] [--with-key] [--web]` | a brulion:// address (docs/UI.md "Automation"): `{uri, action}`; `--with-key` adds the notebook's automation key from this device (exit 3 `no_key` without one) and its name. `chat` — a prompt link — takes the text as its `prompt` (what nobody sees taken out, at most 8 000 characters: `{hidden, capped}` say so) and `--partner` (`acp:claude`) | |
 | `uri parse <uri>` | `[--stdin]` | what an address asks: `{action, access (open, write, run), scheme, params, vault?, source?, id?, xSuccess?, xError?, hasKey}` — never the key itself | |
 | `uri run <uri>` | `[--stdin]` | carry an address out in the notebook (below "brulion:// addresses"): a write's `{ok, action, path, line, block, kind, reminder?, created, changed, hashBefore, hashAfter, diff?}`, an opening's `route` | yes |
@@ -795,10 +802,10 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   (**fail-closed**: traps, timeouts, or denials return `isError: true` without mutating the vault)
   and `tools/post-execute` middleware (**fail-open** with warning, followed by host secret
   redaction).
-* **Excluded from MCP (`mcp: false`, 41 registered commands in
+* **Excluded from MCP (`mcp: false`, 47 registered commands in
   `rust/crates/brulion-cli/src/registry/defs.rs`):**
-  * 8 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
-    `habit tick`, `habit skip`, `card grade`);
+  * 10 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
+    `habit tick`, `habit skip`, `card grade`, `plugin inspect`, `plugin docs`);
   * 4 meta/init commands (`init`, `help`, `schema`, `completion`);
   * 5 MCP server management commands (`mcp`, `mcp serve`, `mcp password`, `mcp clients`,
     `mcp revoke`);
@@ -811,7 +818,8 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   * 4 host-filesystem importer/exporter commands (`import`, `import formats`, `export`,
     `export formats`);
   * 1 webhook server command (`app hooks serve`);
-  * 1 WASM binary packer command (`wasm pack`).
+  * 5 host-filesystem WASM/plugin authoring commands (`wasm pack`, `plugin new`, `plugin check`,
+    `plugin test`, `plugin apply`).
 * The notebook stays open and indexed across calls: calls after the first reuse the loaded index
   from the device's index cache (shared with the app) and parse only changed notes on worker
   threads (10 000 notes on a laptop: ≈ 0.3 s from cache, ≈ 0.35 s full parse). *(Status: automatic

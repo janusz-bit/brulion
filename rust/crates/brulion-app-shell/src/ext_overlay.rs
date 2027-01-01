@@ -162,11 +162,15 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         // Device-local desktop layout preferences
         "sidebarwidth",
         "showallfiletypes",
-        // Stage 4 device-local plugin profile, switchedTools, and local dev toolchain settings
+        // Stage 4/5 device-local plugin profile, switchedTools, and local Blood/dev toolchain settings
         "pluginprofile",
         "devicepluginoverrides",
         "switchedtools",
         "bloodtoolchainpath",
+        "bloodbinarypath",
+        "bloodpath",
+        "bloodbin",
+        "bloodwasmld",
         "devplugindirs",
     ];
     if EXACT.contains(&norm.as_str()) {
@@ -195,6 +199,10 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         "devicepluginoverrides",
         "switchedtools",
         "bloodtoolchain",
+        "bloodbinary",
+        "bloodpath",
+        "bloodbin",
+        "bloodwasmld",
         "devplugindir",
     ];
     PREFIXES.iter().any(|p| norm.starts_with(p))
@@ -3010,6 +3018,29 @@ mod tests {
         assert!(is_restricted_app_setting("showAllFileTypes"));
         assert!(is_restricted_app_setting("show_all_file_types"));
         assert!(is_restricted_app_setting("SHOW-ALL-FILE-TYPES"));
+    }
+
+    #[test]
+    fn blood_toolchain_setting_keys_are_restricted_from_extensions() {
+        for key in [
+            "bloodToolchainPath",
+            "blood_toolchain_path",
+            "BLOOD-TOOLCHAIN-PATH",
+            "bloodBinaryPath",
+            "blood_binary_path",
+            "bloodPath",
+            "blood_path",
+            "bloodBin",
+            "blood_bin",
+            "bloodWasmLd",
+            "blood_wasm_ld",
+            "BLOOD-WASM-LD",
+        ] {
+            assert!(
+                is_restricted_app_setting(key),
+                "expected Blood toolchain key `{key}` to be restricted"
+            );
+        }
     }
 
     #[test]

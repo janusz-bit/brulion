@@ -215,6 +215,9 @@ test('brulion.choose accepts digit shortcuts immediately on open without prior T
     permissions: ['write', 'app'],
     wasmBase64: fs.readFileSync(smokeWasm).toString('base64'),
   });
+  await app.waitFor({ objectName: 'ext-approval-run' }, 20_000);
+  await app.click({ objectName: 'ext-approval-run' });
+  await app.waitFor({ objectName: 'ext-approval-run', gone: true }, 20_000);
 
   await app.control.call('navigate', { route: 'extensions' });
   await app.waitFor({ text: 'Wybierz ćwiczenie QA', exact: true }, 30_000);

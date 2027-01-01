@@ -76,20 +76,28 @@ fn engine_loads_builtin_extensions_including_silownia() {
 }
 
 #[test]
-fn console_eval_returns_honest_luau_removed_error() {
+fn console_eval_returns_honest_blood_toolchain_unavailable_error() {
     let dir = tempdir().expect("temp vault");
     fs::write(dir.path().join("Note One.md"), "# Note One\nHello world\n").expect("write note");
 
     let mut session =
         VmSession::open(&dir.path().to_string_lossy(), "en").expect("open VM session");
 
-    let res = session.eval_console("print('hi from luau')\nreturn 6 * 7", None);
-    assert!(!res.ok, "Luau console eval must fail after Stage 2 removal");
+    let res = session.eval_console(
+        "brulion.today()",
+        None,
+        false,
+        Some("/definitely-missing-blood-compiler"),
+        None,
+    );
     assert!(
-        res.error
-            .as_deref()
-            .is_some_and(|e| e.contains("Plugin Kernel Stage 2")),
-        "unexpected error: {:?}",
+        !res.ok,
+        "Blood Scratch eval must fail cleanly when blood binary is absent"
+    );
+    assert_eq!(res.status, "blood_toolchain_unavailable");
+    assert!(
+        res.error.is_some(),
+        "expected actionable error message: {:?}",
         res.error
     );
 }

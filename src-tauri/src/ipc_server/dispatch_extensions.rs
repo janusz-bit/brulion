@@ -8,12 +8,54 @@ use brulion_ipc::protocol::control_error;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::backend::AppBackend;
-use crate::extensions_vm::{ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook};
+use crate::extensions_vm::{
+    EPHEMERAL_PLUGIN_APPROVAL_EVENT, ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook,
+    show_extension_writes,
+};
 use crate::rpc::SHELL_EVENT;
 
 use super::bridge::{MethodFailure, dispatch_backend_rpc};
 use super::params::add_what_the_vm_knows;
-use super::runtime::{IpcShared, effective_who};
+use super::runtime::{IpcRuntime, IpcShared, effective_who};
+
+/// Records an approved ephemeral plugin activation in `IpcShared` so `app revert` and `app events`
+/// observe it identically to a read-only `load`.
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+pub(crate) fn record_approved_ephemeral_load<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    title: &str,
+    permissions: &[String],
+    who: &str,
+    previous: Option<&LiveExtensionSnapshot>,
+) {
+    let Some(ipc) = app.try_state::<IpcRuntime>() else {
+        return;
+    };
+    let before_val = previous
+        .and_then(|p| serde_json::to_value(p).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let after_val = serde_json::json!({
+        "id": id,
+        "title": title,
+        "permissions": permissions,
+    });
+    ipc.shared
+        .record_change("load", who, Some(id.to_owned()), before_val, after_val);
+    ipc.shared.record_event(
+        "extensions",
+        serde_json::json!({ "action": "load", "id": id }),
+    );
+    ipc.shared.record_event(
+        "live",
+        serde_json::json!({ "action": "load", "id": id, "client": who, "approved": true }),
+    );
+}
 
 /// Pushes an updated host extension overlay into `AppBackend` and emits resulting `ShellEvent`s.
 #[cfg(any(
@@ -279,7 +321,17 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
                 .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
             push_overlay_to_backend(app, outcome.overlay);
 
-            if outcome.result.ok {
+            if let Some(pending) = outcome.pending_approval {
+                let _ = app.emit(EPHEMERAL_PLUGIN_APPROVAL_EVENT, &pending);
+                shared.record_event(
+                    "extensions",
+                    serde_json::json!({
+                        "action": "ephemeral_pending",
+                        "id": pending.id,
+                        "sha256": pending.sha256,
+                    }),
+                );
+            } else if outcome.result.ok {
                 let before_val = outcome
                     .previous
                     .as_ref()
@@ -316,6 +368,224 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
                 );
             }
             serde_json::to_value(&outcome.result)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))
+        }
+
+        "pluginApply" => {
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginApply requires non-empty `id`",
+                    )
+                    .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            if id == "*console*" {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "Extension id `*console*` is reserved",
+                )
+                .with_details(serde_json::json!({ "param": "id" })));
+            }
+            let wasm_base64 = params
+                .get("wasmBase64")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginApply requires non-empty `wasmBase64`",
+                    )
+                    .with_details(serde_json::json!({ "param": "wasmBase64" }))
+                })?;
+            let title = params
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_owned();
+            let permissions = parse_permissions_param(params)?;
+
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
+                ));
+            };
+            vm.attach_app(app);
+            let (notebook, dark) = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    VmNotebook::of_backend(&backend),
+                    backend.settings_snapshot().dark,
+                )
+            };
+            let Some(notebook) = notebook else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Open a notebook before applying a live plugin",
+                ));
+            };
+
+            let spec = LiveExtensionSnapshot {
+                id: id.to_owned(),
+                title,
+                source: String::new(),
+                permissions,
+                who: effective_who(client),
+                wasm_base64: Some(wasm_base64.to_owned()),
+            };
+            let outcome = vm
+                .apply_plugin_blocking(&notebook, dark, spec)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e))?;
+            push_overlay_to_backend(app, outcome.overlay);
+
+            if let Some(pending) = outcome.pending_approval {
+                let _ = app.emit(EPHEMERAL_PLUGIN_APPROVAL_EVENT, &pending);
+                shared.record_event(
+                    "extensions",
+                    serde_json::json!({
+                        "action": "ephemeral_pending",
+                        "id": pending.id,
+                        "sha256": pending.sha256,
+                    }),
+                );
+            } else if outcome.result.ok {
+                let before_val = outcome
+                    .previous
+                    .as_ref()
+                    .and_then(|p| serde_json::to_value(p).ok())
+                    .unwrap_or(serde_json::Value::Null);
+                let after_val = serde_json::json!({
+                    "id": outcome.result.id,
+                    "title": outcome.result.title,
+                    "permissions": outcome.result.permissions,
+                });
+                shared.record_change(
+                    "load",
+                    client,
+                    Some(outcome.result.id.clone()),
+                    before_val,
+                    after_val,
+                );
+                shared.record_event(
+                    "extensions",
+                    serde_json::json!({ "action": "apply", "id": outcome.result.id }),
+                );
+                shared.record_event(
+                    "live",
+                    serde_json::json!({ "action": "apply", "id": outcome.result.id, "client": client }),
+                );
+            } else {
+                shared.record_event(
+                    "console",
+                    serde_json::json!({
+                        "kind": "error",
+                        "source": outcome.result.id,
+                        "error": outcome.result.error,
+                    }),
+                );
+            }
+            serde_json::to_value(&outcome.result)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))
+        }
+
+        "pluginExport" => {
+            let id = params
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginExport requires non-empty `id`",
+                    )
+                    .with_details(serde_json::json!({ "param": "id" }))
+                })?;
+            let title = params
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let out_path = params
+                .get("out")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let raw = match params.get("raw") {
+                None | Some(serde_json::Value::Null) => false,
+                Some(serde_json::Value::Bool(b)) => *b,
+                Some(_) => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginExport `raw` must be a boolean",
+                    )
+                    .with_details(serde_json::json!({ "param": "raw" })));
+                }
+            };
+            let link = match params.get("link") {
+                None | Some(serde_json::Value::Null) => false,
+                Some(serde_json::Value::Bool(b)) => *b,
+                Some(_) => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginExport `link` must be a boolean",
+                    )
+                    .with_details(serde_json::json!({ "param": "link" })));
+                }
+            };
+            if raw && link {
+                return Err(MethodFailure::new(
+                    control_error::BAD_PARAMS,
+                    "pluginExport takes `raw` or `link`, not both",
+                ));
+            }
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
+                ));
+            };
+            vm.attach_app(app);
+            let notebook = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                VmNotebook::of_backend(&backend)
+            };
+            let Some(notebook) = notebook else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Open a notebook before exporting an ephemeral plugin",
+                ));
+            };
+            let (dto, mutated) = vm
+                .export_ephemeral_blocking(&notebook, None, None, id, title, out_path, raw, link)
+                .map_err(|err| {
+                    if err.starts_with("No active ephemeral plugin") {
+                        MethodFailure::new(control_error::NOT_FOUND, err)
+                    } else if err.starts_with("Export path") || err.contains("not both") {
+                        MethodFailure::new(control_error::BAD_PARAMS, err)
+                    } else {
+                        MethodFailure::new(control_error::FAILED, err)
+                    }
+                })?;
+            show_extension_writes(app, &notebook.root, &mutated);
+            shared.record_event(
+                "extensions",
+                serde_json::json!({
+                    "action": "export",
+                    "id": id,
+                    "path": dto.path,
+                    "requiresApproval": true,
+                }),
+            );
+            serde_json::to_value(&dto)
                 .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))
         }
 
@@ -432,11 +702,68 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
         }
 
         "eval" => {
-            let _ = (app, params, shared);
-            Err(MethodFailure::new(
-                control_error::BAD_PARAMS,
-                "luau_removed: Luau scripting was removed in Plugin Kernel Stage 2",
-            ))
+            let code = params
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(control_error::BAD_PARAMS, "eval requires non-empty `code`")
+                        .with_details(serde_json::json!({ "param": "code" }))
+                })?;
+            let extension = params
+                .get("extension")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let allow_write = match params.get("allowWrite") {
+                None | Some(serde_json::Value::Null) => false,
+                Some(serde_json::Value::Bool(b)) => *b,
+                Some(_) => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "eval `allowWrite` must be a boolean",
+                    )
+                    .with_details(serde_json::json!({ "param": "allowWrite" })));
+                }
+            };
+            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
+                return Err(MethodFailure::new(
+                    control_error::NOT_READY,
+                    "Extensions VM runtime is not ready",
+                ));
+            };
+            vm.attach_app(app);
+            let notebook = {
+                let state = app.state::<Mutex<AppBackend>>();
+                let backend = state.lock().unwrap_or_else(|e| e.into_inner());
+                VmNotebook::of_backend(&backend)
+            };
+            let configured_blood = crate::platform_desktop::configured_blood_toolchain_path(app);
+            let result = vm.eval_console_blocking(
+                notebook.as_ref(),
+                code,
+                extension,
+                allow_write,
+                configured_blood.as_deref(),
+            );
+            if let Some(ref nb) = notebook
+                && !result.mutated_paths.is_empty()
+            {
+                show_extension_writes(app, &nb.root, &result.mutated_paths);
+            }
+            if !result.ok {
+                shared.record_event(
+                    "console",
+                    serde_json::json!({
+                        "kind": "error",
+                        "source": "console",
+                        "status": result.status,
+                        "error": result.error,
+                    }),
+                );
+            }
+            serde_json::to_value(&result)
+                .map_err(|e| MethodFailure::new(control_error::FAILED, e.to_string()))
         }
 
         "runtimeInspect" => {

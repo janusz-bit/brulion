@@ -189,19 +189,19 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
       expect(pl.gymPlanNone).toBe('Brak stron z tagiem #plan-treningowy.');
     });
 
-    it('localizes the Luau console search snippet', () => {
+    it('localizes the Blood scratch console search snippet', () => {
       const last = (language: string) => consoleSnippets(language).at(-1)!;
       expect(last('en')).toEqual({
         label: 'brulion.search("workout")',
-        code: 'return brulion.search("workout", 5)',
+        code: 'brulion.search("workout", 5)',
       });
       expect(last('pl')).toEqual({
         label: 'brulion.search("trening")',
-        code: 'return brulion.search("trening", 5)',
+        code: 'brulion.search("trening", 5)',
       });
       expect(last('de')).toEqual({
         label: 'brulion.search("training")',
-        code: 'return brulion.search("training", 5)',
+        code: 'brulion.search("training", 5)',
       });
       expect(last('xx').label).toBe('brulion.search("workout")');
       expect(consoleSnippets('en')).toHaveLength(4);

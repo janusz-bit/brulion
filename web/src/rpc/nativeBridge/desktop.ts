@@ -137,6 +137,7 @@ export interface DesktopSettingsDto {
   detailedLog: boolean;
   onboardingCompleted: boolean;
   trayLanguage: string;
+  bloodToolchainPath: string;
   appVersion: string;
   sourceUrl: string;
   licenseUrl: string;
@@ -154,6 +155,7 @@ export interface DesktopSettingsPatch {
   detailedLog?: boolean;
   onboardingCompleted?: boolean;
   trayLanguage?: string;
+  bloodToolchainPath?: string;
 }
 
 export interface AppUpdateStatusDto {
@@ -251,6 +253,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettingsDto = {
   detailedLog: false,
   onboardingCompleted: false,
   trayLanguage: '',
+  bloodToolchainPath: '',
   appVersion: '0.54.0',
   sourceUrl: 'https://github.com/janusz-bit/brulion',
   licenseUrl: 'https://github.com/janusz-bit/brulion/blob/main/LICENSE',

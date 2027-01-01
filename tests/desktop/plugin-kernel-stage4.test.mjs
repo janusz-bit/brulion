@@ -208,12 +208,11 @@ test('Plugin Kernel Stage 4: ABI v2 toolsets/seams/middleware, 4-layer profile, 
   });
   const wasmB64 = wasmBytes.toString('base64');
 
-  // 1. Load live ABI v2 WASM plugin.
+  // 1. Load read-only live ABI v2 WASM plugin.
   const loaded = await app.control.call('load', {
     id: 'pk-stage4-live',
     title: 'Wtyczka Żółć Stage 4',
     wasmBase64: wasmB64,
-    permissions: ['write'],
   });
   assert.equal(loaded.ok, true, `expected ok load: ${JSON.stringify(loaded)}`);
   assert.equal(loaded.abiVersion, 2);

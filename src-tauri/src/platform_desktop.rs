@@ -1310,6 +1310,8 @@ pub struct DesktopSettingsDto {
     pub detailed_log: bool,
     pub onboarding_completed: bool,
     pub tray_language: String,
+    #[serde(default)]
+    pub blood_toolchain_path: String,
     pub app_version: String,
     pub source_url: String,
     pub license_url: String,
@@ -1339,6 +1341,8 @@ pub struct DesktopSettingsPatch {
     pub onboarding_completed: Option<bool>,
     #[serde(default)]
     pub tray_language: Option<String>,
+    #[serde(default)]
+    pub blood_toolchain_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1352,6 +1356,19 @@ pub struct AppUpdateStatusDto {
     pub checked_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// Reads the device-local configured Blood toolchain binary path from `shell-state.json`.
+/// Returns `None` when unset or empty.
+pub(crate) fn configured_blood_toolchain_path<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let sp = state_path_for(app)?;
+    let path = load_desktop_config(&sp).blood_toolchain_path;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
 }
 
 fn build_settings_dto<R: Runtime>(app: &AppHandle<R>) -> DesktopSettingsDto {
@@ -1380,6 +1397,7 @@ fn build_settings_dto<R: Runtime>(app: &AppHandle<R>) -> DesktopSettingsDto {
         detailed_log: cfg.detailed_log || is_detailed_verbosity(),
         onboarding_completed: cfg.onboarding_completed,
         tray_language: cfg.tray_language,
+        blood_toolchain_path: cfg.blood_toolchain_path,
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         source_url: SOURCE_CODE_URL.to_owned(),
         license_url: LICENSE_URL.to_owned(),
@@ -1454,6 +1472,15 @@ pub fn desktop_save_settings<R: Runtime>(
             &app,
             serde_json::from_value(cfg.tray_language.clone().into()).unwrap_or_default(),
         );
+    }
+    if let Some(blood_path) = patch.blood_toolchain_path {
+        let trimmed = blood_path.trim();
+        if !trimmed.is_empty() && brulion_wasm_plugins::contains_forbidden_path_chars(trimmed) {
+            return Err(
+                "bloodToolchainPath contains forbidden shell or control characters".to_owned(),
+            );
+        }
+        cfg.blood_toolchain_path = trimmed.to_owned();
     }
 
     cfg.normalize();

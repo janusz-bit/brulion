@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -38,12 +38,14 @@ use super::app_settings::{
     SAFE_DEVICE_SETTINGS, find_safe_device_setting, is_restricted_app_setting, nearest_name,
     validate_and_apply_notebook_setting, vault_config_variant_map,
 };
+use super::blood_scratch::BloodScratchSession;
 use super::calls::{AiCall, CallCapture};
 use super::convert::{builtin_name, normalize_locale};
 use super::dto::{
     ExtConsoleHistoryDto, ExtConsoleLineDto, ExtTimerDto, ExtViewResultDto, LiveExtensionInfoDto,
     LiveExtensionSnapshot,
 };
+use super::ephemeral_approval::PendingEphemeralPlugin;
 use super::policy::{index_vault_files, module_gate};
 use super::{
     CONSOLE_EXT_ID, EnabledMap, MAX_CONSOLE_RING, MAX_REACTION_ASKS, MAX_REACTION_GROWTH,
@@ -247,6 +249,8 @@ pub(super) struct SharedVmState {
     /// Live Tauri app host bridge serving `brulion.app` state, commands, device settings, and UI
     /// actions (attached lazily on the first request with an `AppHandle`).
     pub(super) host_bridge: Arc<Mutex<Option<Arc<dyn AppHostBridge>>>>,
+    /// Private app cache base directory (`app.path().app_cache_dir()`) for Blood Scratch builds.
+    pub(super) cache_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 /// Shared snapshot of active live IPC extensions and their UI contributions.
@@ -399,6 +403,10 @@ pub(super) struct VmSession {
     pub(super) capture: Rc<RefCell<CallCapture>>,
     pub(super) console_log: Arc<Mutex<ConsoleLogBuffer>>,
     pub(super) live_overrides: BTreeMap<String, LiveOverride>,
+    /// Memory-only staged privileged ephemeral WASM plugins awaiting explicit UI approval.
+    pub(super) pending_ephemeral: BTreeMap<String, PendingEphemeralPlugin>,
+    /// Session-scoped Blood Scratch / REPL definitions and private cache dir (cleaned on Drop).
+    pub(super) blood_scratch: BloodScratchSession,
     pub(super) live_registry: Arc<Mutex<LiveRegistryState>>,
     pub(super) meta: Vec<LoadedExtensionMeta>,
     pub(super) last_view_params: ViewParamsCache,
@@ -484,6 +492,7 @@ impl VmSession {
             enabled_map,
             SharedVmState::default(),
             BTreeMap::new(),
+            BTreeMap::new(),
         )
     }
 
@@ -493,6 +502,7 @@ impl VmSession {
         enabled_map: EnabledMap,
         shared: SharedVmState,
         live_overrides: BTreeMap<String, LiveOverride>,
+        pending_ephemeral: BTreeMap<String, PendingEphemeralPlugin>,
     ) -> Result<Self, String> {
         let SharedVmState {
             console_log,
@@ -501,6 +511,7 @@ impl VmSession {
             feed,
             spent,
             host_bridge,
+            cache_dir: _,
         } = shared;
         let root_path = validate_root(&notebook.root)?;
         let root_norm = normalize_root_str(&root_path.to_string_lossy());
@@ -1061,6 +1072,8 @@ impl VmSession {
             capture,
             console_log,
             live_overrides,
+            pending_ephemeral,
+            blood_scratch: BloodScratchSession::default(),
             live_registry,
             meta: Vec::new(),
             last_view_params: HashMap::new(),

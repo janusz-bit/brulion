@@ -36,7 +36,7 @@ import type { AppState, SliceCreator } from './types';
 
 export const createExtensionsSlice: SliceCreator<Pick<
   AppState,
-  'loadAutomations' | 'setScheduledList' | 'setWebhookState' | 'clearPreferredExtensionId' | 'loadUserMacros' | 'saveUserMacro' | 'deleteUserMacro' | 'expandMacro' | 'openMacroManager' | 'openExtMacroDialog' | 'closeMacroDialog' | 'openExtensionApproval' | 'closeExtensionApproval' | 'openExtensionQuestion' | 'answerExtensionQuestion' | 'closeExtensionQuestion' | 'openExtensionSettings' | 'closeExtensionSettings' | 'loadExtensionContributions' | 'activateExtensionContribution' | 'loadExtensions' | 'refreshExtensionList' | 'followLuauExtensions' | 'bypassViewReplacement' | 'toggleExtension' | 'runExtensionCommand' | 'refreshExtensions'
+  'loadAutomations' | 'setScheduledList' | 'setWebhookState' | 'clearPreferredExtensionId' | 'loadUserMacros' | 'saveUserMacro' | 'deleteUserMacro' | 'expandMacro' | 'openMacroManager' | 'openExtMacroDialog' | 'closeMacroDialog' | 'openExtensionApproval' | 'openEphemeralPluginApproval' | 'closeExtensionApproval' | 'openExtensionQuestion' | 'answerExtensionQuestion' | 'closeExtensionQuestion' | 'openExtensionSettings' | 'closeExtensionSettings' | 'loadExtensionContributions' | 'activateExtensionContribution' | 'loadExtensions' | 'refreshExtensionList' | 'followLuauExtensions' | 'bypassViewReplacement' | 'toggleExtension' | 'runExtensionCommand' | 'refreshExtensions'
 >> = (set, get) => ({
   loadAutomations: async () => {
       if (!isTauriRuntime()) {
@@ -158,7 +158,14 @@ export const createExtensionsSlice: SliceCreator<Pick<
   closeMacroDialog: () => set({ macroDialog: null }),
 
   openExtensionApproval: (extensionId, path) =>
-      set({ extensionApprovalTarget: { extensionId, ...(path ? { path } : {}) } }),
+      set({
+        extensionApprovalTarget: { kind: 'vault', extensionId, ...(path ? { path } : {}) },
+      }),
+
+  openEphemeralPluginApproval: (pending) =>
+      set({
+        extensionApprovalTarget: { kind: 'ephemeral', extensionId: pending.id, pending },
+      }),
 
   closeExtensionApproval: () => set({ extensionApprovalTarget: null }),
 

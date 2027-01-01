@@ -105,6 +105,11 @@ pub(super) fn is_restricted_app_setting(raw_key: &str) -> bool {
         "webpicturesshown",
         "restrictedmode",
         "sidebarwidth",
+        "bloodtoolchainpath",
+        "bloodbinarypath",
+        "bloodpath",
+        "bloodbin",
+        "bloodwasmld",
     ];
     if EXACT.contains(&norm.as_str()) {
         return true;
@@ -128,6 +133,11 @@ pub(super) fn is_restricted_app_setting(raw_key: &str) -> bool {
         "mcppassword",
         "mcptoken",
         "acptoken",
+        "bloodtoolchain",
+        "bloodbinary",
+        "bloodpath",
+        "bloodbin",
+        "bloodwasmld",
     ];
     PREFIXES.iter().any(|p| norm.starts_with(p))
 }
@@ -983,5 +993,33 @@ pub(super) fn read_safe_device_setting_value(
                 .unwrap_or(true);
             Variant::Bool(enabled)
         }
+    }
+}
+
+#[cfg(test)]
+mod stage5_blood_settings_tests {
+    use super::is_restricted_app_setting;
+
+    #[test]
+    fn blood_toolchain_keys_are_restricted_in_tauri_vm() {
+        for key in [
+            "bloodToolchainPath",
+            "blood_toolchain_path",
+            "bloodBinaryPath",
+            "blood_binary_path",
+            "bloodPath",
+            "blood_path",
+            "bloodBin",
+            "blood_bin",
+            "bloodWasmLd",
+            "blood_wasm_ld",
+            "bloodToolchainOverride",
+        ] {
+            assert!(
+                is_restricted_app_setting(key),
+                "setting key `{key}` must be restricted from extensions"
+            );
+        }
+        assert!(!is_restricted_app_setting("themeMode"));
     }
 }

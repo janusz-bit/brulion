@@ -75,11 +75,17 @@ pub(super) fn assert_every_call_refused(session: &mut VmSession, id: &str, reaso
     assert!(err.contains(reason), "dispatch_action({id}): {err}");
     assert!(act.mutated_paths.is_empty());
 
-    let eval = session.eval_console("return 1", Some(id));
+    let eval = session.eval_console(
+        "brulion.today()",
+        Some(id),
+        false,
+        Some("/definitely-missing-blood-compiler"),
+        None,
+    );
     assert!(!eval.ok);
     let err = eval.error.unwrap_or_default();
     assert!(
-        err.contains(reason) || err.contains("Plugin Kernel Stage 2"),
+        err.contains(reason) || eval.status == "blood_toolchain_unavailable",
         "eval_console({id}): {err}"
     );
 
@@ -518,6 +524,7 @@ fn on_app_callback_works_and_wasm_overlay_pushes_to_app_shell() {
         switches(&[(id, true)]),
         shared,
         std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
     )
     .expect("open VM session");
     let cmd = session.run_command(id, "app-ops", None);
@@ -683,7 +690,10 @@ fn live_wasm_code_is_listed_offered_and_taken_out_by_its_row() {
         who: "Claude".to_owned(),
         wasm_base64: Some(smoke_b64.clone()),
     };
-    assert!(session.load_live_extension(spec("nowe"), false).result.ok);
+    let staged = session.load_live_extension(spec("nowe"), false);
+    assert!(staged.result.ok && staged.result.pending_approval);
+    let sha = staged.result.sha256.expect("staged sha");
+    assert!(session.approve_ephemeral("nowe", &sha, false).result.ok);
     let row = listed(&session.list_dto(), "nowe").clone();
     assert_eq!(row.live.as_deref(), Some("Claude"));
     assert!(row.path.is_none() && row.enabled);
@@ -707,9 +717,12 @@ fn live_wasm_loaded_again_takes_new_permissions_and_ends_pending_calls() {
         wasm_base64: Some(wasm_base64.to_owned()),
     };
 
+    let staged1 = session.load_live_extension(spec(&hooks_b64, &["ai", "app", "write"]), false);
+    assert!(staged1.result.ok && staged1.result.pending_approval);
+    let sha1 = staged1.result.sha256.expect("staged sha1");
     assert!(
         session
-            .load_live_extension(spec(&hooks_b64, &["ai", "app", "write"]), false)
+            .approve_ephemeral("hooks-live", &sha1, false)
             .result
             .ok
     );
@@ -734,11 +747,14 @@ fn live_wasm_loaded_again_takes_new_permissions_and_ends_pending_calls() {
     );
     assert!(session.wasm_engine.is_loaded("hooks-live"));
 
-    // Reloading with a valid new permission set (reordered/updated) swaps cleanly and closes
-    // any pending model call from the previous generation.
+    // Reloading with a valid new permission set (reordered/updated) swaps cleanly once approved
+    // and closes any pending model call from the previous generation.
+    let staged2 = session.load_live_extension(spec(&hooks_b64, &["write", "app", "ai"]), false);
+    assert!(staged2.result.ok && staged2.result.pending_approval);
+    let sha2 = staged2.result.sha256.expect("staged sha2");
     assert!(
         session
-            .load_live_extension(spec(&hooks_b64, &["write", "app", "ai"]), false)
+            .approve_ephemeral("hooks-live", &sha2, false)
             .result
             .ok
     );

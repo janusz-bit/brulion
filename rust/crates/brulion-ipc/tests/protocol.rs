@@ -570,9 +570,16 @@ fn requests_are_checked() {
         (
             "eval",
             "eval",
-            r#"{"code":"return 1 + 1","extension":"nawyki"}"#,
+            r#"{"code":"brulion.today()","extension":"nawyki","allowWrite":false}"#,
             "",
             "",
+        ),
+        (
+            "eval allowWrite string",
+            "eval",
+            r#"{"code":"brulion.today()","allowWrite":"yes"}"#,
+            bad,
+            "allowWrite",
         ),
         ("eval nothing", "eval", "{}", bad, "code"),
         ("eval blank", "eval", "{\"code\":\"  \\n\"}", bad, "code"),
@@ -656,6 +663,56 @@ fn requests_are_checked() {
         ),
         ("unload", "unload", r#"{"id":"a"}"#, "", ""),
         ("unload nothing", "unload", "{}", bad, "id"),
+        (
+            "pluginApply valid",
+            "pluginApply",
+            r#"{"id":"my-ext","wasmBase64":"AGFzbQEAAAA=","title":"My Ext","permissions":["write"]}"#,
+            "",
+            "",
+        ),
+        (
+            "pluginApply missing wasmBase64",
+            "pluginApply",
+            r#"{"id":"my-ext"}"#,
+            bad,
+            "wasmBase64",
+        ),
+        (
+            "pluginApply blank id",
+            "pluginApply",
+            r#"{"id":"  ","wasmBase64":"AGFzbQEAAAA="}"#,
+            bad,
+            "id",
+        ),
+        (
+            "pluginApply blank wasmBase64",
+            "pluginApply",
+            r#"{"id":"my-ext","wasmBase64":"  "}"#,
+            bad,
+            "wasmBase64",
+        ),
+        (
+            "pluginExport valid",
+            "pluginExport",
+            r#"{"id":"my-ext","title":"Moja wtyczka","out":"Wtyczki/Moja wtyczka.md","raw":false}"#,
+            "",
+            "",
+        ),
+        ("pluginExport missing id", "pluginExport", "{}", bad, "id"),
+        (
+            "pluginExport blank id",
+            "pluginExport",
+            r#"{"id":" "}"#,
+            bad,
+            "id",
+        ),
+        (
+            "pluginExport raw and link mutually exclusive",
+            "pluginExport",
+            r#"{"id":"my-ext","raw":true,"link":true}"#,
+            bad,
+            "link",
+        ),
         ("runtimeInspect", "runtimeInspect", "{}", "", ""),
         ("pluginDocsList", "pluginDocsList", "{}", "", ""),
         (
@@ -1048,6 +1105,8 @@ fn every_method_is_described() {
         "extensions",
         "load",
         "unload",
+        "pluginApply",
+        "pluginExport",
         "runtimeInspect",
         "pluginDocsList",
         "pluginDocsRead",
@@ -1069,14 +1128,28 @@ fn every_method_is_described() {
         assert!(names.contains(&expected), "{expected}");
     }
     for full_only in [
+        "eval",
+        "load",
+        "unload",
+        "pluginApply",
+        "pluginExport",
         "pluginsProfileGet",
         "pluginsToolsetSet",
         "agentsPresetsList",
     ] {
-        let spec = find_control_method(full_only).expect("Stage 4 IPC method");
+        let spec = find_control_method(full_only).expect("Stage 4/5 IPC method");
         assert!(
             !spec.chat && !spec.share && !spec.hook,
             "{full_only} must be GrantScope::Full only"
+        );
+    }
+    // Security invariant: ephemeral plugin approval MUST NEVER be exposed over IPC.
+    for m in control_methods() {
+        let lower = m.name.to_ascii_lowercase();
+        assert!(
+            !lower.contains("approve"),
+            "IPC control protocol must never expose approval method `{}`",
+            m.name
         );
     }
     assert!(find_control_method("nothing").is_none());
