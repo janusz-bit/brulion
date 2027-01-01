@@ -37,15 +37,21 @@ fn new_shell(fs: &MemFs, config: ShellConfig) -> AppShell {
 }
 
 #[test]
-fn rpc_catalog_has_237_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
-    assert_eq!(RPC_METHODS.len(), 237);
+fn rpc_catalog_has_243_unique_methods_and_all_new_destinations_serialize_in_camel_case() {
+    assert_eq!(RPC_METHODS.len(), 243);
     let unique: HashSet<&str> = RPC_METHODS.iter().copied().collect();
-    assert_eq!(unique.len(), 237);
+    assert_eq!(unique.len(), 243);
 
     for required in [
         "runtime.inspect",
         "plugin.docs.list",
         "plugin.docs.read",
+        "plugins.profile.get",
+        "plugins.profile.setDeviceOverride",
+        "plugins.toolsets.set",
+        "agents.presets.list",
+        "agents.presets.save",
+        "agents.presets.delete",
         "folder.create",
         "folder.rename",
         "folder.move",

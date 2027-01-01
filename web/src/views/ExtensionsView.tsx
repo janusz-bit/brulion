@@ -1,4 +1,4 @@
-import { Cpu, FilePlus2, Globe, Settings2, ShieldAlert } from 'lucide-react';
+import { Cpu, FilePlus2, Globe, Layers, Settings2, ShieldAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Badge,
@@ -31,6 +31,7 @@ import { ExtensionViewRenderer } from '@/shell/ExtensionViewRenderer';
 import { extensionToastTone, useAppStore, whileExtensionWorks } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
 import { bareVmCommandId } from './extensionCommandId';
+import { PluginProfilePanel } from './PluginProfilePanel';
 import '@/styles/views/ExtensionsView.css';
 
 /** Why the reactions of an extension were stopped on this device (`reactionsStopped`). */
@@ -46,7 +47,7 @@ const REACTIONS_STOPPED: Partial<
 };
 
 type ExtensionFilter = 'all' | 'enabled' | 'builtIn';
-type ExtensionsSectionTab = 'installed' | 'live' | 'console';
+type ExtensionsSectionTab = 'installed' | 'profile' | 'live' | 'console';
 
 interface ConsoleHistoryEntry {
   id: string;
@@ -962,6 +963,7 @@ export function ExtensionsView() {
       <div className="ext-top-tabs">
         <SegmentedControl<ExtensionsSectionTab>
           ariaLabel={t('extensionsTabsAria')}
+          testIdPrefix="extensions-tab"
           value={sectionTab}
           onChange={setSectionTab}
           options={[
@@ -969,6 +971,11 @@ export function ExtensionsView() {
               value: 'installed',
               label: t('extensionsTabInstalled'),
               icon: <BrulionIcon name="puzzle" size={14} />,
+            },
+            {
+              value: 'profile',
+              label: t('extensionsTabProfile'),
+              icon: <Layers size={14} aria-hidden="true" />,
             },
             {
               value: 'live',
@@ -1317,6 +1324,8 @@ export function ExtensionsView() {
           )}
         </>
       ) : null}
+
+      {sectionTab === 'profile' ? <PluginProfilePanel /> : null}
 
       {sectionTab === 'live' ? (
         <section className="ext-live-section" data-testid="extensions-live-panel">

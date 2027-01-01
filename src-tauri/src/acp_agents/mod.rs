@@ -20,6 +20,7 @@
 mod commands;
 mod discovery;
 mod dto;
+mod plugin_hooks;
 mod runtime;
 mod secret_drop;
 mod session;

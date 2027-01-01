@@ -9,7 +9,7 @@
 //!   changed it since the base; when both did, or no base is known, the more recently updated
 //!   side.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use brulion_util::paths;
@@ -40,6 +40,8 @@ pub(crate) struct ThreadBase {
     worktree_path: Option<String>,
     env_mode: Option<String>,
     target_device_id: Option<String>,
+    preset_id: Option<String>,
+    switched_tools: BTreeMap<String, bool>,
     /// Each message's fingerprint by its id.
     messages: HashMap<String, u64>,
 }
@@ -63,6 +65,8 @@ impl ThreadBase {
             worktree_path: thread.worktree_path.clone(),
             env_mode: thread.env_mode.clone(),
             target_device_id: thread.target_device_id.clone(),
+            preset_id: thread.preset_id.clone(),
+            switched_tools: thread.switched_tools.clone(),
             messages: thread
                 .messages
                 .iter()
@@ -196,6 +200,18 @@ pub(crate) fn merge_thread(
         base.map(|b| &b.target_device_id),
         theirs_newer,
     );
+    merged.preset_id = pick(
+        &ours.preset_id,
+        &theirs.preset_id,
+        base.map(|b| &b.preset_id),
+        theirs_newer,
+    );
+    merged.switched_tools = merge_switched_tools(
+        &ours.switched_tools,
+        &theirs.switched_tools,
+        base.map(|b| &b.switched_tools),
+        theirs_newer,
+    );
     merged.parent_thread_id = match base {
         Some(base) => pick(
             &ours.parent_thread_id,
@@ -227,6 +243,43 @@ pub(crate) fn merge_thread(
     }
     merged.messages = merge_messages(ours, theirs, base, theirs_newer);
     merged
+}
+
+fn merge_switched_tools(
+    ours: &BTreeMap<String, bool>,
+    theirs: &BTreeMap<String, bool>,
+    base: Option<&BTreeMap<String, bool>>,
+    theirs_newer: bool,
+) -> BTreeMap<String, bool> {
+    let mut keys: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for k in ours.keys().chain(theirs.keys()) {
+        keys.insert(k.as_str());
+    }
+    if let Some(b) = base {
+        for k in b.keys() {
+            keys.insert(k.as_str());
+        }
+    }
+    let mut out = BTreeMap::new();
+    for k in keys {
+        let o = ours.get(k).copied();
+        let t = theirs.get(k).copied();
+        let b = base.and_then(|m| m.get(k).copied());
+        let chosen = if o == t {
+            o
+        } else {
+            match base {
+                Some(_) if o == b => t,
+                Some(_) if t == b => o,
+                _ if theirs_newer => t,
+                _ => o,
+            }
+        };
+        if let Some(val) = chosen {
+            out.insert(k.to_string(), val);
+        }
+    }
+    out
 }
 
 fn merge_messages(
@@ -304,6 +357,7 @@ mod tests {
             proposed_changes: None,
             question: None,
             drawings: None,
+            plugin_events: None,
         }
     }
 
@@ -333,6 +387,8 @@ mod tests {
             worktree_path: None,
             env_mode: None,
             target_device_id: None,
+            preset_id: None,
+            switched_tools: BTreeMap::new(),
         }
     }
 

@@ -139,6 +139,12 @@ pub struct LocalAcpSessionStartSpec {
     pub initial_config: BTreeMap<String, String>,
     /// Initial boolean ACP config options (`option_id -> bool`) preserved across restarts.
     pub initial_bool_config: BTreeMap<String, bool>,
+    /// Optional saved Brulion thread identifier for profile resolution & transcript audit logging.
+    pub thread_id: Option<String>,
+    /// Optional Agent Preset identifier (forwarded as `--preset` to MCP ONLY when `notes_access`).
+    pub preset_id: Option<String>,
+    /// Per-thread `switchedTools` overrides (forwarded as `--toolset` ONLY when `notes_access`).
+    pub switched_tools: BTreeMap<String, bool>,
 }
 
 /// Response of `acp_session_send`.
@@ -301,7 +307,7 @@ pub struct AcpActivityDto {
 #[serde(rename_all = "camelCase")]
 pub struct AcpEventDto {
     pub session_id: String,
-    /// `"delta" | "toolApproval" | "toolApprovalResolved" | "sessionInfo" | "activity" | "status" | "done" | "error"`
+    /// `"delta" | "toolApproval" | "toolApprovalResolved" | "sessionInfo" | "activity" | "status" | "pluginAudit" | "done" | "error"`
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
@@ -325,6 +331,8 @@ pub struct AcpEventDto {
     pub session_info: Option<AcpSessionInfoDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<AcpActivityDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_event: Option<brulion_app_shell::PluginTranscriptEventDto>,
     pub timestamp_ms: i64,
 }
 

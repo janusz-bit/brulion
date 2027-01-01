@@ -907,6 +907,7 @@ fn chat_hook_executes_real_webhook_pipeline_and_enforces_token_and_rate_limit() 
                 target_page_title: "Webhooki Żółć".to_owned(),
                 min_interval_seconds: 60,
                 rotate_token: false,
+                transform_seam: None,
             })
             .unwrap();
         saved.created_token.expect("fresh webhook token")

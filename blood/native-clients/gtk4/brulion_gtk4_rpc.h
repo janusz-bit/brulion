@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define BRULION_RPC_COUNT 237u
+#define BRULION_RPC_COUNT 243u
 #define BRULION_RPC_NATIVE_BLOOD_COUNT 218u
 #define BRULION_RPC_RUST_CRYPTO_COUNT 12u
 
@@ -39,7 +39,7 @@ typedef enum BrulionRpcRoute {
     BRULION_RPC_ROUTE_RUST_CRYPTO_FFI = 1
 } BrulionRpcRoute;
 
-/* All 237 canonical JSON-RPC method wire names. */
+/* All 243 canonical JSON-RPC method wire names. */
 #define BRULION_RPC_APP_BOOTSTRAP "app.bootstrap"
 #define BRULION_RPC_THEME_GET_CSS_VARIABLES "theme.getCssVariables"
 #define BRULION_RPC_THEME_SET_APPEARANCE "theme.setAppearance"
@@ -277,6 +277,12 @@ typedef enum BrulionRpcRoute {
 #define BRULION_RPC_RUNTIME_INSPECT "runtime.inspect"
 #define BRULION_RPC_PLUGIN_DOCS_LIST "plugin.docs.list"
 #define BRULION_RPC_PLUGIN_DOCS_READ "plugin.docs.read"
+#define BRULION_RPC_PLUGINS_PROFILE_GET "plugins.profile.get"
+#define BRULION_RPC_PLUGINS_PROFILE_SET_DEVICE_OVERRIDE "plugins.profile.setDeviceOverride"
+#define BRULION_RPC_PLUGINS_TOOLSETS_SET "plugins.toolsets.set"
+#define BRULION_RPC_AGENTS_PRESETS_LIST "agents.presets.list"
+#define BRULION_RPC_AGENTS_PRESETS_SAVE "agents.presets.save"
+#define BRULION_RPC_AGENTS_PRESETS_DELETE "agents.presets.delete"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define BRULION_UNUSED_FN __attribute__((unused))

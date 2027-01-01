@@ -840,6 +840,377 @@ impl VmSession {
             app_actions,
         }
     }
+
+    /// Returns whether `ext_id` is permitted to run under the given `restricted_mode` flag.
+    fn allowed_under_restricted_mode(&self, run_id: &str, restricted_mode: bool) -> bool {
+        if !restricted_mode {
+            return true;
+        }
+        self.meta
+            .iter()
+            .find(|m| m.id == run_id || m.runs_as.as_deref() == Some(run_id))
+            .is_some_and(|m| m.builtin && m.live.is_none())
+    }
+
+    /// Invokes a declared plugin agent tool (`kind: "tool"`, `action: toolset_id`, `name: tool_name`).
+    pub(super) fn call_plugin_tool(
+        &mut self,
+        plugin_id: &str,
+        toolset_id: &str,
+        tool_name: &str,
+        input: &brulion_wasm_plugins::ToolCallInput,
+        restricted_mode: bool,
+    ) -> super::dto::PluginToolCallOutcome {
+        let started = Instant::now();
+        self.begin_call();
+
+        let run_id = match self.runnable_id(plugin_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                return super::dto::PluginToolCallOutcome {
+                    ok: false,
+                    plugin_id: plugin_id.trim().to_owned(),
+                    toolset_id: toolset_id.to_owned(),
+                    tool_name: tool_name.to_owned(),
+                    generation: 0,
+                    output: String::new(),
+                    mutated_paths: Vec::new(),
+                    elapsed_ms: elapsed_ms_since(started),
+                    error: Some(denied.message),
+                };
+            }
+        };
+        if !self.allowed_under_restricted_mode(&run_id, restricted_mode) {
+            return super::dto::PluginToolCallOutcome {
+                ok: false,
+                plugin_id: run_id,
+                toolset_id: toolset_id.to_owned(),
+                tool_name: tool_name.to_owned(),
+                generation: 0,
+                output: String::new(),
+                mutated_paths: Vec::new(),
+                elapsed_ms: elapsed_ms_since(started),
+                error: Some("Restricted Mode blocks non-built-in plugin tools.".to_owned()),
+            };
+        }
+        let generation = self.wasm_engine.generation_of(&run_id).unwrap_or(0);
+        let result = self
+            .wasm_engine
+            .run_tool(&run_id, toolset_id, tool_name, input);
+        let mutated_paths = self.capture.borrow().mutated_paths.clone();
+        if result.ok() {
+            let output = format_variant_output(&result.value);
+            super::dto::PluginToolCallOutcome {
+                ok: true,
+                plugin_id: run_id,
+                toolset_id: toolset_id.to_owned(),
+                tool_name: tool_name.to_owned(),
+                generation,
+                output,
+                mutated_paths,
+                elapsed_ms: elapsed_ms_since(started),
+                error: None,
+            }
+        } else {
+            let err = if result.error.trim().is_empty() {
+                format!(
+                    "plugin tool `{run_id}:{tool_name}` failed ({})",
+                    result.status.name()
+                )
+            } else {
+                result.error
+            };
+            super::dto::PluginToolCallOutcome {
+                ok: false,
+                plugin_id: run_id,
+                toolset_id: toolset_id.to_owned(),
+                tool_name: tool_name.to_owned(),
+                generation,
+                output: String::new(),
+                mutated_paths,
+                elapsed_ms: elapsed_ms_since(started),
+                error: Some(err),
+            }
+        }
+    }
+
+    /// Invokes a declared pure capability seam (`kind: "seam"`, `action: seam`, `name: key`).
+    pub(super) fn run_seam(
+        &mut self,
+        plugin_id: &str,
+        seam: &str,
+        key: &str,
+        params: JsonValue,
+        restricted_mode: bool,
+    ) -> super::dto::PluginSeamCallOutcome {
+        let started = Instant::now();
+        self.begin_call();
+
+        let run_id = match self.runnable_id(plugin_id) {
+            Ok(id) => id,
+            Err(denied) => {
+                return super::dto::PluginSeamCallOutcome {
+                    ok: false,
+                    plugin_id: plugin_id.trim().to_owned(),
+                    seam: seam.to_owned(),
+                    key: key.to_owned(),
+                    generation: 0,
+                    value: JsonValue::Null,
+                    elapsed_ms: elapsed_ms_since(started),
+                    error: Some(denied.message),
+                };
+            }
+        };
+        if !self.allowed_under_restricted_mode(&run_id, restricted_mode) {
+            return super::dto::PluginSeamCallOutcome {
+                ok: false,
+                plugin_id: run_id,
+                seam: seam.to_owned(),
+                key: key.to_owned(),
+                generation: 0,
+                value: JsonValue::Null,
+                elapsed_ms: elapsed_ms_since(started),
+                error: Some("Restricted Mode blocks non-built-in plugin seams.".to_owned()),
+            };
+        }
+        let generation = self.wasm_engine.generation_of(&run_id).unwrap_or(0);
+        let result = self.wasm_engine.run_seam(&run_id, seam, key, params, None);
+        if result.ok() {
+            let value = brulion_wasm_plugins::variant_to_json(&result.value);
+            super::dto::PluginSeamCallOutcome {
+                ok: true,
+                plugin_id: run_id,
+                seam: seam.to_owned(),
+                key: key.to_owned(),
+                generation,
+                value,
+                elapsed_ms: elapsed_ms_since(started),
+                error: None,
+            }
+        } else {
+            let err = if result.error.trim().is_empty() {
+                format!(
+                    "plugin seam `{run_id}:{seam}:{key}` failed ({})",
+                    result.status.name()
+                )
+            } else {
+                result.error
+            };
+            super::dto::PluginSeamCallOutcome {
+                ok: false,
+                plugin_id: run_id,
+                seam: seam.to_owned(),
+                key: key.to_owned(),
+                generation,
+                value: JsonValue::Null,
+                elapsed_ms: elapsed_ms_since(started),
+                error: Some(err),
+            }
+        }
+    }
+
+    /// Collects, sanitizes, and caps untrusted-fenced `prompt-sections` from eligible loaded plugins.
+    pub(super) fn collect_prompt_sections(
+        &mut self,
+        allowed_keys: Option<&[String]>,
+        input: &brulion_wasm_plugins::PromptSectionInput,
+        restricted_mode: bool,
+    ) -> super::dto::PromptSectionsCollectOutcome {
+        let mut providers = self.wasm_engine.seam_providers("prompt-sections");
+        providers.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.key.cmp(&b.2.key)));
+
+        let params = serde_json::to_value(input).unwrap_or(JsonValue::Null);
+        let mut raw_sections = Vec::new();
+        let mut warnings = Vec::new();
+        let mut events = Vec::new();
+
+        for (plugin_id, generation, seam) in providers {
+            if !self.allowed_under_restricted_mode(&plugin_id, restricted_mode) {
+                continue;
+            }
+            let full_key = format!("{plugin_id}:{}", seam.key);
+            if let Some(allowed) = allowed_keys
+                && !allowed.is_empty()
+                && !allowed.iter().any(|k| k == &full_key || k == &seam.key)
+            {
+                continue;
+            }
+            let started = Instant::now();
+            self.begin_call();
+            let call = self.wasm_engine.run_seam(
+                &plugin_id,
+                "prompt-sections",
+                &seam.key,
+                params.clone(),
+                None,
+            );
+            let elapsed_ms = elapsed_ms_since(started);
+            if !call.ok() {
+                let msg = format!(
+                    "{plugin_id}: prompt-sections `{}` failed ({}): {}",
+                    seam.key,
+                    call.status.name(),
+                    call.error
+                );
+                warnings.push(msg.clone());
+                events.push(brulion_wasm_plugins::MiddlewareAuditEvent {
+                    plugin_id,
+                    generation,
+                    stage: "prompt-section".to_owned(),
+                    outcome: "warning".to_owned(),
+                    summary: brulion_wasm_plugins::sanitize_audit_summary(&msg),
+                    tool_name: None,
+                    elapsed_ms,
+                });
+                continue;
+            }
+            let val = brulion_wasm_plugins::variant_to_json(&call.value);
+            match brulion_wasm_plugins::parse_prompt_section_output(&plugin_id, &seam.key, &val) {
+                Ok(sec) => {
+                    if !sec.markdown.trim().is_empty() {
+                        let summary = format!(
+                            "injected prompt section `{}` ({} bytes{})",
+                            seam.key,
+                            sec.markdown.len(),
+                            if sec.truncated { ", truncated" } else { "" }
+                        );
+                        events.push(brulion_wasm_plugins::MiddlewareAuditEvent {
+                            plugin_id: plugin_id.clone(),
+                            generation,
+                            stage: "prompt-section".to_owned(),
+                            outcome: "applied".to_owned(),
+                            summary: brulion_wasm_plugins::sanitize_audit_summary(&summary),
+                            tool_name: None,
+                            elapsed_ms,
+                        });
+                    }
+                    raw_sections.push(sec);
+                }
+                Err(err) => {
+                    warnings.push(err.clone());
+                    events.push(brulion_wasm_plugins::MiddlewareAuditEvent {
+                        plugin_id,
+                        generation,
+                        stage: "prompt-section".to_owned(),
+                        outcome: "warning".to_owned(),
+                        summary: brulion_wasm_plugins::sanitize_audit_summary(&err),
+                        tool_name: None,
+                        elapsed_ms,
+                    });
+                }
+            }
+        }
+
+        let (sections, mut cap_warnings) = brulion_wasm_plugins::cap_prompt_sections(raw_sections);
+        warnings.append(&mut cap_warnings);
+        super::dto::PromptSectionsCollectOutcome {
+            sections,
+            warnings,
+            events,
+        }
+    }
+
+    /// Executes a Stage 4 bounded waterfall middleware stage across loaded plugins.
+    pub(super) fn run_middleware(
+        &mut self,
+        request: &super::dto::MiddlewareRunRequest,
+        restricted_mode: bool,
+    ) -> super::dto::MiddlewareRunOutcome {
+        self.begin_call();
+        // Under Restricted Mode, skip non-built-in middleware cleanly (built-in plugins do not
+        // currently register middleware, so this fails safely while honoring host security gates).
+        if restricted_mode {
+            return match request {
+                super::dto::MiddlewareRunRequest::AgentPreStep(input) => {
+                    super::dto::MiddlewareRunOutcome::AgentPreStep(
+                        brulion_wasm_plugins::AgentPreStepResult {
+                            user_prompt: input.user_prompt.clone(),
+                            notes_access: input.notes_access,
+                            ..brulion_wasm_plugins::AgentPreStepResult::default()
+                        },
+                    )
+                }
+                super::dto::MiddlewareRunRequest::ToolsPreExecute(input) => {
+                    // Enforce host security gates even when middleware is suppressed.
+                    let (allowed, deny_code, deny_reason) =
+                        if input.tool_source == "plugin" && !input.notes_access {
+                            (
+                                false,
+                                Some("notes_access_denied".to_owned()),
+                                Some(format!(
+                                    "tool `{}` blocked: notesAccess is disabled for this thread",
+                                    input.tool_name
+                                )),
+                            )
+                        } else if input.read_only && input.mutates {
+                            (
+                                false,
+                                Some("read_only".to_owned()),
+                                Some(format!(
+                                    "mutating tool `{}` blocked: session is read-only",
+                                    input.tool_name
+                                )),
+                            )
+                        } else {
+                            (true, None, None)
+                        };
+                    super::dto::MiddlewareRunOutcome::ToolsPreExecute(
+                        brulion_wasm_plugins::ToolsPreExecuteResult {
+                            allowed,
+                            deny_code,
+                            deny_reason,
+                            annotations: Vec::new(),
+                            args: input.args.clone(),
+                            requires_user_confirmation: input.requires_user_confirmation,
+                            warnings: Vec::new(),
+                            events: Vec::new(),
+                        },
+                    )
+                }
+                super::dto::MiddlewareRunRequest::ToolsPostExecute(input) => {
+                    let (cut, truncated) = brulion_wasm_plugins::cut_utf8(
+                        &input.output,
+                        brulion_wasm_plugins::MAX_TOOL_OUTPUT_BYTES,
+                    );
+                    super::dto::MiddlewareRunOutcome::ToolsPostExecute(
+                        brulion_wasm_plugins::ToolsPostExecuteResult {
+                            output: cut.to_owned(),
+                            truncated: input.truncated || truncated,
+                            ..brulion_wasm_plugins::ToolsPostExecuteResult::default()
+                        },
+                    )
+                }
+                super::dto::MiddlewareRunRequest::AgentTurnStopping(_) => {
+                    super::dto::MiddlewareRunOutcome::AgentTurnStopping(
+                        brulion_wasm_plugins::AgentTurnStoppingResult::default(),
+                    )
+                }
+            };
+        }
+
+        match request {
+            super::dto::MiddlewareRunRequest::AgentPreStep(input) => {
+                super::dto::MiddlewareRunOutcome::AgentPreStep(
+                    brulion_wasm_plugins::run_agent_pre_step(&self.wasm_engine, input),
+                )
+            }
+            super::dto::MiddlewareRunRequest::ToolsPreExecute(input) => {
+                super::dto::MiddlewareRunOutcome::ToolsPreExecute(
+                    brulion_wasm_plugins::run_tools_pre_execute(&self.wasm_engine, input),
+                )
+            }
+            super::dto::MiddlewareRunRequest::ToolsPostExecute(input) => {
+                super::dto::MiddlewareRunOutcome::ToolsPostExecute(
+                    brulion_wasm_plugins::run_tools_post_execute(&self.wasm_engine, input),
+                )
+            }
+            super::dto::MiddlewareRunRequest::AgentTurnStopping(input) => {
+                super::dto::MiddlewareRunOutcome::AgentTurnStopping(
+                    brulion_wasm_plugins::run_agent_turn_stopping(&self.wasm_engine, input),
+                )
+            }
+        }
+    }
 }
 
 /// The calls of the tests that wait for no model.

@@ -782,7 +782,43 @@ pub struct PluginEffectDto {
     pub key: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManifestToolDto {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub input_schema: serde_json::Value,
+    #[serde(default)]
+    pub mutates: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManifestToolsetDto {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub default_enabled: bool,
+    #[serde(default)]
+    pub tools: Vec<PluginManifestToolDto>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManifestSeamDto {
+    pub seam: String,
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimePluginInspectDto {
@@ -813,19 +849,66 @@ pub struct RuntimePluginInspectDto {
     pub docs_topics: Vec<String>,
     #[serde(default)]
     pub toolset_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toolsets: Vec<PluginManifestToolsetDto>,
     #[serde(default)]
     pub seam_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seams: Vec<PluginManifestSeamDto>,
     #[serde(default)]
     pub middleware: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub middleware_priority: i32,
+}
+
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredSeamDto {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub generation: u64,
+    /// `"tools" | "prompt-sections" | "importer" | "exporter" | "webhook-trigger"`
+    pub seam: String,
+    pub key: String,
+    pub label: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct MiddlewareChainEntryDto {
+    /// `"agent/pre-step" | "tools/pre-execute" | "tools/post-execute" | "agent/turn-stopping"`
+    pub stage: String,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub generation: u64,
+    pub priority: i32,
+    pub active: bool,
+    #[serde(default)]
+    pub capped: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInspectResult {
     pub runtime: String,
     pub abi_supported: Vec<i32>,
     pub plugins: Vec<RuntimePluginInspectDto>,
+    #[serde(default)]
+    pub seams: Vec<RegisteredSeamDto>,
+    #[serde(default)]
+    pub middleware_chains: Vec<MiddlewareChainEntryDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_preset_id: Option<String>,
+    #[serde(default)]
+    pub profile_warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -879,4 +962,188 @@ pub struct PluginDocsReadResult {
     pub content: String,
     #[serde(default)]
     pub outline: Vec<PluginDocHeadingDto>,
+}
+
+// ---- Plugin Kernel Stage 4: Layered Profiles, switchedTools & Agent Presets --------------------
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPresetDto {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<super::AgentMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_access: Option<bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub toolsets: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_sections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub middleware: Vec<String>,
+    /// `"builtin" | "notebook" | "device" | "session"`
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginProfileLayerSummaryDto {
+    /// `"builtin" | "notebook" | "device" | "session"`
+    pub layer: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    pub plugin_overrides: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub toolset_overrides: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub preset_ids: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EffectivePluginEntryDto {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub built_in: bool,
+    pub approved: bool,
+    /// `"builtin" | "notebook" | "device" | "session" | "veto"`
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveToolsetEntryDto {
+    /// Canonical key: `"<plugin_id>:<toolset_id>"`.
+    pub key: String,
+    pub plugin_id: String,
+    pub toolset_id: String,
+    pub label: String,
+    pub enabled: bool,
+    /// `"builtin" | "notebook" | "preset" | "device" | "project" | "thread" | "session" | "veto"`
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_reason: Option<String>,
+    #[serde(default)]
+    pub tools: Vec<PluginManifestToolDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsProfileScopeParams {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    #[serde(default)]
+    pub notes_access: Option<bool>,
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    #[serde(default)]
+    pub restricted_mode: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedPluginProfileDto {
+    pub layers: Vec<PluginProfileLayerSummaryDto>,
+    pub effective_plugins: Vec<EffectivePluginEntryDto>,
+    pub effective_toolsets: Vec<EffectiveToolsetEntryDto>,
+    pub presets: Vec<AgentPresetDto>,
+    pub seams: Vec<RegisteredSeamDto>,
+    pub middleware: Vec<MiddlewareChainEntryDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_preset_id: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsProfileDevicePatchParams {
+    /// Per-plugin device override (`Some(true/false)` sets override, `None` clears to inherit).
+    #[serde(default)]
+    pub plugins: Option<BTreeMap<String, Option<bool>>>,
+    /// Global device-level toolset overrides (`"<plugin_id>:<toolset_id>" -> Some(bool) | None`).
+    #[serde(default)]
+    pub toolsets: Option<BTreeMap<String, Option<bool>>>,
+    /// Optional project identifier for `project_toolsets`.
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// Project-scoped toolset overrides applied to `project_id`.
+    #[serde(default)]
+    pub project_toolsets: Option<BTreeMap<String, Option<bool>>>,
+    /// Scope used to resolve the returned profile snapshot.
+    #[serde(default)]
+    pub scope: Option<PluginsProfileScopeParams>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsToolsetsSetParams {
+    /// `"global" | "notebook" | "project" | "thread"`
+    pub scope: String,
+    #[serde(default)]
+    pub scope_id: Option<String>,
+    /// Canonical toolset key `"<plugin_id>:<toolset_id>"`.
+    pub toolset_key: String,
+    /// `Some(true)` = enable, `Some(false)` = disable, `None` = clear override (inherit).
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsToolsetsSetResult {
+    pub profile: ResolvedPluginProfileDto,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsPresetsListResult {
+    pub presets: Vec<AgentPresetDto>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsPresetSaveParams {
+    /// `"device" | "notebook"`
+    pub scope: String,
+    pub preset: AgentPresetDto,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsPresetDeleteParams {
+    pub id: String,
+    /// `"device" | "notebook"`
+    pub scope: String,
 }

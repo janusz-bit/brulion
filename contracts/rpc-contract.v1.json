@@ -91,6 +91,70 @@
       ],
       "type": "string"
     },
+    "AgentPresetDto": {
+      "properties": {
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "middleware": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notesAccess": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "promptSections": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "default": "",
+          "description": "`\"builtin\" | \"notebook\" | \"device\" | \"session\"`",
+          "type": "string"
+        },
+        "toolsets": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "AgentProposedChange": {
       "properties": {
         "action": {
@@ -262,6 +326,38 @@
       ],
       "type": "object"
     },
+    "AgentsPresetDeleteParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "`\"device\" | \"notebook\"`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "AgentsPresetSaveParams": {
+      "properties": {
+        "preset": {
+          "$ref": "#/$defs/AgentPresetDto"
+        },
+        "scope": {
+          "description": "`\"device\" | \"notebook\"`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "preset"
+      ],
+      "type": "object"
+    },
     "AgentsRecordTurnParams": {
       "properties": {
         "acpAgentId": {
@@ -376,6 +472,21 @@
             "null"
           ]
         },
+        "pluginEvents": {
+          "items": {
+            "$ref": "#/$defs/PluginTranscriptEventDto"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "presetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "default": null,
           "type": [
@@ -414,6 +525,12 @@
             }
           ],
           "default": null
+        },
+        "switchedTools": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
         },
         "targetDeviceId": {
           "default": null,
@@ -563,12 +680,24 @@
             "null"
           ]
         },
+        "presetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "default": null,
           "type": [
             "string",
             "null"
           ]
+        },
+        "switchedTools": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
         },
         "targetDeviceId": {
           "default": null,
@@ -6386,6 +6515,202 @@
       ],
       "type": "object"
     },
+    "PluginTranscriptEventDto": {
+      "description": "Transcript audit log entry recording any model-visible plugin mutation, denial, or warning\n(\"Model-visible means logged\").",
+      "properties": {
+        "elapsedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "description": "`\"applied\" | \"denied\" | \"annotated\" | \"mutated\" | \"continued\" | \"warning\" | \"error\"`",
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "stage": {
+          "description": "`\"prompt-section\" | \"agent/pre-step\" | \"tools/pre-execute\" | \"tools/post-execute\" | \"agent/turn-stopping\" | \"tool-call\"`",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Sanitized one-line summary (`<= 300` chars, secrets redacted).",
+          "type": "string"
+        },
+        "timestampMs": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "toolName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pluginId",
+        "generation",
+        "stage",
+        "outcome",
+        "summary",
+        "elapsedMs",
+        "timestampMs"
+      ],
+      "type": "object"
+    },
+    "PluginsProfileDevicePatchParams": {
+      "properties": {
+        "plugins": {
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "default": null,
+          "description": "Per-plugin device override (`Some(true/false)` sets override, `None` clears to inherit).",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "projectId": {
+          "default": null,
+          "description": "Optional project identifier for `project_toolsets`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectToolsets": {
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "default": null,
+          "description": "Project-scoped toolset overrides applied to `project_id`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginsProfileScopeParams"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Scope used to resolve the returned profile snapshot."
+        },
+        "toolsets": {
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "default": null,
+          "description": "Global device-level toolset overrides (`\"<plugin_id>:<toolset_id>\" -> Some(bool) | None`).",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginsProfileScopeParams": {
+      "properties": {
+        "notesAccess": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "presetId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "readOnly": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "restrictedMode": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "threadId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginsToolsetsSetParams": {
+      "properties": {
+        "enabled": {
+          "default": null,
+          "description": "`Some(true)` = enable, `Some(false)` = disable, `None` = clear override (inherit).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "scope": {
+          "description": "`\"global\" | \"notebook\" | \"project\" | \"thread\"`",
+          "type": "string"
+        },
+        "scopeId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolsetKey": {
+          "description": "Canonical toolset key `\"<plugin_id>:<toolset_id>\"`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope",
+        "toolsetKey"
+      ],
+      "type": "object"
+    },
     "PropertiesManageParams": {
       "properties": {
         "action": {
@@ -8414,7 +8739,7 @@
       "type": "object"
     }
   },
-  "methodCount": 237,
+  "methodCount": 243,
   "methods": {
     "agents.delete": {
       "params": {
@@ -8438,6 +8763,30 @@
       },
       "result": {
         "$ref": "#/$defs/AgentsListResult"
+      }
+    },
+    "agents.presets.delete": {
+      "params": {
+        "$ref": "#/$defs/AgentsPresetDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsPresetsListResult"
+      }
+    },
+    "agents.presets.list": {
+      "params": {
+        "$ref": "#/$defs/NoParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsPresetsListResult"
+      }
+    },
+    "agents.presets.save": {
+      "params": {
+        "$ref": "#/$defs/AgentsPresetSaveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentsPresetsListResult"
       }
     },
     "agents.recordTurn": {
@@ -9664,6 +10013,30 @@
         "$ref": "#/$defs/PluginDocsReadResult"
       }
     },
+    "plugins.profile.get": {
+      "params": {
+        "$ref": "#/$defs/PluginsProfileScopeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResolvedPluginProfileDto"
+      }
+    },
+    "plugins.profile.setDeviceOverride": {
+      "params": {
+        "$ref": "#/$defs/PluginsProfileDevicePatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ResolvedPluginProfileDto"
+      }
+    },
+    "plugins.toolsets.set": {
+      "params": {
+        "$ref": "#/$defs/PluginsToolsetsSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PluginsToolsetsSetResult"
+      }
+    },
     "projects.list": {
       "params": {
         "$ref": "#/$defs/NoParams"
@@ -10435,6 +10808,15 @@
             "null"
           ]
         },
+        "pluginEvents": {
+          "items": {
+            "$ref": "#/$defs/PluginTranscriptEventDto"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "proposedChanges": {
           "items": {
             "$ref": "#/$defs/AgentProposedChange"
@@ -10527,6 +10909,73 @@
         "failed"
       ],
       "type": "string"
+    },
+    "AgentPresetDto": {
+      "properties": {
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "middleware": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notesAccess": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "promptSections": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "default": "",
+          "description": "`\"builtin\" | \"notebook\" | \"device\" | \"session\"`",
+          "type": "string"
+        },
+        "toolsets": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "description",
+        "source"
+      ],
+      "type": "object"
     },
     "AgentProposedChange": {
       "properties": {
@@ -10723,11 +11172,25 @@
             "null"
           ]
         },
+        "presetId": {
+          "description": "Selected Agent Preset identifier bound to this thread.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "project": {
           "type": "string"
         },
         "state": {
           "$ref": "#/$defs/AgentThreadState"
+        },
+        "switchedTools": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Thread-scoped plugin toolset overrides (`\"<plugin_id>:<toolset_id>\" -> enabled`).",
+          "type": "object"
         },
         "targetDeviceId": {
           "description": "Paired remote computer identifier when this thread runs remotely.",
@@ -10829,6 +11292,28 @@
         "waitingCount",
         "runningCount",
         "devices"
+      ],
+      "type": "object"
+    },
+    "AgentsPresetsListResult": {
+      "properties": {
+        "presets": {
+          "items": {
+            "$ref": "#/$defs/AgentPresetDto"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "presets",
+        "warnings"
       ],
       "type": "object"
     },
@@ -14471,6 +14956,91 @@
         "mode",
         "blocks",
         "source"
+      ],
+      "type": "object"
+    },
+    "EffectivePluginEntryDto": {
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        },
+        "builtIn": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lockedReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "description": "`\"builtin\" | \"notebook\" | \"device\" | \"session\" | \"veto\"`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "builtIn",
+        "approved",
+        "source"
+      ],
+      "type": "object"
+    },
+    "EffectiveToolsetEntryDto": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Canonical key: `\"<plugin_id>:<toolset_id>\"`.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "lockedReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "source": {
+          "description": "`\"builtin\" | \"notebook\" | \"preset\" | \"device\" | \"project\" | \"thread\" | \"session\" | \"veto\"`",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginManifestToolDto"
+          },
+          "type": "array"
+        },
+        "toolsetId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "pluginId",
+        "toolsetId",
+        "label",
+        "enabled",
+        "source",
+        "tools"
       ],
       "type": "object"
     },
@@ -18993,6 +19563,46 @@
       ],
       "type": "object"
     },
+    "MiddlewareChainEntryDto": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "capped": {
+          "default": false,
+          "type": "boolean"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "pluginName": {
+          "type": "string"
+        },
+        "priority": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "stage": {
+          "description": "`\"agent/pre-step\" | \"tools/pre-execute\" | \"tools/post-execute\" | \"agent/turn-stopping\"`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "pluginId",
+        "pluginName",
+        "generation",
+        "priority",
+        "active",
+        "capped"
+      ],
+      "type": "object"
+    },
     "NavigateTarget": {
       "properties": {
         "baseId": {
@@ -20234,6 +20844,195 @@
       ],
       "type": "object"
     },
+    "PluginManifestSeamDto": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "seam": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seam",
+        "key",
+        "label"
+      ],
+      "type": "object"
+    },
+    "PluginManifestToolDto": {
+      "properties": {
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "inputSchema": {
+          "default": null
+        },
+        "mutates": {
+          "default": false,
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "inputSchema",
+        "mutates"
+      ],
+      "type": "object"
+    },
+    "PluginManifestToolsetDto": {
+      "properties": {
+        "defaultEnabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "type": "string"
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PluginManifestToolDto"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "defaultEnabled",
+        "tools"
+      ],
+      "type": "object"
+    },
+    "PluginProfileLayerSummaryDto": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "layer": {
+          "description": "`\"builtin\" | \"notebook\" | \"device\" | \"session\"`",
+          "type": "string"
+        },
+        "pluginOverrides": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "presetIds": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sourcePath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolsetOverrides": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "layer",
+        "label",
+        "pluginOverrides",
+        "toolsetOverrides",
+        "presetIds",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "PluginTranscriptEventDto": {
+      "description": "Transcript audit log entry recording any model-visible plugin mutation, denial, or warning\n(\"Model-visible means logged\").",
+      "properties": {
+        "elapsedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outcome": {
+          "description": "`\"applied\" | \"denied\" | \"annotated\" | \"mutated\" | \"continued\" | \"warning\" | \"error\"`",
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "stage": {
+          "description": "`\"prompt-section\" | \"agent/pre-step\" | \"tools/pre-execute\" | \"tools/post-execute\" | \"agent/turn-stopping\" | \"tool-call\"`",
+          "type": "string"
+        },
+        "summary": {
+          "description": "Sanitized one-line summary (`<= 300` chars, secrets redacted).",
+          "type": "string"
+        },
+        "timestampMs": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "toolName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pluginId",
+        "generation",
+        "stage",
+        "outcome",
+        "summary",
+        "elapsedMs",
+        "timestampMs"
+      ],
+      "type": "object"
+    },
+    "PluginsToolsetsSetResult": {
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/ResolvedPluginProfileDto"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "type": "object"
+    },
     "ProjectsListResult": {
       "properties": {
         "projects": {
@@ -20407,6 +21206,44 @@
         "name",
         "path",
         "lastOpened"
+      ],
+      "type": "object"
+    },
+    "RegisteredSeamDto": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "pluginName": {
+          "type": "string"
+        },
+        "seam": {
+          "description": "`\"tools\" | \"prompt-sections\" | \"importer\" | \"exporter\" | \"webhook-trigger\"`",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pluginId",
+        "pluginName",
+        "generation",
+        "seam",
+        "key",
+        "label",
+        "enabled"
       ],
       "type": "object"
     },
@@ -20627,6 +21464,69 @@
         "restoredPages",
         "changed",
         "failed"
+      ],
+      "type": "object"
+    },
+    "ResolvedPluginProfileDto": {
+      "properties": {
+        "activePresetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effectivePlugins": {
+          "items": {
+            "$ref": "#/$defs/EffectivePluginEntryDto"
+          },
+          "type": "array"
+        },
+        "effectiveToolsets": {
+          "items": {
+            "$ref": "#/$defs/EffectiveToolsetEntryDto"
+          },
+          "type": "array"
+        },
+        "layers": {
+          "items": {
+            "$ref": "#/$defs/PluginProfileLayerSummaryDto"
+          },
+          "type": "array"
+        },
+        "middleware": {
+          "items": {
+            "$ref": "#/$defs/MiddlewareChainEntryDto"
+          },
+          "type": "array"
+        },
+        "presets": {
+          "items": {
+            "$ref": "#/$defs/AgentPresetDto"
+          },
+          "type": "array"
+        },
+        "seams": {
+          "items": {
+            "$ref": "#/$defs/RegisteredSeamDto"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "layers",
+        "effectivePlugins",
+        "effectiveToolsets",
+        "presets",
+        "seams",
+        "middleware",
+        "warnings"
       ],
       "type": "object"
     },
@@ -21699,20 +22599,50 @@
           },
           "type": "array"
         },
+        "activePresetId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "middlewareChains": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MiddlewareChainEntryDto"
+          },
+          "type": "array"
+        },
         "plugins": {
           "items": {
             "$ref": "#/$defs/RuntimePluginInspectDto"
           },
           "type": "array"
         },
+        "profileWarnings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "runtime": {
           "type": "string"
+        },
+        "seams": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RegisteredSeamDto"
+          },
+          "type": "array"
         }
       },
       "required": [
         "runtime",
         "abiSupported",
-        "plugins"
+        "plugins",
+        "seams",
+        "middlewareChains",
+        "profileWarnings"
       ],
       "type": "object"
     },
@@ -21768,6 +22698,10 @@
           },
           "type": "array"
         },
+        "middlewarePriority": {
+          "format": "int32",
+          "type": "integer"
+        },
         "missingRequires": {
           "default": [],
           "items": {
@@ -21799,6 +22733,12 @@
           },
           "type": "array"
         },
+        "seams": {
+          "items": {
+            "$ref": "#/$defs/PluginManifestSeamDto"
+          },
+          "type": "array"
+        },
         "sourceLang": {
           "type": "string"
         },
@@ -21809,6 +22749,12 @@
           "default": [],
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "toolsets": {
+          "items": {
+            "$ref": "#/$defs/PluginManifestToolsetDto"
           },
           "type": "array"
         },

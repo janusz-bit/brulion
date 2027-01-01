@@ -149,6 +149,7 @@ import {
 } from './AcpAgentsManagerModal';
 import { AcpDelegateModal, type AcpDelegateSubmitPayload } from './AcpDelegateModal';
 import { AgentMarkdown } from './AgentMarkdown';
+import { AgentToolsetPicker, PluginTranscriptEvents } from './AgentToolsetPicker';
 import {
   CodeRightPanel,
   CodeTerminalPanel,
@@ -644,6 +645,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const forkAgentThread = useAppStore((s) => s.forkAgentThread);
   const renameAgentThread = useAppStore((s) => s.renameAgentThread);
   const deleteAgentThread = useAppStore((s) => s.deleteAgentThread);
+  const recordAgentTurn = useAppStore((s) => s.recordAgentTurn);
   const applyAiProposedChange = useAppStore((s) => s.applyAiProposedChange);
   const rejectAiProposedChange = useAppStore((s) => s.rejectAiProposedChange);
   const answerAiQuestion = useAppStore((s) => s.answerAiQuestion);
@@ -832,6 +834,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const [composerModeOverride, setComposerModeOverride] = useState<'t3code' | 'notes' | null>(null);
   const [draftNotesAccess, setDraftNotesAccess] = useState(false);
   const [notesAccessBusy, setNotesAccessBusy] = useState(false);
+  const [draftPresetId, setDraftPresetId] = useState<string | undefined>(undefined);
+  const [draftSwitchedTools, setDraftSwitchedTools] = useState<Record<string, boolean>>({});
   const [envMode, setEnvMode] = useState<'local' | 'worktree' | 'scratch'>('local');
   const [baseBranch, setBaseBranch] = useState('');
   /** The open dialog that hands a task over, from the thread it was opened on, whatever is open now. */
@@ -2004,10 +2008,28 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     const finalNotesAccess = finalMode === 'notes' ? true : effectiveNotesAccess;
     const finalEnvMode: 'local' | 'worktree' | 'scratch' | 'notes' =
       finalMode === 'notes' ? 'notes' : resolvedEnvMode;
+    const pendingDraftPresetId = !activeThread ? draftPresetId : undefined;
+    const pendingDraftSwitchedTools =
+      !activeThread && Object.keys(draftSwitchedTools).length > 0
+        ? { ...draftSwitchedTools }
+        : undefined;
     const deliver: PromptToSend['deliver'] = async (sent, isBehind) => {
       const delivery = isBehind && effectiveDelivery !== 'steer' ? 'queue' : effectiveDelivery;
+      const origOnThread = sent.onThread;
       await sendAgentMessage({
         ...sent,
+        onThread: (newThreadId, isTaken) => {
+          origOnThread?.(newThreadId, isTaken);
+          if (pendingDraftPresetId || pendingDraftSwitchedTools) {
+            setDraftPresetId(undefined);
+            setDraftSwitchedTools({});
+            void recordAgentTurn({
+              threadId: newThreadId,
+              ...(pendingDraftPresetId ? { presetId: pendingDraftPresetId } : {}),
+              ...(pendingDraftSwitchedTools ? { switchedTools: pendingDraftSwitchedTools } : {}),
+            });
+          }
+        },
         threadId: activeThread?.id,
         message: submittedText,
         project: finalProject,
@@ -3517,6 +3539,45 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     onToggle={(next) => void handleToggleNotesAccess(next)}
                   />
                 ) : null}
+                <AgentToolsetPicker
+                  threadId={activeThread?.id}
+                  projectId={activeThread?.project ?? activeSidebarProject?.name ?? activeProjectFilter ?? undefined}
+                  presetId={activeThread ? activeThread.presetId : draftPresetId}
+                  switchedTools={activeThread ? activeThread.switchedTools : draftSwitchedTools}
+                  notesAccess={activeComposerMode === 'notes' ? true : effectiveNotesAccess}
+                  onSelectPreset={async (nextPresetId) => {
+                    if (activeThread) {
+                      await recordAgentTurn({
+                        threadId: activeThread.id,
+                        presetId: nextPresetId ?? '',
+                      });
+                    } else {
+                      setDraftPresetId(nextPresetId);
+                    }
+                  }}
+                  onToggleToolset={async (toolsetKey, nextEnabled) => {
+                    if (activeThread) {
+                      const rpcClient = useAppStore.getState().client;
+                      if (rpcClient) {
+                        const refreshed = await rpcClient.call('agents.list', {});
+                        useAppStore.setState({
+                          agentThreads: refreshed.threads,
+                          agentDevices: refreshed.devices,
+                        });
+                      }
+                    } else {
+                      setDraftSwitchedTools((prev) => {
+                        const next = { ...prev };
+                        if (typeof nextEnabled === 'boolean') {
+                          next[toolsetKey] = nextEnabled;
+                        } else {
+                          delete next[toolsetKey];
+                        }
+                        return next;
+                      });
+                    }
+                  }}
+                />
                 {linkedThreadAcpSession?.sessionInfo?.options?.length ? (
                   <AgentsAcpOptionsBar
                     sessionInfo={linkedThreadAcpSession.sessionInfo}
@@ -5037,6 +5098,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                         data-last={isLast ? 'true' : 'false'}
                       >
                         <ChatWorklogSummary workLog={msg.workLog} />
+                        <PluginTranscriptEvents events={msg.pluginEvents} />
 
                         <ChatThinking thinking={msg.thinking} streaming={false} />
 

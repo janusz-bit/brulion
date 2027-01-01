@@ -13,7 +13,7 @@ mod cleanup;
 pub(crate) mod clip;
 mod clip_archive;
 mod comments;
-mod common;
+pub(crate) mod common;
 mod config;
 mod conflicts;
 mod extensions;
@@ -36,7 +36,7 @@ mod templates;
 mod tools;
 mod trash;
 mod uri;
-mod wasm;
+pub(crate) mod wasm;
 
 use brulion_qtjson::Object;
 use brulion_tr::tr;
@@ -111,6 +111,10 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "wasm.toggle" => wasm::wasm_toggle,
         "wasm.inspect" => wasm::wasm_inspect,
         "wasm.docs" => wasm::wasm_docs,
+        "wasm.profile" => wasm::wasm_profile,
+        "wasm.toolset" => wasm::wasm_toolset,
+        "wasm.seams" => wasm::wasm_seams,
+        "wasm.presets" => wasm::wasm_presets,
         "uri.build" => uri::uri_build,
         "uri.parse" => uri::uri_parse,
         "uri.run" => uri::uri_run,
@@ -173,6 +177,8 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "folder.delete" => pages::folder_delete,
         "import" => import::import_command,
         "import.formats" => import::import_formats,
+        "export" => import::export_command,
+        "export.formats" => import::export_formats,
         "publish.targets" => publish::publish_targets,
         "publish.add" => publish::publish_add,
         "publish.set" => publish::publish_set,

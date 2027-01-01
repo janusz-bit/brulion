@@ -5,7 +5,7 @@
 // (CI fails when this file differs from what the Rust sources produce.)
 
 import type { Channel } from '@tauri-apps/api/core';
-import type { AgentDrawingPreview, AgentProposedChange, AgentQuestionCard, CsvImportOptionsDto, GymExercisesResult, IoCsvAnalysisResult, ReminderSoundMode, SyncStateKind, ThemeMode } from './protocol.generated';
+import type { AgentDrawingPreview, AgentProposedChange, AgentQuestionCard, CsvImportOptionsDto, GymExercisesResult, IoCsvAnalysisResult, PluginTranscriptEventDto, ReminderSoundMode, SyncStateKind, ThemeMode } from './protocol.generated';
 
 export interface AckWidgetInboxResult {
   removed: number;
@@ -113,6 +113,7 @@ export interface AcpEventDto {
   error?: string;
   kind: string;
   message?: string;
+  pluginEvent?: PluginTranscriptEventDto;
   sessionId: string;
   sessionInfo?: AcpSessionInfoDto;
   status?: string;
@@ -496,6 +497,7 @@ export interface AiStreamFinalResultDto {
   model: string;
   ok: boolean;
   outputTokens: number;
+  pluginEvents?: PluginTranscriptEventDto[];
   proposedChanges: AgentProposedChange[];
   question?: AgentQuestionCard;
   streamId: string;
@@ -510,7 +512,10 @@ export interface AiStreamSendArgs {
   messages?: AiChatMessageInput[];
   mode?: string | null;
   modelOverride?: string | null;
+  notesAccess?: boolean | null;
+  presetId?: string | null;
   streamId?: string;
+  switchedTools?: Record<string, boolean>;
   threadId?: string | null;
 }
 
@@ -3461,6 +3466,7 @@ export interface WebhookRuleDto {
   prompt: string;
   targetMode: AutomationTargetMode;
   targetPageTitle: string;
+  transformSeam?: string;
   triggerCount: number;
 }
 
@@ -3473,6 +3479,7 @@ export interface WebhookRuleInput {
   rotateToken?: boolean;
   targetMode?: AutomationTargetMode;
   targetPageTitle?: string;
+  transformSeam?: string | null;
 }
 
 export interface WebhookSaveResultDto {

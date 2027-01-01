@@ -174,6 +174,18 @@ pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> 
         // The MCP server speaks English, whatever the system: its client is a program (an AI
         // agent), and its tool descriptions are English too.
         let flag = |name: &str| inv.args.value(name).to_bool();
+        let (session_preset, session_toolsets) =
+            match crate::mcp::parse_session_overrides(&inv.args) {
+                Ok(overrides) => overrides,
+                Err(error) => {
+                    return output(
+                        &context,
+                        Some(command),
+                        &CommandResult::failure(error),
+                        streams,
+                    );
+                }
+            };
         let policy = McpPolicy {
             read_only: inv.globals.read_only || flag("readOnly"),
             allow_destructive: inv.globals.allow_destructive || flag("allowDestructive"),
@@ -186,6 +198,8 @@ pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> 
                 .env("BRULION_APP_SOCKET")
                 .is_some_and(|socket| !socket.trim().is_empty()),
             app_device: simplified_left(&context.env("BRULION_APP_DEVICE").unwrap_or_default(), 80),
+            session_preset,
+            session_toolsets,
             ..McpPolicy::default()
         };
         return serve(&mut context, &policy, streams.stdin, streams.stdout);

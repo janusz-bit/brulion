@@ -171,6 +171,7 @@ pub(super) fn build_prompt_turn_input(
 fn start_prompt_turn<R: Runtime>(
     ctx: &mut SessionThreadCtx<R>,
     client: &mut Client,
+    tracker: &mut TurnTracker,
     turn_id: &str,
     prompt: &str,
     pictures: &[AcpPromptPicture],
@@ -183,11 +184,23 @@ fn start_prompt_turn<R: Runtime>(
         let guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         !guard.project.is_empty()
     };
-    let mentions = if in_project && ctx.remote.is_none() {
+    let mut mentions = if in_project && ctx.remote.is_none() {
         mentioned_file_blocks(&ctx.working_dir, prompt)
     } else {
         Vec::new()
     };
+    // Stage 4: collect untrusted-fenced `prompt-sections` + `agent/pre-step` extra_contexts
+    // (purely advisory blocks; NEVER modifies or drops the user's prompt or security scope).
+    let plugin_context_blocks = super::plugin_hooks::collect_acp_turn_plugin_context(
+        ctx,
+        tracker,
+        turn_id,
+        prompt,
+        mode.unwrap_or("notes"),
+    );
+    for block_md in plugin_context_blocks {
+        mentions.push(Block::text_block(&block_md));
+    }
     let mut input = build_prompt_turn_input(
         &ctx.working_dir,
         &ctx.mcp_servers,
@@ -233,12 +246,48 @@ fn dispatch_prompt_turn<R: Runtime>(
         // (Before the client: it may write the message at once.)
         link.expect_prompt();
     }
-    if start_prompt_turn(ctx, client, &turn_id, &prompt, &pictures, mode.as_deref()) {
+    if start_prompt_turn(
+        ctx,
+        client,
+        tracker,
+        &turn_id,
+        &prompt,
+        &pictures,
+        mode.as_deref(),
+    ) {
         begin_turn(ctx, tracker, turn_id, prompt, pictures, mode, ticket);
         Ok(())
     } else {
         Err("A turn is already in progress in this ACP session".to_owned())
     }
+}
+
+/// Dispatches a bounded `agent/turn-stopping` follow-up prompt on the same turn (strictly capped
+/// at `MAX_TURN_CONTINUATIONS = 2` by the caller).
+pub(super) fn dispatch_continuation_turn<R: Runtime>(
+    ctx: &mut SessionThreadCtx<R>,
+    client: &mut Client,
+    tracker: &mut TurnTracker,
+    follow_up_prompt: String,
+) -> bool {
+    let turn_id = tracker.turn_id.clone().unwrap_or_else(|| next_id("turn"));
+    let session_already_open = !client.session_id(&ctx.session_id).is_empty();
+    let mut input = build_prompt_turn_input(
+        &ctx.working_dir,
+        &ctx.mcp_servers,
+        session_already_open,
+        ctx.session_resumed,
+        ctx.resume_acp_session_id.as_deref(),
+        None,
+        &ctx.initial_config,
+        &turn_id,
+        &follow_up_prompt,
+        &[],
+        Vec::new(),
+        None,
+    );
+    input.session_meta = ctx.session_meta.clone();
+    client.prompt(&ctx.session_id, input)
 }
 
 /// Enqueues `prompt` onto the session's queue while a turn is already active.
@@ -354,7 +403,15 @@ pub(super) fn dispatch_next_queued_prompt<R: Runtime>(
             return Ok(false);
         }
     }
-    if !start_prompt_turn(ctx, client, &next_turn, &next_prompt, &pictures, None) {
+    if !start_prompt_turn(
+        ctx,
+        client,
+        tracker,
+        &next_turn,
+        &next_prompt,
+        &pictures,
+        None,
+    ) {
         if let Some(link) = tracker.link.as_ref() {
             link.forget_prompt();
         }
@@ -607,6 +664,7 @@ fn reconnect_with_prompt<R: Runtime>(
     let is_started = start_prompt_turn(
         ctx,
         client,
+        tracker,
         &unsent.turn_id,
         &unsent.prompt,
         &unsent.pictures,
@@ -1193,6 +1251,7 @@ pub(super) fn run_session_thread<R: Runtime>(mut ctx: SessionThreadCtx<R>) {
                         approval: Some(approval),
                         session_info: None,
                         activity: None,
+                        plugin_event: None,
                         timestamp_ms: current_utc_ms(),
                     };
                     emit_and_buffer_event(&ctx.app, &ctx.snapshot, resolved_event);

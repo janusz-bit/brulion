@@ -916,7 +916,7 @@ impl VmSession {
             .inspect_runtime()
             .plugins
             .into_iter()
-            .map(runtime_plugin_to_dto)
+            .map(|p| runtime_plugin_to_dto(p, &self.wasm_engine))
             .collect();
 
         out
@@ -943,7 +943,50 @@ pub(super) fn effect_kind_wire(kind: PluginEffectKind) -> &'static str {
     }
 }
 
-pub(super) fn runtime_plugin_to_dto(p: RuntimePluginInspect) -> RuntimePluginInspectDto {
+pub(super) fn runtime_plugin_to_dto(
+    p: RuntimePluginInspect,
+    wasm_engine: &brulion_wasm_plugins::WasmEngine,
+) -> RuntimePluginInspectDto {
+    let toolsets = wasm_engine
+        .toolsets_of(&p.id)
+        .into_iter()
+        .map(|ts| brulion_app_shell::PluginManifestToolsetDto {
+            id: ts.id,
+            label: ts.label,
+            default_enabled: ts.default_enabled,
+            tools: ts
+                .tools
+                .into_iter()
+                .map(|t| brulion_app_shell::PluginManifestToolDto {
+                    name: t.name,
+                    description: t.description,
+                    input_schema: t.input_schema,
+                    mutates: t.mutates,
+                })
+                .collect(),
+        })
+        .collect();
+    let seams = wasm_engine
+        .seam_providers("")
+        .into_iter()
+        .filter(|(pid, _, _)| pid == &p.id)
+        .map(|(_, _, s)| brulion_app_shell::PluginManifestSeamDto {
+            seam: s.seam,
+            key: s.key,
+            label: s.label,
+        })
+        .collect();
+    let middleware_priority = p
+        .middleware
+        .first()
+        .and_then(|stage| {
+            wasm_engine
+                .middleware_participants(stage)
+                .into_iter()
+                .find(|part| part.plugin_id == p.id)
+                .map(|part| part.priority)
+        })
+        .unwrap_or(0);
     RuntimePluginInspectDto {
         id: p.id,
         name: p.name,
@@ -970,7 +1013,10 @@ pub(super) fn runtime_plugin_to_dto(p: RuntimePluginInspect) -> RuntimePluginIns
             .collect(),
         docs_topics: p.docs_topics,
         toolset_ids: p.toolset_ids,
+        toolsets,
         seam_keys: p.seam_keys,
+        seams,
         middleware: p.middleware,
+        middleware_priority,
     }
 }

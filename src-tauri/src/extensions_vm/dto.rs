@@ -713,3 +713,65 @@ pub fn parse_luau_error_line(error: &str) -> Option<i64> {
     }
     None
 }
+
+// ---------------------------------------------------------------------------
+// Stage 4: Plugin Tool, Seam, Prompt Sections, and Middleware Worker Outcomes
+// ---------------------------------------------------------------------------
+
+/// Result of executing a declared plugin agent tool (`kind: "tool"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginToolCallOutcome {
+    pub ok: bool,
+    pub plugin_id: String,
+    pub toolset_id: String,
+    pub tool_name: String,
+    pub generation: u64,
+    pub output: String,
+    pub mutated_paths: Vec<String>,
+    pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Result of invoking a declared pure capability seam (`kind: "seam"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSeamCallOutcome {
+    pub ok: bool,
+    pub plugin_id: String,
+    pub seam: String,
+    pub key: String,
+    pub generation: u64,
+    pub value: JsonValue,
+    pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Result of collecting and capping `prompt-sections` seam providers across loaded plugins.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptSectionsCollectOutcome {
+    pub sections: Vec<brulion_wasm_plugins::PromptSectionOutput>,
+    pub warnings: Vec<String>,
+    pub events: Vec<brulion_wasm_plugins::MiddlewareAuditEvent>,
+}
+
+/// Typed waterfall middleware invocation request routed to the Extensions VM worker.
+#[derive(Debug, Clone)]
+pub enum MiddlewareRunRequest {
+    AgentPreStep(brulion_wasm_plugins::AgentPreStepInput),
+    ToolsPreExecute(brulion_wasm_plugins::ToolsPreExecuteInput),
+    ToolsPostExecute(brulion_wasm_plugins::ToolsPostExecuteInput),
+    AgentTurnStopping(brulion_wasm_plugins::AgentTurnStoppingInput),
+}
+
+/// Typed waterfall middleware outcome returned from the Extensions VM worker.
+#[derive(Debug, Clone)]
+pub enum MiddlewareRunOutcome {
+    AgentPreStep(brulion_wasm_plugins::AgentPreStepResult),
+    ToolsPreExecute(brulion_wasm_plugins::ToolsPreExecuteResult),
+    ToolsPostExecute(brulion_wasm_plugins::ToolsPostExecuteResult),
+    AgentTurnStopping(brulion_wasm_plugins::AgentTurnStoppingResult),
+}

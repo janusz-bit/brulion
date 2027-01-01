@@ -796,6 +796,7 @@ fn quit_persists_waiting_partial_and_owed_turns_while_another_notebook_is_open()
             proposed_changes: None,
             question: None,
             drawings: None,
+            plugin_events: None,
         });
         std::fs::write(
             chats_a.join(&orig_file),

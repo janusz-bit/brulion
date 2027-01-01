@@ -1,7 +1,16 @@
+import { RpcCallError } from '../../../client';
 import type {
+  AgentPresetDto,
   AgentThread,
   CodeProjectSummary,
+  EffectivePluginEntryDto,
+  EffectiveToolsetEntryDto,
   ExtensionSummary,
+  MiddlewareChainEntryDto,
+  PluginManifestToolsetDto,
+  PluginProfileLayerSummaryDto,
+  RegisteredSeamDto,
+  ResolvedPluginProfileDto,
   RpcParams,
   RpcResult,
 } from '../../../protocol';
@@ -16,6 +25,9 @@ type AgentsExtensionsMethod =
   | 'agents.rename'
   | 'agents.delete'
   | 'agents.recordTurn'
+  | 'agents.presets.list'
+  | 'agents.presets.save'
+  | 'agents.presets.delete'
   | 'projects.list'
   | 'extensions.list'
   | 'extensions.toggle'
@@ -33,6 +45,9 @@ type AgentsExtensionsMethod =
   | 'extensions.answerQuestion'
   | 'extensions.sandboxRenderView'
   | 'extensions.sandboxEvalConsole'
+  | 'plugins.profile.get'
+  | 'plugins.profile.setDeviceOverride'
+  | 'plugins.toolsets.set'
   | 'macros.list'
   | 'macros.save'
   | 'macros.delete'
@@ -49,7 +64,344 @@ type AgentsExtensionsMethod =
   | 'plugin.docs.list'
   | 'plugin.docs.read';
 
+const MOCK_BUILTIN_PRESETS: readonly AgentPresetDto[] = [
+  {
+    id: 'notes-writer',
+    label: 'Notes writer',
+    description: 'Writing and organizing personal Markdown notes and journals.',
+    mode: 'notes',
+    notesAccess: true,
+    source: 'builtin',
+  },
+  {
+    id: 'researcher',
+    label: 'Researcher',
+    description: 'Cross-referencing notes, flashcards, and structured knowledge.',
+    mode: 'plan',
+    notesAccess: true,
+    source: 'builtin',
+  },
+  {
+    id: 'gym-coach',
+    label: 'Gym & habits coach',
+    description: 'Workout planning, progression tracking, and daily habit reviews.',
+    mode: 'notes',
+    notesAccess: true,
+    source: 'builtin',
+  },
+  {
+    id: 'code-focused',
+    label: 'Code focused',
+    description: 'Code Mode sessions isolated from personal notes by default.',
+    mode: 'build',
+    notesAccess: false,
+    source: 'builtin',
+  },
+];
+
+const MOCK_PLUGIN_TOOLSETS: Record<string, PluginManifestToolsetDto[]> = {
+  silownia: [
+    {
+      id: 'workouts',
+      label: 'Workouts',
+      defaultEnabled: true,
+      tools: [
+        {
+          name: 'list_workouts',
+          description: 'List recent workouts from journal notes.',
+          mutates: false,
+          inputSchema: { type: 'object', properties: {} },
+        },
+        {
+          name: 'log_set',
+          description: 'Append a training set to today’s workout.',
+          mutates: true,
+          inputSchema: { type: 'object', properties: { exercise: { type: 'string' } } },
+        },
+      ],
+    },
+  ],
+  nawyki: [
+    {
+      id: 'habits',
+      label: 'Habits',
+      defaultEnabled: true,
+      tools: [
+        {
+          name: 'list_habits',
+          description: 'List configured habits and current streaks.',
+          mutates: false,
+          inputSchema: { type: 'object', properties: {} },
+        },
+        {
+          name: 'check_habit',
+          description: 'Toggle a habit completion for today.',
+          mutates: true,
+          inputSchema: { type: 'object', properties: { habit: { type: 'string' } } },
+        },
+      ],
+    },
+  ],
+};
+
+function isValidMockToolsetKey(raw: string): boolean {
+  const trimmed = raw.trim();
+  const idx = trimmed.lastIndexOf(':');
+  return idx > 0 && idx < trimmed.length - 1;
+}
+
+function isValidMockPresetId(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length > 0 && trimmed.length <= 64 && /^[a-z0-9][a-z0-9._-]*$/.test(trimmed);
+}
+
 export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandlerMap, AgentsExtensionsMethod> {
+  const devicePlugins: Record<string, boolean> = {};
+  const deviceToolsets: Record<string, boolean> = {};
+  const projectToolsets: Record<string, Record<string, boolean>> = {};
+  const devicePresets = new Map<string, AgentPresetDto>();
+  const notebookPlugins: Record<string, boolean> = {};
+  const notebookToolsets: Record<string, boolean> = {};
+  const notebookPresets = new Map<string, AgentPresetDto>();
+  const notebookWarnings: string[] = [];
+
+  const resolveMockProfile = (
+    scope: RpcParams<'plugins.profile.get'> = {},
+  ): ResolvedPluginProfileDto => {
+    const restrictedMode = Boolean(scope.restrictedMode);
+    const readOnly = Boolean(scope.readOnly);
+    const thread = scope.threadId
+      ? ctx.threads.find((th) => th.id === scope.threadId)
+      : undefined;
+    const notesAccess =
+      typeof scope.notesAccess === 'boolean'
+        ? scope.notesAccess
+        : thread
+          ? (thread.notesAccess ?? thread.mode === 'notes')
+          : true;
+    const projectId = scope.projectId?.trim() || thread?.project?.trim() || undefined;
+    const activePresetId =
+      scope.presetId?.trim() || thread?.presetId?.trim() || undefined;
+
+    const presetsMap = new Map<string, AgentPresetDto>();
+    const builtinPresetIds: string[] = [];
+    for (const preset of MOCK_BUILTIN_PRESETS) {
+      builtinPresetIds.push(preset.id);
+      presetsMap.set(preset.id, { ...preset });
+    }
+    const notebookPresetIds: string[] = [];
+    for (const [id, preset] of notebookPresets.entries()) {
+      notebookPresetIds.push(id);
+      presetsMap.set(id, { ...preset, source: 'notebook' });
+    }
+    const devicePresetIds: string[] = [];
+    for (const [id, preset] of devicePresets.entries()) {
+      devicePresetIds.push(id);
+      presetsMap.set(id, { ...preset, source: 'device' });
+    }
+
+    const warnings = [...notebookWarnings];
+    const activePreset = activePresetId ? presetsMap.get(activePresetId) : undefined;
+    if (activePresetId && !activePreset) {
+      warnings.push(`active preset \`${activePresetId}\` not found in any profile layer`);
+    }
+
+    const builtinPluginsMap: Record<string, boolean> = {};
+    const builtinToolsetsMap: Record<string, boolean> = {};
+    const effectivePlugins: EffectivePluginEntryDto[] = [];
+    const pluginState = new Map<string, { enabled: boolean; lock?: string }>();
+
+    for (const ext of ctx.extensions) {
+      const cid = mockSettingsCid(ext.id);
+      const approved = ext.builtIn || ext.trusted;
+      if (ext.builtIn) {
+        builtinPluginsMap[cid] = true;
+      }
+      const toolsets = MOCK_PLUGIN_TOOLSETS[cid] ?? [];
+      for (const ts of toolsets) {
+        builtinToolsetsMap[`${cid}:${ts.id}`] = ts.defaultEnabled;
+      }
+
+      let enabled = ext.enabled;
+      let source = 'builtin';
+      let lockedReason: string | undefined;
+
+      if (restrictedMode && !ext.builtIn) {
+        enabled = false;
+        source = 'veto';
+        lockedReason = 'restricted_mode';
+      } else if (!ext.builtIn && !approved) {
+        enabled = false;
+        source = 'veto';
+        lockedReason = 'unapproved';
+      } else if (devicePlugins[cid] === false || (!ext.enabled && devicePlugins[cid] !== true)) {
+        enabled = false;
+        source = 'device';
+        lockedReason = 'device_disabled';
+      } else {
+        if (cid in notebookPlugins) {
+          enabled = Boolean(notebookPlugins[cid]);
+          source = 'notebook';
+        }
+        if (cid in devicePlugins) {
+          enabled = Boolean(devicePlugins[cid]);
+          source = 'device';
+        }
+      }
+
+      pluginState.set(cid, { enabled, lock: lockedReason });
+      effectivePlugins.push({
+        id: cid,
+        name: ext.name,
+        enabled,
+        builtIn: ext.builtIn,
+        approved,
+        source,
+        ...(lockedReason ? { lockedReason } : {}),
+      });
+    }
+
+    const projectMap = projectId ? projectToolsets[projectId] : undefined;
+    const threadSwitched = thread?.switchedTools ?? {};
+    const effectiveToolsets: EffectiveToolsetEntryDto[] = [];
+
+    for (const ext of ctx.extensions) {
+      const cid = mockSettingsCid(ext.id);
+      const pState = pluginState.get(cid) ?? { enabled: false, lock: 'plugin_disabled' };
+      const toolsets = MOCK_PLUGIN_TOOLSETS[cid] ?? [];
+
+      for (const ts of toolsets) {
+        const key = `${cid}:${ts.id}`;
+        const exposedTools = readOnly ? ts.tools.filter((tool) => !tool.mutates) : [...ts.tools];
+        const allMutatingBlocked = readOnly && ts.tools.length > 0 && exposedTools.length === 0;
+
+        let enabled: boolean;
+        let source: string;
+        let lockedReason: string | undefined;
+
+        if (!pState.enabled) {
+          enabled = false;
+          source = 'veto';
+          lockedReason = pState.lock ?? 'plugin_disabled';
+        } else if (!notesAccess) {
+          enabled = false;
+          source = 'veto';
+          lockedReason = 'notes_access_disabled';
+        } else if (allMutatingBlocked) {
+          enabled = false;
+          source = 'veto';
+          lockedReason = 'read_only';
+        } else if (deviceToolsets[key] === false) {
+          enabled = false;
+          source = 'device';
+          lockedReason = 'device_disabled';
+        } else {
+          enabled = ts.defaultEnabled;
+          source = 'builtin';
+          if (deviceToolsets[key] === true) {
+            enabled = true;
+            source = 'device';
+          }
+          const nbVal = key in notebookToolsets ? notebookToolsets[key] : undefined;
+          if (nbVal !== undefined) {
+            enabled = nbVal;
+            source = 'notebook';
+          }
+          const prVal = activePreset?.toolsets?.[key];
+          if (prVal !== undefined) {
+            if (!prVal) {
+              enabled = false;
+              source = 'preset';
+            } else if (nbVal !== false) {
+              enabled = true;
+              source = 'preset';
+            }
+          }
+          if (projectMap && key in projectMap) {
+            enabled = Boolean(projectMap[key]);
+            source = 'project';
+          }
+          if (key in threadSwitched) {
+            enabled = Boolean(threadSwitched[key]);
+            source = 'thread';
+          }
+        }
+
+        effectiveToolsets.push({
+          key,
+          pluginId: cid,
+          toolsetId: ts.id,
+          label: ts.label,
+          enabled,
+          source,
+          ...(lockedReason ? { lockedReason } : {}),
+          tools: exposedTools,
+        });
+      }
+    }
+
+    const seams: RegisteredSeamDto[] = [];
+    const asystentState = pluginState.get('asystent');
+    if (asystentState) {
+      seams.push({
+        pluginId: 'asystent',
+        pluginName: ctx.extensions.find((e) => mockSettingsCid(e.id) === 'asystent')?.name ?? 'Asystent',
+        generation: asystentState.enabled ? 1 : 0,
+        seam: 'prompt-sections',
+        key: 'vault-context',
+        label: 'Vault context',
+        enabled: asystentState.enabled,
+      });
+    }
+
+    const middleware: MiddlewareChainEntryDto[] = [];
+    const layers: PluginProfileLayerSummaryDto[] = [
+      {
+        layer: 'builtin',
+        label: 'Built-in defaults',
+        pluginOverrides: builtinPluginsMap,
+        toolsetOverrides: builtinToolsetsMap,
+        presetIds: builtinPresetIds,
+        warnings: [],
+      },
+      {
+        layer: 'notebook',
+        label: 'Notebook profile',
+        pluginOverrides: { ...notebookPlugins },
+        toolsetOverrides: { ...notebookToolsets },
+        presetIds: notebookPresetIds,
+        warnings: [...notebookWarnings],
+      },
+      {
+        layer: 'device',
+        label: 'Device overrides',
+        pluginOverrides: { ...devicePlugins },
+        toolsetOverrides: { ...deviceToolsets },
+        presetIds: devicePresetIds,
+        warnings: [],
+      },
+      {
+        layer: 'session',
+        label: 'Session & thread overrides',
+        pluginOverrides: {},
+        toolsetOverrides: { ...threadSwitched },
+        presetIds: [],
+        warnings: [],
+      },
+    ];
+
+    return {
+      layers,
+      effectivePlugins,
+      effectiveToolsets,
+      presets: Array.from(presetsMap.values()),
+      seams,
+      middleware,
+      ...(activePresetId ? { activePresetId } : {}),
+      warnings,
+    };
+  };
+
   return {
     'agents.list': () => {
     const counts = ctx.countAgents();
@@ -75,7 +427,8 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         | 'acpSessionId'
         | 'worktreePath'
         | 'envMode'
-        | 'targetDeviceId',
+        | 'targetDeviceId'
+        | 'presetId',
     >(
       target: AgentThread,
       key: K,
@@ -103,6 +456,10 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       applyOptTrimmed(thread, 'worktreePath', p.worktreePath);
       applyOptTrimmed(thread, 'envMode', p.envMode);
       applyOptTrimmed(thread, 'targetDeviceId', p.targetDeviceId);
+      applyOptTrimmed(thread, 'presetId', p.presetId);
+      if (p.switchedTools) {
+        thread.switchedTools = { ...thread.switchedTools, ...p.switchedTools };
+      }
     } else {
       const mode = p.mode ?? 'notes';
       const notesAccess =
@@ -113,6 +470,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       const worktreePath = nonEmptyTrimmed(p.worktreePath);
       const envMode = nonEmptyTrimmed(p.envMode);
       const targetDeviceId = nonEmptyTrimmed(p.targetDeviceId);
+      const presetId = nonEmptyTrimmed(p.presetId);
       thread = {
         id: ctx.nextId('thread'),
         title: (p.message ?? 'Nowy wątek').slice(0, 48),
@@ -131,6 +489,10 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         ...(worktreePath ? { worktreePath } : {}),
         ...(envMode ? { envMode } : {}),
         ...(targetDeviceId ? { targetDeviceId } : {}),
+        ...(presetId ? { presetId } : {}),
+        ...(p.switchedTools && Object.keys(p.switchedTools).length > 0
+          ? { switchedTools: { ...p.switchedTools } }
+          : {}),
       };
       ctx.threads.unshift(thread);
     }
@@ -264,7 +626,8 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         | 'targetDeviceId'
         | 'parentThreadId'
         | 'forkFromMessageId'
-        | 'branchLabel',
+        | 'branchLabel'
+        | 'presetId',
     >(
       target: AgentThread,
       key: K,
@@ -297,6 +660,10 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       applyOptTrimmed(thread, 'parentThreadId', p.parentThreadId);
       applyOptTrimmed(thread, 'forkFromMessageId', p.forkFromMessageId);
       applyOptTrimmed(thread, 'branchLabel', p.branchLabel);
+      applyOptTrimmed(thread, 'presetId', p.presetId);
+      if (p.switchedTools) {
+        thread.switchedTools = { ...thread.switchedTools, ...p.switchedTools };
+      }
     } else {
       const mode = p.mode ?? 'notes';
       const notesAccess =
@@ -310,6 +677,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       const parentThreadId = nonEmptyTrimmed(p.parentThreadId);
       const forkFromMessageId = nonEmptyTrimmed(p.forkFromMessageId);
       const branchLabel = nonEmptyTrimmed(p.branchLabel);
+      const presetId = nonEmptyTrimmed(p.presetId);
       thread = {
         id: nonEmptyTrimmed(p.threadId) ?? ctx.nextId('thread'),
         title: (nonEmptyTrimmed(p.title) ?? nonEmptyTrimmed(p.userMessage) ?? 'Nowy wątek').slice(
@@ -334,6 +702,10 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         ...(parentThreadId ? { parentThreadId } : {}),
         ...(forkFromMessageId ? { forkFromMessageId } : {}),
         ...(branchLabel ? { branchLabel } : {}),
+        ...(presetId ? { presetId } : {}),
+        ...(p.switchedTools && Object.keys(p.switchedTools).length > 0
+          ? { switchedTools: { ...p.switchedTools } }
+          : {}),
       };
       ctx.threads.unshift(thread);
     }
@@ -349,7 +721,8 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
       p.assistantMessage !== undefined ||
       (p.proposedChanges && p.proposedChanges.length > 0) ||
       p.question ||
-      (p.drawings && p.drawings.length > 0)
+      (p.drawings && p.drawings.length > 0) ||
+      (p.pluginEvents && p.pluginEvents.length > 0)
     ) {
       thread.messages.push({
         id: ctx.nextId('msg'),
@@ -362,6 +735,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         ...(p.proposedChanges ? { proposedChanges: p.proposedChanges.map(mockProposedChange) } : {}),
         ...(p.question ? { question: mockQuestionCard(p.question) } : {}),
         ...(p.drawings ? { drawings: p.drawings } : {}),
+        ...(p.pluginEvents && p.pluginEvents.length > 0 ? { pluginEvents: p.pluginEvents } : {}),
       });
     }
     if (p.changeStatusUpdate) {
@@ -1271,37 +1645,233 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
     };
     },
 
-    'runtime.inspect': () => ({
-      runtime: 'wasmi 2.0 (ABI v1/v2)',
-      abiSupported: [1, 2],
-      plugins: ctx.extensions.map((ext) => {
-        const cid = mockSettingsCid(ext.id);
-        return {
-          id: cid,
-          name: ext.name,
-          version: '',
-          generation: ext.enabled ? 1 : 0,
-          abiVersion: 1,
-          ephemeral: false,
-          sourceLang: ext.builtIn ? 'rust' : 'wasm',
-          declaredCaps: [],
-          permissions: [],
-          requires: [],
-          missingRequires: [],
-          status: ext.enabled ? 'active' : 'disabled',
-          effects: ext.commands.map((c) => ({
-            pluginId: cid,
+    'runtime.inspect': () => {
+      const profile = resolveMockProfile({});
+      return {
+        runtime: 'wasmi 2.0 (ABI v1/v2)',
+        abiSupported: [1, 2],
+        plugins: ctx.extensions.map((ext) => {
+          const cid = mockSettingsCid(ext.id);
+          const toolsets = MOCK_PLUGIN_TOOLSETS[cid] ?? [];
+          return {
+            id: cid,
+            name: ext.name,
+            version: '',
             generation: ext.enabled ? 1 : 0,
-            kind: 'command',
-            key: c.id,
-          })),
-          docsTopics: [],
-          toolsetIds: [],
-          seamKeys: [],
-          middleware: [],
-        };
-      }),
-    }),
+            abiVersion: 2,
+            ephemeral: false,
+            sourceLang: ext.builtIn ? 'rust' : 'wasm',
+            declaredCaps: [],
+            permissions: [],
+            requires: [],
+            missingRequires: [],
+            status: ext.enabled ? 'active' : 'disabled',
+            effects: ext.commands.map((c) => ({
+              pluginId: cid,
+              generation: ext.enabled ? 1 : 0,
+              kind: 'command',
+              key: c.id,
+            })),
+            docsTopics: [],
+            toolsetIds: toolsets.map((ts) => ts.id),
+            ...(toolsets.length > 0 ? { toolsets } : {}),
+            seamKeys: cid === 'asystent' ? ['prompt-sections:vault-context'] : [],
+            middleware: [],
+          };
+        }),
+        seams: profile.seams,
+        middlewareChains: profile.middleware,
+        ...(profile.activePresetId ? { activePresetId: profile.activePresetId } : {}),
+        profileWarnings: profile.warnings,
+      };
+    },
+
+    'plugins.profile.get': (params) => {
+      return resolveMockProfile(params as RpcParams<'plugins.profile.get'>);
+    },
+
+    'plugins.profile.setDeviceOverride': (params) => {
+      const p = params as RpcParams<'plugins.profile.setDeviceOverride'>;
+      if (p.plugins) {
+        for (const [rawId, val] of Object.entries(p.plugins)) {
+          const id = rawId.trim();
+          if (!id) continue;
+          if (val === null || val === undefined) {
+            delete devicePlugins[id];
+          } else {
+            devicePlugins[id] = Boolean(val);
+          }
+        }
+      }
+      if (p.toolsets) {
+        for (const [rawKey, val] of Object.entries(p.toolsets)) {
+          const key = rawKey.trim();
+          if (!isValidMockToolsetKey(key)) {
+            throw new RpcCallError(
+              `Invalid toolset key \`${key}\` (expected \`<plugin_id>:<toolset_id>\`)`,
+              'invalid_params',
+            );
+          }
+          if (val === null || val === undefined) {
+            delete deviceToolsets[key];
+          } else {
+            deviceToolsets[key] = Boolean(val);
+          }
+        }
+      }
+      if (p.projectToolsets) {
+        const projId = p.projectId?.trim();
+        if (!projId) {
+          throw new RpcCallError(
+            'projectId is required when setting projectToolsets',
+            'invalid_params',
+          );
+        }
+        const entry = (projectToolsets[projId] ??= {});
+        for (const [rawKey, val] of Object.entries(p.projectToolsets)) {
+          const key = rawKey.trim();
+          if (!isValidMockToolsetKey(key)) {
+            throw new RpcCallError(
+              `Invalid toolset key \`${key}\` (expected \`<plugin_id>:<toolset_id>\`)`,
+              'invalid_params',
+            );
+          }
+          if (val === null || val === undefined) {
+            delete entry[key];
+          } else {
+            entry[key] = Boolean(val);
+          }
+        }
+      }
+      ctx.emit({ type: 'extensions.changed', revision: Date.now() });
+      return resolveMockProfile(p.scope ?? {});
+    },
+
+    'plugins.toolsets.set': (params) => {
+      const p = params as RpcParams<'plugins.toolsets.set'>;
+      const key = p.toolsetKey.trim();
+      if (!isValidMockToolsetKey(key)) {
+        throw new RpcCallError(
+          `Invalid toolsetKey \`${key}\` (expected \`<plugin_id>:<toolset_id>\`)`,
+          'invalid_params',
+        );
+      }
+      const scope = p.scope.trim();
+      const resolveScope: RpcParams<'plugins.profile.get'> = {};
+      if (scope === 'global') {
+        if (typeof p.enabled === 'boolean') {
+          deviceToolsets[key] = p.enabled;
+        } else {
+          delete deviceToolsets[key];
+        }
+      } else if (scope === 'notebook') {
+        if (typeof p.enabled === 'boolean') {
+          notebookToolsets[key] = p.enabled;
+        } else {
+          delete notebookToolsets[key];
+        }
+      } else if (scope === 'project') {
+        const projId = p.scopeId?.trim();
+        if (!projId) {
+          throw new RpcCallError('scopeId (projectId) is required for project scope', 'invalid_params');
+        }
+        const entry = (projectToolsets[projId] ??= {});
+        if (typeof p.enabled === 'boolean') {
+          entry[key] = p.enabled;
+        } else {
+          delete entry[key];
+        }
+        resolveScope.projectId = projId;
+      } else if (scope === 'thread') {
+        const threadId = p.scopeId?.trim();
+        if (!threadId) {
+          throw new RpcCallError('scopeId (threadId) is required for thread scope', 'invalid_params');
+        }
+        const thread = ctx.threads.find((th) => th.id === threadId);
+        if (!thread) {
+          throw new RpcCallError(`Agent thread not found: ${threadId}`, 'not_found');
+        }
+        const nextMap = { ...thread.switchedTools };
+        if (typeof p.enabled === 'boolean') {
+          nextMap[key] = p.enabled;
+        } else {
+          delete nextMap[key];
+        }
+        if (Object.keys(nextMap).length > 0) {
+          thread.switchedTools = nextMap;
+        } else {
+          delete thread.switchedTools;
+        }
+        thread.updatedAtMs = Date.now();
+        resolveScope.threadId = threadId;
+      } else {
+        throw new RpcCallError(
+          `Invalid scope \`${scope}\` (expected global, notebook, project, or thread)`,
+          'invalid_params',
+        );
+      }
+      ctx.emit({ type: 'extensions.changed', revision: Date.now() });
+      return { profile: resolveMockProfile(resolveScope) };
+    },
+
+    'agents.presets.list': () => {
+      const profile = resolveMockProfile({});
+      return { presets: profile.presets, warnings: profile.warnings };
+    },
+
+    'agents.presets.save': (params) => {
+      const p = params as RpcParams<'agents.presets.save'>;
+      const scope = p.scope.trim();
+      const id = p.preset.id.trim();
+      if (!isValidMockPresetId(id)) {
+        throw new RpcCallError(`Invalid preset id \`${id}\``, 'invalid_params');
+      }
+      const normalized: AgentPresetDto = {
+        id,
+        label: p.preset.label?.trim() || id,
+        description: p.preset.description ?? '',
+        ...(p.preset.mode ? { mode: p.preset.mode } : {}),
+        ...(p.preset.model ? { model: p.preset.model } : {}),
+        ...(typeof p.preset.notesAccess === 'boolean' ? { notesAccess: p.preset.notesAccess } : {}),
+        ...(p.preset.toolsets ? { toolsets: { ...p.preset.toolsets } } : {}),
+        ...(p.preset.promptSections ? { promptSections: [...p.preset.promptSections] } : {}),
+        ...(p.preset.middleware ? { middleware: [...p.preset.middleware] } : {}),
+        source: scope,
+      };
+      if (scope === 'device') {
+        devicePresets.set(id, normalized);
+      } else if (scope === 'notebook') {
+        notebookPresets.set(id, normalized);
+      } else {
+        throw new RpcCallError(
+          `Invalid scope \`${scope}\` (expected device or notebook)`,
+          'invalid_params',
+        );
+      }
+      const profile = resolveMockProfile({});
+      return { presets: profile.presets, warnings: profile.warnings };
+    },
+
+    'agents.presets.delete': (params) => {
+      const p = params as RpcParams<'agents.presets.delete'>;
+      const scope = p.scope.trim();
+      const id = p.id.trim();
+      if (!isValidMockPresetId(id)) {
+        throw new RpcCallError(`Invalid preset id \`${id}\``, 'invalid_params');
+      }
+      if (scope === 'device') {
+        devicePresets.delete(id);
+      } else if (scope === 'notebook') {
+        notebookPresets.delete(id);
+      } else {
+        throw new RpcCallError(
+          `Invalid scope \`${scope}\` (expected device or notebook)`,
+          'invalid_params',
+        );
+      }
+      const profile = resolveMockProfile({});
+      return { presets: profile.presets, warnings: profile.warnings };
+    },
 
     'plugin.docs.list': () => ({
       plugins: ctx.extensions.map((ext) => ({

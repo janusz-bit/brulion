@@ -405,6 +405,7 @@ impl AppShell {
                         proposed_changes: None,
                         question: None,
                         drawings: None,
+                        plugin_events: None,
                     });
                 }
                 seen_ids.insert(id.clone());
@@ -430,6 +431,8 @@ impl AppShell {
                     worktree_path,
                     env_mode,
                     target_device_id,
+                    preset_id: None,
+                    switched_tools: std::collections::BTreeMap::new(),
                 });
             }
         }

@@ -162,6 +162,12 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         // Device-local desktop layout preferences
         "sidebarwidth",
         "showallfiletypes",
+        // Stage 4 device-local plugin profile, switchedTools, and local dev toolchain settings
+        "pluginprofile",
+        "devicepluginoverrides",
+        "switchedtools",
+        "bloodtoolchainpath",
+        "devplugindirs",
     ];
     if EXACT.contains(&norm.as_str()) {
         return true;
@@ -185,6 +191,11 @@ pub fn is_restricted_app_setting(raw_key: &str) -> bool {
         "mcppassword",
         "mcptoken",
         "acptoken",
+        "pluginprofile",
+        "devicepluginoverrides",
+        "switchedtools",
+        "bloodtoolchain",
+        "devplugindir",
     ];
     PREFIXES.iter().any(|p| norm.starts_with(p))
 }

@@ -1004,6 +1004,15 @@ pub fn ext_vm_report_window(
     if window.label() != crate::tray::MAIN_WINDOW {
         return Err("only the main window says what reactions may run".to_owned());
     }
+    if let Some(state) = window
+        .app_handle()
+        .try_state::<std::sync::Mutex<crate::backend::AppBackend>>()
+    {
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_restricted_mode(restricted);
+    }
     Ok(vm.feed().window(restricted, route))
 }
 

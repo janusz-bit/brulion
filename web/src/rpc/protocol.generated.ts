@@ -48,6 +48,7 @@ export interface AgentMessage {
   drawings?: AgentDrawingPreview[];
   id: string;
   plan?: AgentPlanStep[];
+  pluginEvents?: PluginTranscriptEventDto[];
   proposedChanges?: AgentProposedChange[];
   question?: AgentQuestionCard;
   role: AgentMessageRole;
@@ -68,6 +69,35 @@ export interface AgentPlanStep {
 }
 
 export type AgentPlanStepStatus = 'pending' | 'active' | 'done' | 'waiting' | 'failed';
+
+export interface AgentPresetDto {
+  description: string;
+  id: string;
+  label: string;
+  middleware?: string[];
+  mode?: AgentMode;
+  model?: string;
+  notesAccess?: boolean;
+  promptSections?: string[];
+  /** `"builtin" | "notebook" | "device" | "session"` */
+  source: string;
+  toolsets?: Record<string, boolean>;
+}
+
+/** What Rust reads as `AgentPresetDto` (keys with a default may be left out). */
+export interface AgentPresetDtoInput {
+  description?: string;
+  id: string;
+  label?: string;
+  middleware?: string[];
+  mode?: AgentMode;
+  model?: string;
+  notesAccess?: boolean;
+  promptSections?: string[];
+  /** `"builtin" | "notebook" | "device" | "session"` */
+  source?: string;
+  toolsets?: Record<string, boolean>;
+}
 
 export interface AgentProposedChange {
   /** `"edit"` or `"create"` */
@@ -156,8 +186,12 @@ export interface AgentThread {
    */
   notesAccess?: boolean;
   parentThreadId?: string;
+  /** Selected Agent Preset identifier bound to this thread. */
+  presetId?: string;
   project: string;
   state: AgentThreadState;
+  /** Thread-scoped plugin toolset overrides (`"<plugin_id>:<toolset_id>" -> enabled`). */
+  switchedTools?: Record<string, boolean>;
   /** Paired remote computer identifier when this thread runs remotely. */
   targetDeviceId?: string;
   title: string;
@@ -192,6 +226,23 @@ export interface AgentsListResult {
   waitingCount: number;
 }
 
+export interface AgentsPresetDeleteParams {
+  id: string;
+  /** `"device" | "notebook"` */
+  scope: string;
+}
+
+export interface AgentsPresetSaveParams {
+  preset: AgentPresetDtoInput;
+  /** `"device" | "notebook"` */
+  scope: string;
+}
+
+export interface AgentsPresetsListResult {
+  presets: AgentPresetDto[];
+  warnings: string[];
+}
+
 export interface AgentsRecordTurnParams {
   acpAgentId?: string;
   acpSessionId?: string;
@@ -207,10 +258,13 @@ export interface AgentsRecordTurnParams {
   model?: string;
   notesAccess?: boolean;
   parentThreadId?: string;
+  pluginEvents?: PluginTranscriptEventDto[];
+  presetId?: string;
   project?: string;
   proposedChanges?: AgentProposedChangeInput[];
   question?: AgentQuestionCardInput;
   questionAnswerUpdate?: AgentQuestionAnswerUpdate;
+  switchedTools?: Record<string, boolean>;
   targetDeviceId?: string;
   thinking?: string;
   threadId?: string;
@@ -237,7 +291,9 @@ export interface AgentsSendParams {
   mode?: AgentMode;
   model?: string;
   notesAccess?: boolean;
+  presetId?: string;
   project?: string;
+  switchedTools?: Record<string, boolean>;
   targetDeviceId?: string;
   threadId?: string;
   worktreePath?: string;
@@ -1822,6 +1878,30 @@ export interface EditorStateResult {
   mode: NoteMode;
   pageId: string;
   source: string;
+}
+
+export interface EffectivePluginEntryDto {
+  approved: boolean;
+  builtIn: boolean;
+  enabled: boolean;
+  id: string;
+  lockedReason?: string;
+  name: string;
+  /** `"builtin" | "notebook" | "device" | "session" | "veto"` */
+  source: string;
+}
+
+export interface EffectiveToolsetEntryDto {
+  enabled: boolean;
+  /** Canonical key: `"<plugin_id>:<toolset_id>"`. */
+  key: string;
+  label: string;
+  lockedReason?: string;
+  pluginId: string;
+  /** `"builtin" | "notebook" | "preset" | "device" | "project" | "thread" | "session" | "veto"` */
+  source: string;
+  tools: PluginManifestToolDto[];
+  toolsetId: string;
 }
 
 export interface EncryptionDecryptInlineParams {
@@ -3556,6 +3636,17 @@ export interface MediaModelsStatusResult {
   whisperModels: MediaModelInfoDto[];
 }
 
+export interface MiddlewareChainEntryDto {
+  active: boolean;
+  capped: boolean;
+  generation: number;
+  pluginId: string;
+  pluginName: string;
+  priority: number;
+  /** `"agent/pre-step" | "tools/pre-execute" | "tools/post-execute" | "agent/turn-stopping"` */
+  stage: string;
+}
+
 export type MoveDirection = 'up' | 'down';
 
 export interface NavigateTarget {
@@ -4100,6 +4191,91 @@ export interface PluginEffectDto {
   pluginId: string;
 }
 
+export interface PluginManifestSeamDto {
+  key: string;
+  label: string;
+  seam: string;
+}
+
+export interface PluginManifestToolDto {
+  description: string;
+  inputSchema: unknown;
+  mutates: boolean;
+  name: string;
+}
+
+export interface PluginManifestToolsetDto {
+  defaultEnabled: boolean;
+  id: string;
+  label: string;
+  tools: PluginManifestToolDto[];
+}
+
+export interface PluginProfileLayerSummaryDto {
+  label: string;
+  /** `"builtin" | "notebook" | "device" | "session"` */
+  layer: string;
+  pluginOverrides: Record<string, boolean>;
+  presetIds: string[];
+  sourcePath?: string;
+  toolsetOverrides: Record<string, boolean>;
+  warnings: string[];
+}
+
+/**
+ * Transcript audit log entry recording any model-visible plugin mutation, denial, or warning
+ * ("Model-visible means logged").
+ */
+export interface PluginTranscriptEventDto {
+  elapsedMs: number;
+  generation: number;
+  /** `"applied" | "denied" | "annotated" | "mutated" | "continued" | "warning" | "error"` */
+  outcome: string;
+  pluginId: string;
+  /** `"prompt-section" | "agent/pre-step" | "tools/pre-execute" | "tools/post-execute" | "agent/turn-stopping" | "tool-call"` */
+  stage: string;
+  /** Sanitized one-line summary (`<= 300` chars, secrets redacted). */
+  summary: string;
+  timestampMs: number;
+  toolName?: string;
+}
+
+export interface PluginsProfileDevicePatchParams {
+  /** Per-plugin device override (`Some(true/false)` sets override, `None` clears to inherit). */
+  plugins?: Record<string, boolean | null>;
+  /** Optional project identifier for `project_toolsets`. */
+  projectId?: string;
+  /** Project-scoped toolset overrides applied to `project_id`. */
+  projectToolsets?: Record<string, boolean | null>;
+  /** Scope used to resolve the returned profile snapshot. */
+  scope?: PluginsProfileScopeParams;
+  /** Global device-level toolset overrides (`"<plugin_id>:<toolset_id>" -> Some(bool) | None`). */
+  toolsets?: Record<string, boolean | null>;
+}
+
+export interface PluginsProfileScopeParams {
+  notesAccess?: boolean;
+  presetId?: string;
+  projectId?: string;
+  readOnly?: boolean;
+  restrictedMode?: boolean;
+  threadId?: string;
+}
+
+export interface PluginsToolsetsSetParams {
+  /** `Some(true)` = enable, `Some(false)` = disable, `None` = clear override (inherit). */
+  enabled?: boolean;
+  /** `"global" | "notebook" | "project" | "thread"` */
+  scope: string;
+  scopeId?: string;
+  /** Canonical toolset key `"<plugin_id>:<toolset_id>"`. */
+  toolsetKey: string;
+}
+
+export interface PluginsToolsetsSetResult {
+  profile: ResolvedPluginProfileDto;
+}
+
 export interface ProjectsListResult {
   projects: CodeProjectSummary[];
 }
@@ -4165,6 +4341,17 @@ export interface RecentVault {
   name: string;
   path: string;
   syncLabel?: string;
+}
+
+export interface RegisteredSeamDto {
+  enabled: boolean;
+  generation: number;
+  key: string;
+  label: string;
+  pluginId: string;
+  pluginName: string;
+  /** `"tools" | "prompt-sections" | "importer" | "exporter" | "webhook-trigger"` */
+  seam: string;
 }
 
 /** Device-local sound configuration for `⏰` reminders or `⏰!` alarms. */
@@ -4294,6 +4481,17 @@ export interface ReplacedBlock {
    * one: another program has written into it.
    */
   reads: string;
+}
+
+export interface ResolvedPluginProfileDto {
+  activePresetId?: string;
+  effectivePlugins: EffectivePluginEntryDto[];
+  effectiveToolsets: EffectiveToolsetEntryDto[];
+  layers: PluginProfileLayerSummaryDto[];
+  middleware: MiddlewareChainEntryDto[];
+  presets: AgentPresetDto[];
+  seams: RegisteredSeamDto[];
+  warnings: string[];
 }
 
 export interface RichBaseBlock {
@@ -4531,8 +4729,12 @@ export type RichYouTubeEmbedSourceKind = 'html' | 'markdownImage' | 'macro';
 
 export interface RuntimeInspectResult {
   abiSupported: number[];
+  activePresetId?: string;
+  middlewareChains: MiddlewareChainEntryDto[];
   plugins: RuntimePluginInspectDto[];
+  profileWarnings: string[];
   runtime: string;
+  seams: RegisteredSeamDto[];
 }
 
 export interface RuntimePluginInspectDto {
@@ -4545,14 +4747,17 @@ export interface RuntimePluginInspectDto {
   generation: number;
   id: string;
   middleware: string[];
+  middlewarePriority?: number;
   missingRequires: string[];
   name: string;
   permissions: string[];
   requires: string[];
   seamKeys: string[];
+  seams?: PluginManifestSeamDto[];
   sourceLang?: string;
   status: string;
   toolsetIds: string[];
+  toolsets?: PluginManifestToolsetDto[];
   version?: string;
 }
 
@@ -5799,6 +6004,9 @@ export interface RpcMethods {
   'agents.delete': { params: AgentsDeleteParams; result: AgentsDeleteResult };
   'agents.fork': { params: AgentsForkParams; result: AgentsSendResult };
   'agents.list': { params: NoParams; result: AgentsListResult };
+  'agents.presets.delete': { params: AgentsPresetDeleteParams; result: AgentsPresetsListResult };
+  'agents.presets.list': { params: NoParams; result: AgentsPresetsListResult };
+  'agents.presets.save': { params: AgentsPresetSaveParams; result: AgentsPresetsListResult };
   'agents.recordTurn': { params: AgentsRecordTurnParams; result: AgentsSendResult };
   'agents.rename': { params: AgentsRenameParams; result: AgentsSendResult };
   'agents.send': { params: AgentsSendParams; result: AgentsSendResult };
@@ -5952,6 +6160,9 @@ export interface RpcMethods {
   'periodic.open': { params: PeriodicOpenParams; result: PeriodicOpenResult };
   'plugin.docs.list': { params: NoParams; result: PluginDocsListResult };
   'plugin.docs.read': { params: PluginDocsReadParams; result: PluginDocsReadResult };
+  'plugins.profile.get': { params: PluginsProfileScopeParams; result: ResolvedPluginProfileDto };
+  'plugins.profile.setDeviceOverride': { params: PluginsProfileDevicePatchParams; result: ResolvedPluginProfileDto };
+  'plugins.toolsets.set': { params: PluginsToolsetsSetParams; result: PluginsToolsetsSetResult };
   'projects.list': { params: NoParams; result: ProjectsListResult };
   'properties.list': { params: NoParams; result: PropertiesListResult };
   'properties.manage': { params: PropertiesManageParams; result: PropertiesManageResult };
@@ -6040,6 +6251,9 @@ export const RPC_METHOD_NAMES = [
   'agents.delete',
   'agents.fork',
   'agents.list',
+  'agents.presets.delete',
+  'agents.presets.list',
+  'agents.presets.save',
   'agents.recordTurn',
   'agents.rename',
   'agents.send',
@@ -6193,6 +6407,9 @@ export const RPC_METHOD_NAMES = [
   'periodic.open',
   'plugin.docs.list',
   'plugin.docs.read',
+  'plugins.profile.get',
+  'plugins.profile.setDeviceOverride',
+  'plugins.toolsets.set',
   'projects.list',
   'properties.list',
   'properties.manage',

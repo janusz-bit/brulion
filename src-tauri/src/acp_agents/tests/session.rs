@@ -775,6 +775,7 @@ for line in sys.stdin:
                 target_device_id: None,
                 custom_command: None,
                 custom_args: None,
+                ..LocalAcpSessionStartSpec::default()
             },
         )
         .expect("start session");
@@ -903,6 +904,7 @@ for line in sys.stdin:
                 target_device_id: None,
                 custom_command: None,
                 custom_args: None,
+                ..LocalAcpSessionStartSpec::default()
             },
         )
         .expect("start session");
@@ -1011,6 +1013,7 @@ for line in sys.stdin:
                 target_device_id: None,
                 custom_command: None,
                 custom_args: None,
+                ..LocalAcpSessionStartSpec::default()
             },
         )
         .expect("start session");

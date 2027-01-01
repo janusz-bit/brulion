@@ -227,6 +227,45 @@ pub(super) enum WorkerCommand {
         section: Option<String>,
         reply: mpsc::Sender<Result<PluginDocsReadResult, String>>,
     },
+    CallPluginTool {
+        notebook: VmNotebook,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        plugin_id: String,
+        toolset_id: String,
+        tool_name: String,
+        input: brulion_wasm_plugins::ToolCallInput,
+        restricted_mode: bool,
+        reply: mpsc::Sender<Result<super::dto::PluginToolCallOutcome, String>>,
+    },
+    RunSeam {
+        notebook: VmNotebook,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        plugin_id: String,
+        seam: String,
+        key: String,
+        params: JsonValue,
+        restricted_mode: bool,
+        reply: mpsc::Sender<Result<super::dto::PluginSeamCallOutcome, String>>,
+    },
+    CollectPromptSections {
+        notebook: VmNotebook,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        allowed_keys: Option<Vec<String>>,
+        input: brulion_wasm_plugins::PromptSectionInput,
+        restricted_mode: bool,
+        reply: mpsc::Sender<Result<super::dto::PromptSectionsCollectOutcome, String>>,
+    },
+    RunMiddleware {
+        notebook: VmNotebook,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        request: super::dto::MiddlewareRunRequest,
+        restricted_mode: bool,
+        reply: mpsc::Sender<Result<super::dto::MiddlewareRunOutcome, String>>,
+    },
 }
 
 /// The session of `notebook`, following the files on disk, the notebook's device state and the
@@ -665,6 +704,89 @@ pub(super) fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVm
                     });
                 let _ = reply.send(res);
             }
+            WorkerCommand::CallPluginTool {
+                notebook,
+                locale,
+                enabled_map,
+                plugin_id,
+                toolset_id,
+                tool_name,
+                input,
+                restricted_mode,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &shared,
+                )
+                .map(|s| {
+                    s.call_plugin_tool(&plugin_id, &toolset_id, &tool_name, &input, restricted_mode)
+                });
+                let _ = reply.send(res);
+            }
+            WorkerCommand::RunSeam {
+                notebook,
+                locale,
+                enabled_map,
+                plugin_id,
+                seam,
+                key,
+                params,
+                restricted_mode,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &shared,
+                )
+                .map(|s| s.run_seam(&plugin_id, &seam, &key, params, restricted_mode));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::CollectPromptSections {
+                notebook,
+                locale,
+                enabled_map,
+                allowed_keys,
+                input,
+                restricted_mode,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &shared,
+                )
+                .map(|s| {
+                    s.collect_prompt_sections(allowed_keys.as_deref(), &input, restricted_mode)
+                });
+                let _ = reply.send(res);
+            }
+            WorkerCommand::RunMiddleware {
+                notebook,
+                locale,
+                enabled_map,
+                request,
+                restricted_mode,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &shared,
+                )
+                .map(|s| s.run_middleware(&request, restricted_mode));
+                let _ = reply.send(res);
+            }
         }
         // (Each change is saved as it is made; this retries one that failed.)
         if let Some(open) = session.as_mut() {
@@ -799,6 +921,110 @@ impl ExtensionsVmRuntime {
         })?;
         rx.recv()
             .map_err(|_| "Luau VM worker disconnected".to_owned())?
+    }
+
+    /// Invokes a declared plugin agent tool (`kind: "tool"`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_plugin_tool_blocking(
+        &self,
+        notebook: &VmNotebook,
+        locale: Option<&str>,
+        enabled_map: Option<EnabledMap>,
+        plugin_id: &str,
+        toolset_id: &str,
+        tool_name: &str,
+        input: brulion_wasm_plugins::ToolCallInput,
+        restricted_mode: bool,
+    ) -> Result<super::dto::PluginToolCallOutcome, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::CallPluginTool {
+            notebook: notebook.clone(),
+            locale: locale.map(str::to_owned),
+            enabled_map,
+            plugin_id: plugin_id.to_owned(),
+            toolset_id: toolset_id.to_owned(),
+            tool_name: tool_name.to_owned(),
+            input,
+            restricted_mode,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
+    }
+
+    /// Invokes a declared pure capability seam (`kind: "seam"`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_seam_blocking(
+        &self,
+        notebook: &VmNotebook,
+        locale: Option<&str>,
+        enabled_map: Option<EnabledMap>,
+        plugin_id: &str,
+        seam: &str,
+        key: &str,
+        params: JsonValue,
+        restricted_mode: bool,
+    ) -> Result<super::dto::PluginSeamCallOutcome, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::RunSeam {
+            notebook: notebook.clone(),
+            locale: locale.map(str::to_owned),
+            enabled_map,
+            plugin_id: plugin_id.to_owned(),
+            seam: seam.to_owned(),
+            key: key.to_owned(),
+            params,
+            restricted_mode,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
+    }
+
+    /// Collects and caps untrusted-fenced `prompt-sections` from eligible loaded plugins.
+    pub fn collect_prompt_sections_blocking(
+        &self,
+        notebook: &VmNotebook,
+        locale: Option<&str>,
+        enabled_map: Option<EnabledMap>,
+        allowed_keys: Option<Vec<String>>,
+        input: brulion_wasm_plugins::PromptSectionInput,
+        restricted_mode: bool,
+    ) -> Result<super::dto::PromptSectionsCollectOutcome, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::CollectPromptSections {
+            notebook: notebook.clone(),
+            locale: locale.map(str::to_owned),
+            enabled_map,
+            allowed_keys,
+            input,
+            restricted_mode,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
+    }
+
+    /// Runs a bounded waterfall middleware stage across loaded plugins.
+    pub fn run_middleware_blocking(
+        &self,
+        notebook: &VmNotebook,
+        locale: Option<&str>,
+        enabled_map: Option<EnabledMap>,
+        request: super::dto::MiddlewareRunRequest,
+        restricted_mode: bool,
+    ) -> Result<super::dto::MiddlewareRunOutcome, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(WorkerCommand::RunMiddleware {
+            notebook: notebook.clone(),
+            locale: locale.map(str::to_owned),
+            enabled_map,
+            request,
+            restricted_mode,
+            reply: tx,
+        })?;
+        rx.recv()
+            .map_err(|_| "Extensions VM worker disconnected".to_owned())?
     }
 
     pub(crate) fn set_ai_model(&self, model: VariantMap) {

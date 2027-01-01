@@ -119,6 +119,7 @@ fn to_cli_policy(policy: &ServeMcpPolicy) -> McpPolicy {
         remote: policy.remote,
         app_device: policy.app_device.clone(),
         tunnelled: policy.tunnelled,
+        ..McpPolicy::default()
     }
 }
 

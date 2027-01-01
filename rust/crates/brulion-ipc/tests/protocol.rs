@@ -679,6 +679,43 @@ fn requests_are_checked() {
             bad,
             "id",
         ),
+        ("pluginsProfileGet empty", "pluginsProfileGet", "{}", "", ""),
+        (
+            "pluginsProfileGet scoped",
+            "pluginsProfileGet",
+            r#"{"projectId":"proj-1","threadId":"t-1","presetId":"researcher","notesAccess":true,"readOnly":false,"restrictedMode":false}"#,
+            "",
+            "",
+        ),
+        (
+            "pluginsToolsetSet enable",
+            "pluginsToolsetSet",
+            r#"{"scope":"thread","scopeId":"t-1","toolsetKey":"acme:reading","enabled":true}"#,
+            "",
+            "",
+        ),
+        (
+            "pluginsToolsetSet inherit null",
+            "pluginsToolsetSet",
+            r#"{"scope":"global","toolsetKey":"acme:reading","enabled":null}"#,
+            "",
+            "",
+        ),
+        (
+            "pluginsToolsetSet missing toolsetKey",
+            "pluginsToolsetSet",
+            r#"{"scope":"global"}"#,
+            bad,
+            "toolsetKey",
+        ),
+        (
+            "pluginsToolsetSet invalid scope",
+            "pluginsToolsetSet",
+            r#"{"scope":"evil","toolsetKey":"acme:reading"}"#,
+            bad,
+            "scope",
+        ),
+        ("agentsPresetsList", "agentsPresetsList", "{}", "", ""),
         ("reload", "reload", "{}", "", ""),
         ("console", "console", r#"{"since":12,"limit":50}"#, "", ""),
         ("console limit 0", "console", r#"{"limit":0}"#, bad, "limit"),
@@ -1014,6 +1051,9 @@ fn every_method_is_described() {
         "runtimeInspect",
         "pluginDocsList",
         "pluginDocsRead",
+        "pluginsProfileGet",
+        "pluginsToolsetSet",
+        "agentsPresetsList",
         "reload",
         "console",
         "settings",
@@ -1027,6 +1067,17 @@ fn every_method_is_described() {
         "revert",
     ] {
         assert!(names.contains(&expected), "{expected}");
+    }
+    for full_only in [
+        "pluginsProfileGet",
+        "pluginsToolsetSet",
+        "agentsPresetsList",
+    ] {
+        let spec = find_control_method(full_only).expect("Stage 4 IPC method");
+        assert!(
+            !spec.chat && !spec.share && !spec.hook,
+            "{full_only} must be GrantScope::Full only"
+        );
     }
     assert!(find_control_method("nothing").is_none());
 }
