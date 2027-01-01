@@ -174,89 +174,18 @@ pub fn run(argv: &[String], mut context: Context, streams: &mut Streams<'_>) -> 
         // The MCP server speaks English, whatever the system: its client is a program (an AI
         // agent), and its tool descriptions are English too.
         let flag = |name: &str| inv.args.value(name).to_bool();
-        let raw_preset = inv.args.value("preset").to_qstring().trim().to_owned();
-        let session_preset = if raw_preset.is_empty() {
-            None
-        } else if brulion_app_shell::is_valid_preset_id(&raw_preset) {
-            Some(raw_preset)
-        } else {
-            return output(
-                &context,
-                Some(command),
-                &CommandResult::failure(crate::types::CliError::new(
-                    crate::types::EXIT_USAGE,
-                    "bad_preset",
-                    brulion_tr::tr!("brulion::cli", "Invalid preset id: %1", raw_preset),
-                )),
-                streams,
-            );
-        };
-        let mut session_toolsets = std::collections::BTreeMap::new();
-        let raw_toolsets: Vec<String> = match inv.args.value("toolset") {
-            Value::Array(items) => items.iter().map(Value::to_qstring).collect(),
-            Value::String(s) => vec![s.as_str().to_owned()],
-            _ => Vec::new(),
-        };
-        for spec in raw_toolsets {
-            let trimmed_spec = spec.trim();
-            if trimmed_spec.is_empty() {
-                continue;
-            }
-            let Some((raw_key, raw_val)) = trimmed_spec.rsplit_once('=') else {
-                return output(
-                    &context,
-                    Some(command),
-                    &CommandResult::failure(crate::types::CliError::new(
-                        crate::types::EXIT_USAGE,
-                        "bad_toolset",
-                        brulion_tr::tr!(
-                            "brulion::cli",
-                            "Invalid --toolset `%1` (expected `<plugin>:<toolset>=on|off`)",
-                            trimmed_spec
-                        ),
-                    )),
-                    streams,
-                );
-            };
-            let key = raw_key.trim();
-            if brulion_app_shell::parse_toolset_key(key).is_none() {
-                return output(
-                    &context,
-                    Some(command),
-                    &CommandResult::failure(crate::types::CliError::new(
-                        crate::types::EXIT_USAGE,
-                        "bad_toolset",
-                        brulion_tr::tr!(
-                            "brulion::cli",
-                            "Invalid toolset key `%1` (expected `<plugin>:<toolset>=on|off`)",
-                            key
-                        ),
-                    )),
-                    streams,
-                );
-            }
-            let enabled = match raw_val.trim().to_ascii_lowercase().as_str() {
-                "on" | "true" | "1" => true,
-                "off" | "false" | "0" => false,
-                _ => {
+        let (session_preset, session_toolsets) =
+            match crate::mcp::parse_session_overrides(&inv.args) {
+                Ok(overrides) => overrides,
+                Err(error) => {
                     return output(
                         &context,
                         Some(command),
-                        &CommandResult::failure(crate::types::CliError::new(
-                            crate::types::EXIT_USAGE,
-                            "bad_toolset",
-                            brulion_tr::tr!(
-                                "brulion::cli",
-                                "Invalid --toolset state `%1` (expected on or off)",
-                                raw_val.trim()
-                            ),
-                        )),
+                        &CommandResult::failure(error),
                         streams,
                     );
                 }
             };
-            session_toolsets.insert(key.to_owned(), enabled);
-        }
         let policy = McpPolicy {
             read_only: inv.globals.read_only || flag("readOnly"),
             allow_destructive: inv.globals.allow_destructive || flag("allowDestructive"),

@@ -81,6 +81,79 @@ pub struct McpPolicy {
     pub session_toolsets: BTreeMap<String, bool>,
 }
 
+/// Parses and validates `--preset` and repeatable `--toolset <plugin>:<toolset>=on|off` arguments
+/// for `brulion-cli mcp` into Layer 4 session overrides.
+pub(crate) fn parse_session_overrides(
+    args: &Object,
+) -> Result<(Option<String>, BTreeMap<String, bool>), CliError> {
+    let raw_preset = args.value("preset").to_qstring().trim().to_owned();
+    let session_preset = if raw_preset.is_empty() {
+        None
+    } else if brulion_app_shell::is_valid_preset_id(&raw_preset) {
+        Some(raw_preset)
+    } else {
+        return Err(CliError::new(
+            EXIT_USAGE,
+            "bad_preset",
+            tr!("brulion::cli", "Invalid preset id: %1", raw_preset),
+        ));
+    };
+
+    let mut session_toolsets = BTreeMap::new();
+    let raw_toolsets: Vec<String> = match args.value("toolset") {
+        Value::Array(items) => items.iter().map(Value::to_qstring).collect(),
+        Value::String(s) => vec![s.as_str().to_owned()],
+        _ => Vec::new(),
+    };
+    for spec in raw_toolsets {
+        let trimmed_spec = spec.trim();
+        if trimmed_spec.is_empty() {
+            continue;
+        }
+        let Some((raw_key, raw_val)) = trimmed_spec.rsplit_once('=') else {
+            return Err(CliError::new(
+                EXIT_USAGE,
+                "bad_toolset",
+                tr!(
+                    "brulion::cli",
+                    "Invalid --toolset `%1` (expected `<plugin>:<toolset>=on|off`)",
+                    trimmed_spec
+                ),
+            ));
+        };
+        let key = raw_key.trim();
+        if brulion_app_shell::parse_toolset_key(key).is_none() {
+            return Err(CliError::new(
+                EXIT_USAGE,
+                "bad_toolset",
+                tr!(
+                    "brulion::cli",
+                    "Invalid toolset key `%1` (expected `<plugin>:<toolset>=on|off`)",
+                    key
+                ),
+            ));
+        }
+        let enabled = match raw_val.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => true,
+            "off" | "false" | "0" => false,
+            _ => {
+                return Err(CliError::new(
+                    EXIT_USAGE,
+                    "bad_toolset",
+                    tr!(
+                        "brulion::cli",
+                        "Invalid --toolset state `%1` (expected on or off)",
+                        raw_val.trim()
+                    ),
+                ));
+            }
+        };
+        session_toolsets.insert(key.to_owned(), enabled);
+    }
+
+    Ok((session_preset, session_toolsets))
+}
+
 /// JSON-RPC and MCP error codes.
 pub const MCP_PARSE_ERROR: i32 = -32700;
 pub const MCP_INVALID_REQUEST: i32 = -32600;

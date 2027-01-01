@@ -14,7 +14,7 @@ test "canonical shell manifests cover all 4 platforms, 13 destinations, Nocny 2/
     assert report.findings.is_empty()
     assert report.platform_count == 4u64
     assert report.canonical_destination_count == 13u64
-    assert report.canonical_rpc_count == 237u64
+    assert report.canonical_rpc_count == 243u64
     assert report.rust_crypto_tcb_rpc_count == 12u64
 
     // Verify FFI mechanism & touch targets per platform
@@ -110,7 +110,7 @@ test "responsive layout solver handles key desktop, tablet, and phone viewports 
 
 test "hybrid TCB routing directs all 12 encryption.*/lock.* RPCs strictly to audited Rust FFI on every native platform" {
     let specs = brulion_shell.canonical_rpc_methods()
-    assert specs.len() == 237u64
+    assert specs.len() == 243u64
 
     for m in canonical_shell_manifests() {
         let rust_count = 0u64
@@ -126,7 +126,7 @@ test "hybrid TCB routing directs all 12 encryption.*/lock.* RPCs strictly to aud
             }
         }
         assert rust_count == 12u64
-        assert blood_count == 225u64
+        assert blood_count == 231u64
         assert route_shell_rpc(m, "brulion.nonexistent") == .UnknownMethod
     }
 }

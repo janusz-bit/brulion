@@ -3,10 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, EmptyState, Popover, Spinner, Switch, type BadgeKind } from '@/components';
 import type { TranslationKey } from '@/i18n';
 import { useI18n } from '@/i18n/useI18n';
-import type {
-  EffectiveToolsetEntryDto,
-  PluginTranscriptEventDto,
-  ResolvedPluginProfileDto,
+import {
+  diagLogEvent,
+  normalizeRpcError,
+  type EffectiveToolsetEntryDto,
+  type PluginTranscriptEventDto,
+  type ResolvedPluginProfileDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
 import { useLatestWins } from '@/utils/latestWins';
@@ -118,8 +120,13 @@ export function AgentToolsetPicker({
       if (mountedRef.current && ticket.isCurrent()) {
         setProfile(next);
       }
-    } catch {
-      // Quietly degrade in composer; user can reopen popover to retry.
+    } catch (err) {
+      // Quietly degrade in composer while logging diagnostics; user can reopen popover to retry.
+      void diagLogEvent(
+        'extensions',
+        'warning',
+        `plugins.profile.get failed in AgentToolsetPicker: ${normalizeRpcError(err).message}`,
+      );
     } finally {
       if (mountedRef.current && ticket.isCurrent()) {
         setLoading(false);
