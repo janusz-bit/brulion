@@ -343,6 +343,9 @@ pub(super) struct SessionThreadCtx<R: Runtime> {
     pub(super) working_dir: String,
     pub(super) mcp_servers: Vec<McpServer>,
     pub(super) session_meta: QtObject,
+    pub(super) thread_id: Option<String>,
+    pub(super) preset_id: Option<String>,
+    pub(super) notes_access: bool,
     pub(super) resume_acp_session_id: Option<String>,
     /// Prepended once on the very first prompt turn of a fresh session (handoff history); cleared
     /// once dispatched.
@@ -495,6 +498,10 @@ pub(super) struct TurnTracker {
     pub(super) link: Option<Rc<RemoteLink>>,
     /// The session with a paired computer's agent cannot go on, for this reason.
     pub(super) end_reason: Option<String>,
+    /// Bounded count of `agent/turn-stopping` continuations performed for the active user turn.
+    pub(super) continuation_count: u8,
+    /// Model-visible plugin audit events collected during the active turn.
+    pub(super) plugin_events: Vec<brulion_app_shell::PluginTranscriptEventDto>,
 }
 
 impl TurnTracker {
@@ -505,6 +512,8 @@ impl TurnTracker {
             prev_text: String::new(),
             link: None,
             end_reason: None,
+            continuation_count: 0,
+            plugin_events: Vec::new(),
         }
     }
 
@@ -512,6 +521,8 @@ impl TurnTracker {
         self.turn_id = None;
         self.assistant_msg_id = None;
         self.prev_text.clear();
+        self.continuation_count = 0;
+        self.plugin_events.clear();
     }
 }
 
@@ -731,6 +742,7 @@ pub(super) fn make_status_event(
         approval: None,
         session_info: None,
         activity: None,
+        plugin_event: None,
         timestamp_ms: current_utc_ms(),
     }
 }
@@ -880,6 +892,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                     approval: None,
                     session_info: None,
                     activity: None,
+                    plugin_event: None,
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
@@ -897,6 +910,34 @@ pub(super) fn handle_client_events<R: Runtime>(
                 let_go_of_unsent(ctx, tracker);
                 let req_id = next_id("perm");
                 let dto = permission_to_dto(req_id, &permission);
+                // Stage 4: `tools/pre-execute` middleware may VETO (fail-closed) an incoming
+                // permission request, but can NEVER auto-approve it — if not vetoed, we always
+                // present `toolApproval` for explicit user confirmation.
+                if let Some(deny_reason) =
+                    super::plugin_hooks::evaluate_acp_permission_middleware(ctx, tracker, &dto)
+                {
+                    let chosen = choose_permission_option(&dto, false, None);
+                    let resolved_event = AcpEventDto {
+                        session_id: ctx.session_id.clone(),
+                        kind: "toolApprovalResolved".to_owned(),
+                        turn_id: tracker.turn_id.clone(),
+                        text: None,
+                        delta: None,
+                        thoughts: None,
+                        status: Some("working".to_owned()),
+                        message: Some(format!("Blocked by middleware: {deny_reason}")),
+                        stop_reason: None,
+                        error: None,
+                        approval: Some(dto),
+                        session_info: None,
+                        activity: None,
+                        plugin_event: None,
+                        timestamp_ms: current_utc_ms(),
+                    };
+                    emit_and_buffer_event(&ctx.app, &ctx.snapshot, resolved_event);
+                    client.answer(&ctx.session_id, &chosen);
+                    continue;
+                }
                 {
                     let mut guard = ctx.snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     guard.status = "waiting_approval".to_owned();
@@ -916,6 +957,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                     approval: Some(dto),
                     session_info: None,
                     activity: None,
+                    plugin_event: None,
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
@@ -924,6 +966,21 @@ pub(super) fn handle_client_events<R: Runtime>(
                 text, stop_reason, ..
             } => {
                 let_go_of_unsent(ctx, tracker);
+                // Stage 4: bounded `agent/turn-stopping` continuation check (strictly capped at
+                // `MAX_TURN_CONTINUATIONS = 2` and skipped on cancelled turns).
+                if let Some(follow_up) = super::plugin_hooks::evaluate_acp_turn_stopping(
+                    ctx,
+                    tracker,
+                    &stop_reason,
+                    &text,
+                ) {
+                    tracker.continuation_count = tracker.continuation_count.saturating_add(1);
+                    if super::session_worker::dispatch_continuation_turn(
+                        ctx, client, tracker, follow_up,
+                    ) {
+                        continue;
+                    }
+                }
                 let turn_id = tracker.turn_id.clone();
                 let msg_id = tracker
                     .assistant_msg_id
@@ -950,6 +1007,8 @@ pub(super) fn handle_client_events<R: Runtime>(
                     guard.status = "ready".to_owned();
                     guard.ended_at_ms = Some(current_utc_ms());
                 }
+                let collected_audit = std::mem::take(&mut tracker.plugin_events);
+                super::plugin_hooks::record_acp_plugin_audit_events(ctx, &collected_audit);
                 tracker.reset();
                 let event = AcpEventDto {
                     session_id: ctx.session_id.clone(),
@@ -965,6 +1024,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                     approval: None,
                     session_info: None,
                     activity: None,
+                    plugin_event: None,
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
@@ -1022,6 +1082,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                     approval: None,
                     session_info: None,
                     activity: None,
+                    plugin_event: None,
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
@@ -1073,6 +1134,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                     approval: None,
                     session_info: None,
                     activity: None,
+                    plugin_event: None,
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
@@ -1105,6 +1167,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                     approval: None,
                     session_info: Some(dto),
                     activity: None,
+                    plugin_event: None,
                     timestamp_ms: current_utc_ms(),
                 };
                 emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);
@@ -1130,6 +1193,7 @@ pub(super) fn handle_client_events<R: Runtime>(
                         approval: None,
                         session_info: None,
                         activity: Some(dto),
+                        plugin_event: None,
                         timestamp_ms: current_utc_ms(),
                     };
                     emit_and_buffer_event(&ctx.app, &ctx.snapshot, event);

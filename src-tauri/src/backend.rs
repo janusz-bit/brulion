@@ -38,8 +38,8 @@ use crate::blood_engine::{BloodDispatchContext, BloodEngine, BloodEngineMode, Bl
 use crate::extensions_vm::VmNotebook;
 use crate::legacy_qt::{LegacyQtSource, apply_legacy_qt_import_if_needed};
 use crate::paths::{
-    PersistedAiConfig, PersistedSyncConfig, PersistedVaultState, SyncProviderKind,
-    load_vault_state, normalize_root_str, save_vault_state,
+    PersistedAiConfig, PersistedPluginProfileOverrides, PersistedSyncConfig, PersistedVaultState,
+    SyncProviderKind, load_vault_state, normalize_root_str, save_vault_state,
 };
 use crate::reactions::ReactionFeed;
 use crate::startup::StartupTimeline;
@@ -307,6 +307,7 @@ pub struct AppBackend {
     tell_windows: Option<TellWindows>,
     reactions: Arc<ReactionFeed>,
     blood_engine: BloodEngine,
+    host_overlay_has_io_seams: bool,
 }
 
 /// The requests by which the editor saves a page: what the extensions' `"save"` reactions hear of.
@@ -569,6 +570,9 @@ impl AppBackend {
         if !persisted.extension_enabled.is_empty() {
             shell.restore_extension_enabled(persisted.extension_enabled.clone());
         }
+        if let Some(profile) = persisted.plugin_profile.as_ref() {
+            shell.restore_device_plugin_profile(profile.clone().into_shell_state());
+        }
         timeline.mark("restore-settings");
         let mut active_vault_path = read_open_vault_status(&mut shell).map(|status| {
             persisted.merge_recent(&status.recent_vaults);
@@ -643,6 +647,7 @@ impl AppBackend {
             tell_windows: None,
             reactions: Arc::default(),
             blood_engine,
+            host_overlay_has_io_seams: false,
         };
         timeline.mark("default-notebook");
         if should_persist_state {
@@ -675,12 +680,19 @@ impl AppBackend {
                 bytes.len() >= 6 && bytes[bytes.len() - 6..].eq_ignore_ascii_case(b".mdenc")
             })
         });
+        let has_plugin_io_seams = self.host_overlay_has_io_seams
+            || self.shell.active_index().is_some_and(|idx| {
+                idx.paths()
+                    .iter()
+                    .any(|p| brulion_wasm_plugins::is_wasm_plugin_folder(p))
+            });
         BloodDispatchContext {
             now_date: now.date(),
             now_time: now.time(),
             language,
             active_vault_path: self.active_vault_path.clone(),
             vault_has_encrypted_notes,
+            has_plugin_io_seams,
         }
     }
 
@@ -850,6 +862,7 @@ impl AppBackend {
         &mut self,
         overlay: Option<ExtensionAppOverlayDto>,
     ) -> Vec<ShellEvent> {
+        self.host_overlay_has_io_seams = overlay_has_io_seams(overlay.as_ref());
         self.shell.set_host_extension_overlay(overlay);
         self.drain_events()
     }
@@ -859,8 +872,19 @@ impl AppBackend {
         &mut self,
         overlay: Option<ExtensionAppOverlayDto>,
     ) -> Vec<ShellEvent> {
+        self.host_overlay_has_io_seams = overlay_has_io_seams(overlay.as_ref());
         self.shell.update_host_extension_overlay(overlay);
         self.drain_events()
+    }
+
+    /// Sets Restricted Mode state on [`AppShell`] (suppresses non-built-in plugin toolsets and seams).
+    pub fn set_restricted_mode(&mut self, restricted: bool) {
+        self.shell.set_restricted_mode(restricted);
+    }
+
+    /// Returns whether Restricted Mode is currently active on [`AppShell`].
+    pub fn is_restricted_mode(&self) -> bool {
+        self.shell.is_restricted_mode()
     }
 
     /// Whether App Lock is engaged ([`AppShell::is_locked`]).
@@ -1757,6 +1781,16 @@ impl AppBackend {
                 self.persisted.extension_enabled = self.shell.extension_enabled_snapshot();
                 self.persist_state();
             }
+            "plugins.profile.setDeviceOverride"
+            | "plugins.toolsets.set"
+            | "agents.presets.save"
+            | "agents.presets.delete" => {
+                let snapshot = self.shell.device_plugin_profile_snapshot();
+                self.persisted.plugin_profile =
+                    Some(PersistedPluginProfileOverrides::from_shell_state(snapshot));
+                self.persist_state();
+                self.record_own_write(".brulion", true);
+            }
             "vault.setConfig"
             | "layout.set"
             | "layout.reset"
@@ -1973,6 +2007,16 @@ impl AppBackend {
             .filter(|p| !p.is_empty())
             .any(|p| candidate == p || p.starts_with(&format!("{candidate}/")))
     }
+}
+
+fn overlay_has_io_seams(overlay: Option<&ExtensionAppOverlayDto>) -> bool {
+    overlay.is_some_and(|ov| {
+        ov.runtime_plugins.iter().any(|p| {
+            p.seams
+                .iter()
+                .any(|s| matches!(s.seam.as_str(), "importer" | "exporter"))
+        })
+    })
 }
 
 fn read_open_vault_status(shell: &mut AppShell) -> Option<VaultStatus> {
@@ -5347,6 +5391,7 @@ mod tests {
                 legacy_qt_imported: false,
                 spell: None,
                 extension_enabled: std::collections::BTreeMap::new(),
+                plugin_profile: None,
             },
         )
         .unwrap();
@@ -5624,6 +5669,7 @@ mod tests {
                 legacy_qt_imported: false,
                 spell: None,
                 extension_enabled: std::collections::BTreeMap::new(),
+                plugin_profile: None,
             },
         )
         .unwrap();
@@ -6004,6 +6050,7 @@ mod tests {
                 legacy_qt_imported: false,
                 spell: None,
                 extension_enabled: std::collections::BTreeMap::new(),
+                plugin_profile: None,
             },
         )
         .unwrap();
@@ -7171,5 +7218,188 @@ mod tests {
         assert!(text.contains("shell/favorites/Łąka.md"), "{text}");
         assert_eq!(backend.drain_events(), Vec::new(), "nothing left behind");
         std::mem::forget(backend);
+    }
+
+    #[test]
+    fn stage4_device_plugin_profile_persists_restricted_mode_vetoes_and_app_lock_gates_all_6_rpcs()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("VaultStage4");
+        let state_path = tmp.path().join("config").join("shell-state.json");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+
+        // 1. Save a device-local toolset override and a custom Polish UTF-8 device preset.
+        {
+            let mut backend = AppBackend::with_state_path_and_default_vault(
+                Some(state_path.clone()),
+                Some(vault_dir.clone()),
+            );
+            backend
+                .dispatch(
+                    "plugins.profile.setDeviceOverride",
+                    json!({
+                        "plugins": { "nawyki": false },
+                        "toolsets": { "pk-live:notes-tools": false },
+                    }),
+                )
+                .expect("setDeviceOverride must succeed");
+            backend
+                .dispatch(
+                    "agents.presets.save",
+                    json!({
+                        "scope": "device",
+                        "preset": {
+                            "id": "moja-wiedza",
+                            "label": "Moja Wiedza Żółć ąćęłńóśźż",
+                            "description": "Preset lokalny",
+                            "mode": "notes",
+                            "notesAccess": true,
+                            "toolsets": { "pk-live:notes-tools": true },
+                            "promptSections": [],
+                            "middleware": [],
+                            "source": "device",
+                        }
+                    }),
+                )
+                .expect("save device preset must succeed");
+            std::mem::forget(backend);
+        }
+
+        // 2. Reload a fresh AppBackend from the same shell-state.json: device overrides & preset survive.
+        let mut reloaded = AppBackend::with_state_path_and_default_vault(
+            Some(state_path.clone()),
+            Some(vault_dir.clone()),
+        );
+        let presets_val = reloaded
+            .dispatch("agents.presets.list", json!({}))
+            .expect("list presets");
+        let presets = presets_val["presets"].as_array().expect("presets array");
+        assert!(
+            presets
+                .iter()
+                .any(|p| p["id"] == "moja-wiedza" && p["label"] == "Moja Wiedza Żółć ąćęłńóśźż"),
+            "persisted device preset missing after restart: {presets_val}"
+        );
+
+        // 3. Push a live non-built-in plugin with a toolset and verify Restricted Mode vetoes it.
+        reloaded.set_host_extension_overlay(Some(ExtensionAppOverlayDto {
+            runtime_plugins: vec![brulion_app_shell::RuntimePluginInspectDto {
+                id: "pk-live".to_owned(),
+                name: "Live Stage 4".to_owned(),
+                generation: 1,
+                abi_version: 2,
+                ephemeral: true,
+                status: "active".to_owned(),
+                toolset_ids: vec!["notes-tools".to_owned()],
+                toolsets: vec![brulion_app_shell::PluginManifestToolsetDto {
+                    id: "notes-tools".to_owned(),
+                    label: "Narzędzia".to_owned(),
+                    default_enabled: true,
+                    tools: vec![brulion_app_shell::PluginManifestToolDto {
+                        name: "ping".to_owned(),
+                        description: "Ping".to_owned(),
+                        input_schema: json!({"type": "object"}),
+                        mutates: false,
+                    }],
+                }],
+                ..brulion_app_shell::RuntimePluginInspectDto::default()
+            }],
+            ..ExtensionAppOverlayDto::default()
+        }));
+        let profile_before = reloaded
+            .dispatch("plugins.profile.get", json!({ "notesAccess": true }))
+            .expect("profile before restricted");
+        let ts_before = profile_before["effectiveToolsets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["key"] == "pk-live:notes-tools")
+            .expect("live toolset present");
+        // Device hard-disable persisted across restart must hold!
+        assert_eq!(ts_before["enabled"], false);
+        assert_eq!(ts_before["source"], "device");
+
+        // Clear device toolset override -> becomes enabled, then Restricted Mode vetoes it.
+        reloaded
+            .dispatch(
+                "plugins.toolsets.set",
+                json!({ "scope": "global", "toolsetKey": "pk-live:notes-tools", "enabled": null }),
+            )
+            .expect("clear device toolset override");
+        let profile_enabled = reloaded
+            .dispatch("plugins.profile.get", json!({ "notesAccess": true }))
+            .expect("profile enabled");
+        let ts_enabled = profile_enabled["effectiveToolsets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["key"] == "pk-live:notes-tools")
+            .unwrap();
+        assert_eq!(ts_enabled["enabled"], true);
+
+        reloaded.set_restricted_mode(true);
+        assert!(reloaded.is_restricted_mode());
+        let profile_restricted = reloaded
+            .dispatch("plugins.profile.get", json!({ "notesAccess": true }))
+            .expect("profile in restricted mode");
+        let ts_restricted = profile_restricted["effectiveToolsets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["key"] == "pk-live:notes-tools")
+            .unwrap();
+        assert_eq!(ts_restricted["enabled"], false);
+        assert_eq!(ts_restricted["source"], "veto");
+        assert_eq!(ts_restricted["lockedReason"], "restricted_mode");
+        reloaded.set_restricted_mode(false);
+
+        // 4. App Lock gates ALL 6 Stage 4 RPC methods.
+        reloaded
+            .dispatch(
+                "lock.configure",
+                json!({ "enabled": true, "passphrase": "secret-stage4-pin", "autoLockMinutes": 15 }),
+            )
+            .expect("configure lock");
+        reloaded.dispatch("lock.lock", json!({})).expect("lock app");
+        assert!(reloaded.is_locked());
+
+        for (method, params) in [
+            ("plugins.profile.get", json!({})),
+            ("plugins.profile.setDeviceOverride", json!({})),
+            (
+                "plugins.toolsets.set",
+                json!({ "scope": "global", "toolsetKey": "pk-live:notes-tools", "enabled": false }),
+            ),
+            ("agents.presets.list", json!({})),
+            (
+                "agents.presets.save",
+                json!({
+                    "scope": "device",
+                    "preset": { "id": "locked-test", "label": "Locked" }
+                }),
+            ),
+            (
+                "agents.presets.delete",
+                json!({ "id": "moja-wiedza", "scope": "device" }),
+            ),
+        ] {
+            let err = reloaded
+                .dispatch(method, params)
+                .expect_err(&format!("{method} must be rejected under App Lock"));
+            assert_eq!(
+                err.code, "locked",
+                "{method} must fail with `locked`, got {err:?}"
+            );
+        }
+
+        // Unlocking restores access.
+        reloaded
+            .dispatch("lock.unlock", json!({ "passphrase": "secret-stage4-pin" }))
+            .expect("unlock app");
+        assert!(!reloaded.is_locked());
+        reloaded
+            .dispatch("plugins.profile.get", json!({}))
+            .expect("profile succeeds after unlock");
+        std::mem::forget(reloaded);
     }
 }

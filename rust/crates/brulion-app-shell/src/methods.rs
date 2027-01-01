@@ -310,4 +310,10 @@ rpc_methods! {
     "runtime.inspect" => RuntimeInspect(NoParams) -> RuntimeInspectResult;
     "plugin.docs.list" => PluginDocsList(NoParams) -> PluginDocsListResult;
     "plugin.docs.read" => PluginDocsRead(PluginDocsReadParams) -> PluginDocsReadResult;
+    "plugins.profile.get" => PluginsProfileGet(PluginsProfileScopeParams) -> ResolvedPluginProfileDto;
+    "plugins.profile.setDeviceOverride" => PluginsProfileSetDeviceOverride(PluginsProfileDevicePatchParams) -> ResolvedPluginProfileDto;
+    "plugins.toolsets.set" => PluginsToolsetsSet(PluginsToolsetsSetParams) -> PluginsToolsetsSetResult;
+    "agents.presets.list" => AgentsPresetsList(NoParams) -> AgentsPresetsListResult;
+    "agents.presets.save" => AgentsPresetsSave(AgentsPresetSaveParams) -> AgentsPresetsListResult;
+    "agents.presets.delete" => AgentsPresetsDelete(AgentsPresetDeleteParams) -> AgentsPresetsListResult;
 }

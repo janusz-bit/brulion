@@ -1,5 +1,7 @@
 //! Agent thread, message, approval, linked device, and Code project RPC payloads.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -134,6 +136,26 @@ pub struct AgentDrawingPreview {
     pub caption: Option<String>,
 }
 
+/// Transcript audit log entry recording any model-visible plugin mutation, denial, or warning
+/// ("Model-visible means logged").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PluginTranscriptEventDto {
+    pub plugin_id: String,
+    pub generation: u64,
+    /// `"prompt-section" | "agent/pre-step" | "tools/pre-execute" | "tools/post-execute" | "agent/turn-stopping" | "tool-call"`
+    pub stage: String,
+    /// `"applied" | "denied" | "annotated" | "mutated" | "continued" | "warning" | "error"`
+    pub outcome: String,
+    /// Sanitized one-line summary (`<= 300` chars, secrets redacted).
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    pub elapsed_ms: u64,
+    pub timestamp_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +180,8 @@ pub struct AgentMessage {
     pub question: Option<AgentQuestionCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawings: Option<Vec<AgentDrawingPreview>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_events: Option<Vec<PluginTranscriptEventDto>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +230,12 @@ pub struct AgentThread {
     /// Paired remote computer identifier when this thread runs remotely.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_device_id: Option<String>,
+    /// Selected Agent Preset identifier bound to this thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    /// Thread-scoped plugin toolset overrides (`"<plugin_id>:<toolset_id>" -> enabled`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub switched_tools: BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -277,6 +307,10 @@ pub struct AgentsSendParams {
     pub env_mode: Option<String>,
     #[serde(default)]
     pub target_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub switched_tools: BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,6 +408,8 @@ pub struct AgentsRecordTurnParams {
     pub question: Option<AgentQuestionCard>,
     #[serde(default)]
     pub drawings: Option<Vec<AgentDrawingPreview>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_events: Option<Vec<PluginTranscriptEventDto>>,
     #[serde(default)]
     pub change_status_update: Option<AgentChangeStatusUpdate>,
     #[serde(default)]
@@ -398,6 +434,10 @@ pub struct AgentsRecordTurnParams {
     pub fork_from_message_id: Option<String>,
     #[serde(default)]
     pub branch_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub switched_tools: BTreeMap<String, bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

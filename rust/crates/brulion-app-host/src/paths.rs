@@ -878,6 +878,9 @@ pub struct PersistedWebhookRule {
     pub trigger_count: u64,
     #[serde(default)]
     pub last_status: String,
+    /// Optional plugin `webhook-trigger` seam reference (`"<plugin_id>:<key>"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub transform_seam: String,
 }
 
 impl Default for PersistedWebhookRule {
@@ -894,6 +897,7 @@ impl Default for PersistedWebhookRule {
             last_triggered_at: String::new(),
             trigger_count: 0,
             last_status: String::new(),
+            transform_seam: String::new(),
         }
     }
 }
@@ -917,6 +921,7 @@ impl fmt::Debug for PersistedWebhookRule {
             .field("last_triggered_at", &self.last_triggered_at)
             .field("trigger_count", &self.trigger_count)
             .field("last_status", &self.last_status)
+            .field("transform_seam", &self.transform_seam)
             .finish()
     }
 }
@@ -933,6 +938,7 @@ impl PersistedWebhookRule {
         self.min_interval_seconds = self.min_interval_seconds.max(min_sec);
         self.last_triggered_at = self.last_triggered_at.trim().to_owned();
         self.last_status = self.last_status.trim().to_owned();
+        self.transform_seam = self.transform_seam.trim().to_owned();
     }
 }
 
@@ -1546,9 +1552,62 @@ pub struct PersistedSpellConfig {
     pub languages: Option<Vec<String>>,
 }
 
+/// Persisted device-local Layer 3 plugin profile overrides stored inside `shell-state.json`
+/// (never synced in vault files).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedPluginProfileOverrides {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub toolsets: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_toolsets: BTreeMap<String, BTreeMap<String, bool>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<brulion_app_shell::AgentPresetDto>,
+}
+
+impl PersistedPluginProfileOverrides {
+    pub fn normalize(&mut self) {
+        let mut state = brulion_app_shell::DevicePluginProfileState {
+            plugins: std::mem::take(&mut self.plugins),
+            toolsets: std::mem::take(&mut self.toolsets),
+            project_toolsets: std::mem::take(&mut self.project_toolsets),
+            presets: std::mem::take(&mut self.presets),
+        };
+        state.normalize();
+        self.plugins = state.plugins;
+        self.toolsets = state.toolsets;
+        self.project_toolsets = state.project_toolsets;
+        self.presets = state.presets;
+    }
+
+    pub fn into_shell_state(self) -> brulion_app_shell::DevicePluginProfileState {
+        let mut state = brulion_app_shell::DevicePluginProfileState {
+            plugins: self.plugins,
+            toolsets: self.toolsets,
+            project_toolsets: self.project_toolsets,
+            presets: self.presets,
+        };
+        state.normalize();
+        state
+    }
+
+    pub fn from_shell_state(state: brulion_app_shell::DevicePluginProfileState) -> Self {
+        let mut out = Self {
+            plugins: state.plugins,
+            toolsets: state.toolsets,
+            project_toolsets: state.project_toolsets,
+            presets: state.presets,
+        };
+        out.normalize();
+        out
+    }
+}
+
 /// Persisted Tauri shell state (`lastVault`, `recentVaults`, `settings`, `closeToTray`, `sync`,
-/// `ai`, `legacyQtImported`, and `spell`), stored under the desktop/mobile config directory and fed into
-/// [`brulion_app_shell::AppShell`] on startup.
+/// `ai`, `legacyQtImported`, `spell`, `extensionEnabled`, and `pluginProfile`), stored under the
+/// desktop/mobile config directory and fed into [`brulion_app_shell::AppShell`] on startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedVaultState {
@@ -1573,6 +1632,9 @@ pub struct PersistedVaultState {
     /// `asystent`, or `page:<path>` / `wasm:<path>`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extension_enabled: BTreeMap<String, bool>,
+    /// Device-local Layer 3 plugin profile overrides (never synced in vault files).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_profile: Option<PersistedPluginProfileOverrides>,
 }
 
 impl PersistedVaultState {
@@ -1604,6 +1666,9 @@ impl PersistedVaultState {
         }
         if let Some(ai) = self.ai.as_mut() {
             ai.normalize();
+        }
+        if let Some(profile) = self.plugin_profile.as_mut() {
+            profile.normalize();
         }
     }
 
@@ -1770,7 +1835,7 @@ static STATE_FILE_LOCK: Mutex<()> = Mutex::new(());
 /// Top-level `shell-state.json` keys written by [`save_vault_state`] (the serialized fields of
 /// [`PersistedVaultState`]). Every other key in the file belongs to another section's writer and
 /// is left exactly as it is on disk.
-const VAULT_STATE_KEYS: [&str; 9] = [
+const VAULT_STATE_KEYS: [&str; 10] = [
     "lastVault",
     "recentVaults",
     "settings",
@@ -1780,6 +1845,7 @@ const VAULT_STATE_KEYS: [&str; 9] = [
     "legacyQtImported",
     "spell",
     "extensionEnabled",
+    "pluginProfile",
 ];
 
 /// Keychain keys of the secrets inside the `mcpServer` and `hookServer` sections.
@@ -3134,6 +3200,7 @@ mod tests {
             legacy_qt_imported: false,
             spell: None,
             extension_enabled: BTreeMap::new(),
+            plugin_profile: None,
         };
         state.normalize();
         save_vault_state(&path, &state).unwrap();
@@ -3220,6 +3287,7 @@ mod tests {
             legacy_qt_imported: false,
             spell: None,
             extension_enabled: BTreeMap::new(),
+            plugin_profile: None,
         };
         save_vault_state(&path, &state).unwrap();
 
@@ -3393,6 +3461,7 @@ mod tests {
             legacy_qt_imported: false,
             spell: None,
             extension_enabled: BTreeMap::new(),
+            plugin_profile: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3513,6 +3582,7 @@ mod tests {
             legacy_qt_imported: false,
             spell: None,
             extension_enabled: BTreeMap::new(),
+            plugin_profile: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3539,6 +3609,7 @@ mod tests {
             last_triggered_at: String::new(),
             trigger_count: 0,
             last_status: String::new(),
+            transform_seam: String::new(),
         };
         hook.normalize();
         assert_eq!(hook.name, "Doorbell");
@@ -3636,6 +3707,7 @@ mod tests {
             legacy_qt_imported: false,
             spell: None,
             extension_enabled: BTreeMap::new(),
+            plugin_profile: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3698,6 +3770,7 @@ mod tests {
             legacy_qt_imported: false,
             spell: None,
             extension_enabled: BTreeMap::new(),
+            plugin_profile: None,
         };
         save_vault_state(&path, &base_vault).unwrap();
 
@@ -3985,6 +4058,7 @@ mod tests {
             legacy_qt_imported: true,
             spell: Some(PersistedSpellConfig::default()),
             extension_enabled: BTreeMap::from([("silownia".to_owned(), false)]),
+            plugin_profile: Some(PersistedPluginProfileOverrides::default()),
         };
         let serde_json::Value::Object(map) = serde_json::to_value(&full).unwrap() else {
             panic!("vault state serializes to an object");

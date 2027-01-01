@@ -728,6 +728,7 @@ version = "0.59.0"
 dependencies = [
  "brulion-acp",
  "brulion-ai",
+ "brulion-app-shell",
  "brulion-app-terminal",
  "brulion-attachments",
  "brulion-automation",
@@ -747,6 +748,7 @@ dependencies = [
  "brulion-index",
  "brulion-io",
  "brulion-ipc",
+ "brulion-log",
  "brulion-markdown",
  "brulion-notebook",
  "brulion-periodic",
@@ -771,6 +773,7 @@ dependencies = [
  "regex",
  "rustls",
  "rustls-native-certs",
+ "serde_json",
  "ureq",
 ]
 

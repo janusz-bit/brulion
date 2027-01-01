@@ -56,6 +56,8 @@ mod page_append;
 pub mod paper_pdf;
 mod pdf_text;
 mod planning;
+pub mod plugin_profiles;
+pub mod plugin_seams;
 pub mod protocol;
 mod rich_blocks;
 mod security;
@@ -82,8 +84,9 @@ pub use docs_vault::{
     docs_vault_path, docs_welcome_page_for, embedded_guide_pages, is_docs_vault_path,
 };
 pub use ext_overlay::{
-    MAX_EXTENSION_LABEL_CHARS, MAX_PALETTE_COMMANDS, normalize_replaceable_view_id, one_line_label,
-    overlay_tag_styles, palette_commands, suggested_key, variant_map_to_json_map,
+    MAX_EXTENSION_LABEL_CHARS, MAX_PALETTE_COMMANDS, is_restricted_app_setting,
+    normalize_replaceable_view_id, one_line_label, overlay_tag_styles, palette_commands,
+    suggested_key, variant_map_to_json_map,
 };
 pub use extensions_m9b::{approval_fingerprint_bytes, source_fingerprint};
 pub use external_changes::{
@@ -94,6 +97,17 @@ pub use gym_media::picture_urls as gym_picture_urls;
 pub use index_cache::{INDEX_CACHE_FILE, IndexCacheConfig, IndexCacheStep, index_cache_path};
 pub use notebook_scope::{is_about_open_notebook, is_same_notebook};
 pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_pdf};
+pub use plugin_profiles::{
+    DEVICE_STORE_PLUGIN_PROFILE_KEY, DevicePluginProfileState, DiscoveredPluginRecord,
+    NotebookProfileData, ParsedNotebookProfile, ProfileResolveContext, SessionPluginProfileState,
+    builtin_presets, extract_plugins_block, is_forbidden_notebook_profile_key, is_valid_preset_id,
+    merge_notebook_profiles, parse_notebook_profile_toml, parse_toolset_key,
+    resolve_plugin_profile, serialize_notebook_profile_toml,
+};
+pub use plugin_seams::{
+    build_plugin_io_formats, filter_plugin_imported_files, parse_plugin_format_id,
+    validate_plugin_import_path,
+};
 pub use protocol::*;
 pub use security::note_display_title;
 pub use shell::{AppShell, ShellConfig};

@@ -901,6 +901,7 @@ pub struct BloodDispatchContext {
     pub language: UiLanguage,
     pub active_vault_path: Option<String>,
     pub vault_has_encrypted_notes: bool,
+    pub has_plugin_io_seams: bool,
 }
 
 impl BloodEngine {
@@ -1375,7 +1376,7 @@ fn dispatch_contract_exact(
         "writing.finish" => Some(dispatch_writing_finish(session, params)),
         "editor.inputRule" => Some(dispatch_editor_input_rule(session, params)),
         "editor.pasteHtml" => dispatch_editor_paste_html(session, params),
-        "io.formats" => Some(dispatch_io_formats(session, ctx)),
+        "io.formats" => dispatch_io_formats(session, ctx),
         "page.qr" => dispatch_page_qr(session, params),
         "tags.list" => dispatch_tags_list(session, ctx),
         _ => None,
@@ -1521,18 +1522,28 @@ fn dispatch_editor_paste_html(
 fn dispatch_io_formats(
     session: &mut BloodSession,
     ctx: &BloodDispatchContext,
-) -> Result<Value, RpcError> {
+) -> Option<Result<Value, RpcError>> {
+    if ctx.has_plugin_io_seams {
+        return None;
+    }
     let blood_params = json!({
         "canonical": true,
         "language": ui_language_code(ctx.language),
     })
     .to_string();
-    let raw = session
-        .rpc_call("io.formats", &blood_params)
-        .map_err(ffi_err_to_rpc)?;
-    let validated: IoFormatsResult = serde_json::from_value(raw)
-        .map_err(|e| RpcError::internal(format!("Invalid Blood `io.formats` reply: {e}")))?;
-    serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string()))
+    let raw = match session.rpc_call("io.formats", &blood_params) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(ffi_err_to_rpc(e))),
+    };
+    let validated: IoFormatsResult = match serde_json::from_value(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(Err(RpcError::internal(format!(
+                "Invalid Blood `io.formats` reply: {e}"
+            ))));
+        }
+    };
+    Some(serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string())))
 }
 
 fn dispatch_page_qr(session: &mut BloodSession, params: &Value) -> Option<Result<Value, RpcError>> {
@@ -2026,6 +2037,7 @@ mod tests {
             language: UiLanguage::Pl,
             active_vault_path: None,
             vault_has_encrypted_notes: false,
+            has_plugin_io_seams: false,
         };
         assert!(
             engine
@@ -2135,6 +2147,7 @@ mod tests {
                 language: UiLanguage::Pl,
                 active_vault_path: None,
                 vault_has_encrypted_notes: false,
+                has_plugin_io_seams: false,
             };
 
             let tomorrow = engine

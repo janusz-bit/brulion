@@ -29,6 +29,7 @@ EXTERNAL_PROTOCOL_TYPES = frozenset(
         "CsvImportOptionsDto",
         "GymExercisesResult",
         "IoCsvAnalysisResult",
+        "PluginTranscriptEventDto",
         "ReminderSoundMode",
         "SyncStateKind",
         "ThemeMode",

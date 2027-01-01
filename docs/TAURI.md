@@ -1,7 +1,7 @@
 # Brulion Tauri v2 Shell & IPC Contract
 
 `src-tauri/` is Brulion's standalone Tauri v2 desktop (Linux, Windows, macOS) and Android shell.
-It delegates the full 237-method typed JSON-RPC and `ShellEvent` contract directly to the shared
+It delegates the full 243-method typed JSON-RPC and `ShellEvent` contract directly to the shared
 pure-Rust `brulion-app-shell` crate (`../rust/crates/brulion-app-shell`), layering native desktop
 and Android host capabilities beside it (OS filesystem `StdFs`, system clock, persisted
 `recentVaults` / `lastVault`, recursive filesystem watching, asset-protocol scoping, desktop tray,
@@ -349,7 +349,7 @@ and the `brulion-android` plugin).
 
 ## Typed RPC Methods (`invoke('rpc', { method, params })`)
 
-All 237 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
+All 243 methods are served by `brulion-app-shell` (`AppShell::handle_rpc`), shared identically with
 `brulion-wasm`. Every text position exchanged over this JSON-RPC contract (offsets, cursors,
 columns, and ranges) is measured in **UTF-16 code units** (JavaScript string indices) of the string
 the web frontend holds; `brulion-app-shell` converts to and from internal UTF-8 byte offsets at the
@@ -378,11 +378,13 @@ RPC boundary and safely clamps out-of-range or mid-surrogate inputs.
 | `commands.list` / `commands.run` | Localized command palette and execution. No command leaves the open notebook: `open-docs` is `refused`, the window opens the documentation with `vault.openDocs` |
 | `tabs.state` / `tabs.open` / `tabs.close` / `tabs.select` | Workspace tab bar management |
 | `sync.status` / `sync.trigger` | Local sync status and conflict detection |
-| `agents.list` / `agents.send` / `agents.fork` / `agents.rename` / `agents.delete` / `agents.recordTurn` | Persistent `.brulion/chats/` AI threads, tool artifacts, approval responses, and branching lineage |
+| `agents.list` / `agents.send` / `agents.fork` / `agents.rename` / `agents.delete` / `agents.recordTurn` | Persistent `.brulion/chats/` AI threads, tool artifacts, approval responses, branching lineage, bound `presetId`, per-thread `switchedTools`, and `pluginEvents` audit records |
+| `agents.presets.list` / `agents.presets.save` / `agents.presets.delete` | Built-in, notebook (`.brulion/profile.toml`), device, and session Agent Presets CRUD (gated behind App Lock) |
 | `settings.get` / `settings.set` | Application appearance, language, and default note mode settings |
-| `extensions.list` / `extensions.toggle` / `extensions.runCommand` | Built-in plugins, notebook Luau extension pages, and live special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`) |
+| `extensions.list` / `extensions.toggle` / `extensions.runCommand` / `runtime.inspect` / `plugin.docs.list` / `plugin.docs.read` | Built-in WASM plugins, live special-folder WASM plugin notes (`Plugins/` / `Wtyczki/` / `Erweiterungen/`), runtime kernel introspection (generations, effects, seams, middleware chains, active preset, warnings), and zero-execution embedded plugin docs |
+| `plugins.profile.get` / `plugins.profile.setDeviceOverride` / `plugins.toolsets.set` | 4-layer declarative plugin profile resolution (`builtin` → `notebook` → `device` → `session`), device-local overrides, and 4-scope `switchedTools` management (`global` / `notebook` / `project` / `thread`, gated behind App Lock) |
 | `backups.list` / `backups.create` | Streaming ZIP vault backups with manifest verification via `brulion-backup` |
-| `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 import formats (including in-memory/WASM & dry-run), CSV column mapping analysis, and 12+ export formats including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
+| `io.formats` / `io.exportPlan` / `io.analyzeCsv` / `io.importFiles` / `io.exportPage` | All 19 built-in import formats plus approved plugin `importer` seams (`plugin:<id>:<key>`), CSV column mapping analysis, and 12+ export formats plus plugin `exporter` seams including native vector PDF and `BRL1` password-protected single HTML via `brulion-io` + `brulion-publish` |
 | `projects.list` | Code project summaries |
 | `flashcards.due` / `flashcards.review` / `flashcards.undo` | Spaced-repetition flashcards delegated to `fiszki.wasm` (or approved `overrides: fiszki` plugin notes); writes inline `<!--SR:!fsrs,…-->` / Logseq `card-*` properties, monthly review log, and `tracked_files.json` (real FSRS-6 learning steps; `fnv1a32` IDs replace legacy `shell/flashcards/card/fc-*` device-store schedules; host fallback counters are written only when the monthly log is non-UTF-8/unreadable) |
 | `habits.summary` / `habits.toggle` | Habit streaks and 14-day check-in grids of the habits defined in notes (`habit::`/`nawyk::` of a block, `habit`/`nawyk` of a page's properties) and in `.brulion/habits.json`. A habit's `name` is the one it is shown with, without the tags and links of its definition where nothing else is called so: `habits.create` may answer another name than it was given, or take the definition that is shown so, and later calls go by the `id`. A tick is a check in the day's daily note (`- [x] Name #habit ✅ date`; `VaultChanged` with the reason `journal` follows), and a check changed in the note shows here; the file keeps the days no note has: ticked by older versions, in an encrypted note, or without a place for the line (docs/SYNTAX.md "Habits"). When either cannot be written, the call fails and neither is changed; a file that is damaged or cannot be read stays as it is and refuses every change (`store_unreadable`, "Damaged files in `.brulion`") (`completionRate` / legacy-named `completionRate30d` hold the overall completion rate since the habit's start, up to 3660 days) |

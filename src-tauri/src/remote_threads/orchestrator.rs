@@ -661,6 +661,13 @@ pub(super) fn acp_thread_send_blocking<R: Runtime>(
             first_prompt_context,
             initial_config: session_options.unwrap_or_default(),
             initial_bool_config: BTreeMap::new(),
+            thread_id: saved_latest
+                .map(|t| t.id.clone())
+                .or_else(|| trimmed_tid.clone()),
+            preset_id: saved_latest.and_then(|t| t.preset_id.clone()),
+            switched_tools: saved_latest
+                .map(|t| t.switched_tools.clone())
+                .unwrap_or_default(),
         },
     ) {
         Ok(started) => started,
@@ -928,6 +935,9 @@ pub(super) fn acp_thread_set_notes_access_blocking<R: Runtime>(
                     first_prompt_context: build_handoff_context(&latest_saved),
                     initial_config: preserved_config,
                     initial_bool_config: preserved_bool_config,
+                    thread_id: Some(trimmed_tid.to_owned()),
+                    preset_id: latest_saved.preset_id.clone(),
+                    switched_tools: latest_saved.switched_tools.clone(),
                 },
             )?;
             register_acp_thread_link_with_notes(
@@ -1163,6 +1173,9 @@ pub(super) fn acp_thread_delegate_blocking<R: Runtime>(
             first_prompt_context: delegation_ctx,
             initial_config: BTreeMap::new(),
             initial_bool_config: BTreeMap::new(),
+            thread_id: None,
+            preset_id: None,
+            switched_tools: BTreeMap::new(),
         },
     ) {
         Ok(started) => started,

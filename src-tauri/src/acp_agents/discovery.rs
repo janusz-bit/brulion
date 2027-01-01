@@ -411,10 +411,31 @@ pub(super) fn validate_custom_agent_id(raw_id: &str) -> Result<String, String> {
     Ok(id.to_owned())
 }
 
+#[cfg(test)]
 pub(super) fn build_local_mcp_servers(
     cli_path: Option<&Path>,
     vault_root: Option<&str>,
     notes_access: bool,
+) -> Vec<McpServer> {
+    build_local_mcp_servers_with_profile(
+        cli_path,
+        vault_root,
+        notes_access,
+        None,
+        &std::collections::BTreeMap::new(),
+    )
+}
+
+/// Builds the local `brulion-cli mcp` server specification for an ACP session.
+///
+/// Security invariant: when `notes_access == false`, returns an empty list — NEVER attaches the
+/// vault MCP server and NEVER passes `--preset` or `--toolset` flags.
+pub(super) fn build_local_mcp_servers_with_profile(
+    cli_path: Option<&Path>,
+    vault_root: Option<&str>,
+    notes_access: bool,
+    preset_id: Option<&str>,
+    switched_tools: &std::collections::BTreeMap<String, bool>,
 ) -> Vec<McpServer> {
     if !notes_access {
         return Vec::new();
@@ -425,10 +446,96 @@ pub(super) fn build_local_mcp_servers(
     let Some(vault) = vault_root.map(str::trim).filter(|s| !s.is_empty()) else {
         return Vec::new();
     };
+    let mut args = vec!["mcp".to_owned(), "--vault".to_owned(), vault.to_owned()];
+    if let Some(pid) = preset_id.map(str::trim).filter(|s| !s.is_empty())
+        && brulion_app_shell::is_valid_preset_id(pid)
+    {
+        args.push("--preset".to_owned());
+        args.push(pid.to_owned());
+    }
+    for (key, enabled) in switched_tools {
+        let trimmed = key.trim();
+        if let Some((pid, ts_id)) = brulion_app_shell::parse_toolset_key(trimmed) {
+            let pid_valid = brulion_wasm_plugins::is_valid_plugin_id(pid)
+                || pid.strip_prefix("wasm:").is_some_and(|rel| {
+                    !rel.is_empty()
+                        && !rel.contains("..")
+                        && !rel.starts_with('/')
+                        && !rel.chars().any(char::is_control)
+                });
+            if pid_valid && brulion_wasm_plugins::is_valid_plugin_id(ts_id) {
+                args.push("--toolset".to_owned());
+                args.push(format!("{trimmed}={}", if *enabled { "on" } else { "off" }));
+            }
+        }
+    }
     vec![McpServer {
         name: "brulion".to_owned(),
         command: cli.to_string_lossy().into_owned(),
-        args: vec!["mcp".to_owned(), "--vault".to_owned(), vault.to_owned()],
+        args,
         env: Vec::new(),
     }]
+}
+
+#[cfg(test)]
+mod stage4_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn acp_discovery_omits_plugin_mcp_when_notes_access_false_and_passes_valid_flags_when_true() {
+        let cli = Path::new("/usr/local/bin/brulion-cli");
+        let vault = "/tmp/Notatnik Żółć ąćęłńóśźż";
+        let mut switched = BTreeMap::new();
+        switched.insert("nawyki:tracker".to_owned(), true);
+        switched.insert("silownia:log".to_owned(), false);
+        switched.insert("../bad:key".to_owned(), true);
+
+        // Security invariant: notesAccess == false NEVER attaches brulion-cli mcp or flags.
+        let isolated = build_local_mcp_servers_with_profile(
+            Some(cli),
+            Some(vault),
+            false,
+            Some("researcher"),
+            &switched,
+        );
+        assert!(
+            isolated.is_empty(),
+            "notes_access=false must never attach MCP server or --preset/--toolset flags"
+        );
+
+        // notesAccess == true attaches valid --preset and valid --toolset flags only.
+        let attached = build_local_mcp_servers_with_profile(
+            Some(cli),
+            Some(vault),
+            true,
+            Some("researcher"),
+            &switched,
+        );
+        assert_eq!(attached.len(), 1);
+        assert_eq!(
+            attached[0].args,
+            vec![
+                "mcp",
+                "--vault",
+                vault,
+                "--preset",
+                "researcher",
+                "--toolset",
+                "nawyki:tracker=on",
+                "--toolset",
+                "silownia:log=off",
+            ]
+        );
+
+        // Invalid preset IDs (e.g. traversal or whitespace) are ignored safely.
+        let bad_preset = build_local_mcp_servers_with_profile(
+            Some(cli),
+            Some(vault),
+            true,
+            Some("../evil preset"),
+            &BTreeMap::new(),
+        );
+        assert_eq!(bad_preset[0].args, vec!["mcp", "--vault", vault]);
+    }
 }

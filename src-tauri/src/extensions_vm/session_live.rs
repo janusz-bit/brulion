@@ -351,16 +351,71 @@ impl VmSession {
     }
 
     pub(super) fn inspect_runtime_dto(&self) -> RuntimeInspectResult {
+        let plugins: Vec<brulion_app_shell::RuntimePluginInspectDto> = self
+            .wasm_engine
+            .inspect_runtime()
+            .plugins
+            .into_iter()
+            .map(|p| runtime_plugin_to_dto(p, &self.wasm_engine))
+            .collect();
+        let mut seams = Vec::new();
+        for p in &plugins {
+            for s in &p.seams {
+                seams.push(brulion_app_shell::RegisteredSeamDto {
+                    plugin_id: p.id.clone(),
+                    plugin_name: p.name.clone(),
+                    generation: p.generation,
+                    seam: s.seam.clone(),
+                    key: s.key.clone(),
+                    label: s.label.clone(),
+                    enabled: p.status == "active",
+                });
+            }
+        }
+        let mut middleware_chains = Vec::new();
+        for stage in [
+            "agent/pre-step",
+            "tools/pre-execute",
+            "tools/post-execute",
+            "agent/turn-stopping",
+        ] {
+            let mut entries: Vec<(i32, String, String, u64, bool)> = plugins
+                .iter()
+                .filter(|p| p.middleware.iter().any(|m| m == stage))
+                .map(|p| {
+                    (
+                        p.middleware_priority,
+                        p.id.clone(),
+                        p.name.clone(),
+                        p.generation,
+                        p.status == "active",
+                    )
+                })
+                .collect();
+            entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            for (idx, (priority, plugin_id, plugin_name, generation, active)) in
+                entries.into_iter().enumerate()
+            {
+                let capped = idx >= brulion_wasm_plugins::MAX_MIDDLEWARE_CHAIN;
+                middleware_chains.push(brulion_app_shell::MiddlewareChainEntryDto {
+                    stage: stage.to_owned(),
+                    plugin_id,
+                    plugin_name,
+                    generation,
+                    priority,
+                    active: active && !capped,
+                    capped,
+                });
+            }
+        }
         RuntimeInspectResult {
             runtime: WasmEngine::version(),
             abi_supported: vec![ABI_VERSION_V1, ABI_VERSION_V2],
-            plugins: self
-                .wasm_engine
-                .inspect_runtime()
-                .plugins
-                .into_iter()
-                .map(runtime_plugin_to_dto)
-                .collect(),
+            plugins,
+            seams,
+            middleware_chains,
+            active_preset_id: None,
+            profile_warnings: Vec::new(),
         }
     }
 

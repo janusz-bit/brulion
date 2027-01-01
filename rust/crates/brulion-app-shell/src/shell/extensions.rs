@@ -1232,8 +1232,690 @@ impl AppShell {
                 let res = self.plugin_docs_read_impl(&p)?;
                 reply::<rpc_method::PluginDocsRead>(method, res)
             }
+            "plugins.profile.get" => {
+                let p: crate::protocol::PluginsProfileScopeParams =
+                    parse_optional_params::<rpc_method::PluginsProfileGet>(method, params)?;
+                let res = self.plugins_profile_get_impl(&p);
+                reply::<rpc_method::PluginsProfileGet>(method, res)
+            }
+            "plugins.profile.setDeviceOverride" => {
+                let p: crate::protocol::PluginsProfileDevicePatchParams =
+                    parse_optional_params::<rpc_method::PluginsProfileSetDeviceOverride>(
+                        method, params,
+                    )?;
+                let res = self.plugins_profile_set_device_override_impl(&p)?;
+                reply::<rpc_method::PluginsProfileSetDeviceOverride>(method, res)
+            }
+            "plugins.toolsets.set" => {
+                let p: crate::protocol::PluginsToolsetsSetParams =
+                    parse_params::<rpc_method::PluginsToolsetsSet>(method, params)?;
+                let res = self.plugins_toolsets_set_impl(&p)?;
+                reply::<rpc_method::PluginsToolsetsSet>(method, res)
+            }
+            "agents.presets.list" => {
+                let _p: crate::protocol::NoParams =
+                    parse_params::<rpc_method::AgentsPresetsList>(method, params)?;
+                let res = self.agents_presets_list_impl();
+                reply::<rpc_method::AgentsPresetsList>(method, res)
+            }
+            "agents.presets.save" => {
+                let p: crate::protocol::AgentsPresetSaveParams =
+                    parse_params::<rpc_method::AgentsPresetsSave>(method, params)?;
+                let res = self.agents_presets_save_impl(&p)?;
+                reply::<rpc_method::AgentsPresetsSave>(method, res)
+            }
+            "agents.presets.delete" => {
+                let p: crate::protocol::AgentsPresetDeleteParams =
+                    parse_params::<rpc_method::AgentsPresetsDelete>(method, params)?;
+                let res = self.agents_presets_delete_impl(&p)?;
+                reply::<rpc_method::AgentsPresetsDelete>(method, res)
+            }
             _ => Err(RpcError::unknown_method(method)),
         }
+    }
+
+    /// Snapshot of device-local plugin profile overrides (for `shell-state.json` or WASM snapshots).
+    pub fn device_plugin_profile_snapshot(
+        &self,
+    ) -> crate::plugin_profiles::DevicePluginProfileState {
+        self.device_plugin_profile.clone()
+    }
+
+    /// Restores device-local plugin profile overrides (never synced in vault files).
+    pub fn restore_device_plugin_profile(
+        &mut self,
+        mut state: crate::plugin_profiles::DevicePluginProfileState,
+    ) {
+        state.normalize();
+        self.device_plugin_profile = state;
+    }
+
+    /// Replaces ephemeral Layer 4 session overrides (CLI `--preset`/`--toolset`, live overrides).
+    pub fn set_session_plugin_profile(
+        &mut self,
+        state: crate::plugin_profiles::SessionPluginProfileState,
+    ) {
+        self.session_plugin_profile = state;
+    }
+
+    /// Sets Restricted Mode state on the shell (suppresses non-built-in plugin toolsets and seams).
+    pub fn set_restricted_mode(&mut self, restricted: bool) {
+        self.restricted_mode = restricted;
+    }
+
+    /// Returns whether Restricted Mode is currently active on the shell.
+    pub fn is_restricted_mode(&self) -> bool {
+        self.restricted_mode
+    }
+
+    pub(super) fn read_notebook_plugin_profile(
+        &mut self,
+    ) -> crate::plugin_profiles::ParsedNotebookProfile {
+        use crate::plugin_profiles::{
+            extract_plugins_block, merge_notebook_profiles, parse_notebook_profile_toml,
+        };
+        use brulion_vault::config::VAULT_PROFILE_PATH;
+
+        let Some(open) = self.open.as_mut() else {
+            return crate::plugin_profiles::ParsedNotebookProfile::default();
+        };
+        let file_profile = open
+            .vault
+            .read_text(VAULT_PROFILE_PATH)
+            .map(|raw| parse_notebook_profile_toml(&raw, VAULT_PROFILE_PATH));
+
+        let note_text = open.vault.settings_note_text().to_owned();
+        let block = extract_plugins_block(&note_text);
+        let note_profile = (!block.trim().is_empty()).then(|| {
+            let raw_label = open.vault.settings_note();
+            let label = if raw_label.is_empty() {
+                "Notebook settings.md"
+            } else {
+                raw_label
+            };
+            parse_notebook_profile_toml(&block, &format!("{label} ```brulion-plugins"))
+        });
+
+        merge_notebook_profiles(file_profile, note_profile)
+    }
+
+    fn persist_device_plugin_profile_to_store(&mut self) {
+        if let Some(open) = self.open.as_mut()
+            && let Ok(raw) = serde_json::to_string(&self.device_plugin_profile)
+        {
+            open.vault.store().set(
+                crate::plugin_profiles::DEVICE_STORE_PLUGIN_PROFILE_KEY,
+                brulion_qtjson::Value::from(raw),
+            );
+        }
+        self.bump_state_revision();
+    }
+
+    fn manifest_toolsets_to_dto(
+        toolsets: &[brulion_wasm_plugins::ManifestToolset],
+    ) -> Vec<crate::protocol::PluginManifestToolsetDto> {
+        toolsets
+            .iter()
+            .map(|ts| crate::protocol::PluginManifestToolsetDto {
+                id: ts.id.clone(),
+                label: ts.label.clone(),
+                default_enabled: ts.default_enabled,
+                tools: ts
+                    .tools
+                    .iter()
+                    .map(|t| crate::protocol::PluginManifestToolDto {
+                        name: t.name.clone(),
+                        description: t.description.clone(),
+                        input_schema: t.input_schema.clone(),
+                        mutates: t.mutates,
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn manifest_seams_to_dto(
+        seams: &[brulion_wasm_plugins::ManifestSeam],
+    ) -> Vec<crate::protocol::PluginManifestSeamDto> {
+        seams
+            .iter()
+            .map(|s| crate::protocol::PluginManifestSeamDto {
+                seam: s.seam.clone(),
+                key: s.key.clone(),
+                label: s.label.clone(),
+            })
+            .collect()
+    }
+
+    pub(super) fn discover_plugin_records(
+        &mut self,
+    ) -> Vec<crate::plugin_profiles::DiscoveredPluginRecord> {
+        use crate::plugin_profiles::DiscoveredPluginRecord;
+
+        let mut by_id: BTreeMap<String, DiscoveredPluginRecord> = BTreeMap::new();
+        let lang = self.settings.language;
+        let list = self.extensions_list_result();
+
+        for ext in list.extensions {
+            let mut rec = DiscoveredPluginRecord {
+                id: ext.id.clone(),
+                name: ext.name.clone(),
+                built_in: ext.built_in,
+                approved: ext.built_in || ext.trusted,
+                ephemeral: false,
+                default_enabled: ext.built_in,
+                generation: u64::from(ext.enabled),
+                toolsets: Vec::new(),
+                seams: Vec::new(),
+                middleware: Vec::new(),
+                middleware_priority: 0,
+            };
+
+            if ext.built_in {
+                if let Some(summary) = self.ext_runtime.inspect_builtin_wasm(&ext.id, lang) {
+                    rec.toolsets = Self::manifest_toolsets_to_dto(&summary.toolsets);
+                    rec.seams = Self::manifest_seams_to_dto(&summary.seams);
+                    rec.middleware = summary.middleware;
+                    rec.middleware_priority = summary.middleware_priority;
+                }
+            } else if let Some(rel_path) = ext.id.strip_prefix("wasm:")
+                && let Some(open) = self.open.as_ref()
+            {
+                let root = open.vault.root_path().to_string();
+                let approval =
+                    verify_extension_approval(self.fs.as_ref(), &root, rel_path, Some(&open.index));
+                if let ExtensionApproval::Approved(approved) = approval {
+                    rec.approved = true;
+                    if let Ok((wp, bytes, hash)) = approved.into_verified_wasm()
+                        && let Ok(summary) = self.ext_runtime.inspect_wasm_cached(
+                            &ext.id,
+                            &wp.title,
+                            &hash,
+                            &wp.permissions,
+                            &bytes,
+                            lang,
+                        )
+                    {
+                        rec.toolsets = Self::manifest_toolsets_to_dto(&summary.toolsets);
+                        rec.seams = Self::manifest_seams_to_dto(&summary.seams);
+                        rec.middleware = summary.middleware;
+                        rec.middleware_priority = summary.middleware_priority;
+                    }
+                } else {
+                    rec.approved = false;
+                }
+            }
+            by_id.insert(rec.id.clone(), rec);
+        }
+
+        if let Some(overlay) = self.ext_runtime.host_overlay().cloned() {
+            for live in overlay.runtime_plugins {
+                let is_builtin = crate::ext_registry::is_builtin_extension_id(&live.id);
+                let approved =
+                    is_builtin || live.ephemeral || by_id.get(&live.id).is_some_and(|r| r.approved);
+                by_id.insert(
+                    live.id.clone(),
+                    DiscoveredPluginRecord {
+                        id: live.id,
+                        name: live.name,
+                        built_in: is_builtin,
+                        approved,
+                        ephemeral: live.ephemeral,
+                        default_enabled: true,
+                        generation: live.generation,
+                        toolsets: live.toolsets,
+                        seams: live.seams,
+                        middleware: live.middleware,
+                        middleware_priority: live.middleware_priority,
+                    },
+                );
+            }
+        }
+
+        by_id.into_values().collect()
+    }
+
+    pub(super) fn plugins_profile_get_impl(
+        &mut self,
+        params: &crate::protocol::PluginsProfileScopeParams,
+    ) -> crate::protocol::ResolvedPluginProfileDto {
+        use crate::plugin_profiles::{ProfileResolveContext, resolve_plugin_profile};
+
+        let discovered = self.discover_plugin_records();
+        let notebook = self.read_notebook_plugin_profile();
+
+        let thread = params
+            .thread_id
+            .as_deref()
+            .and_then(|id| self.agent_threads.iter().find(|t| t.id == id))
+            .cloned();
+
+        let project_id = params
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                thread
+                    .as_ref()
+                    .map(|t| t.project.clone())
+                    .filter(|s| !s.is_empty())
+            });
+
+        let notes_access = params
+            .notes_access
+            .unwrap_or_else(|| thread.as_ref().and_then(|t| t.notes_access).unwrap_or(true));
+        let restricted_mode = params.restricted_mode.unwrap_or(self.restricted_mode);
+
+        let ctx = ProfileResolveContext {
+            project_id,
+            thread_preset_id: thread.as_ref().and_then(|t| t.preset_id.clone()),
+            explicit_preset_id: params
+                .preset_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            thread_switched_tools: thread
+                .as_ref()
+                .map(|t| t.switched_tools.clone())
+                .unwrap_or_default(),
+            notes_access,
+            read_only: params.read_only.unwrap_or(false),
+            restricted_mode,
+        };
+
+        // Snapshot effective extension switches scoped to the open vault.
+        let vault_root = self.open.as_ref().map(|o| o.vault.root_path());
+        let mut ext_enabled = BTreeMap::new();
+        for rec in &discovered {
+            let scoped_key = vault_root.map(|r| format!("{r}::{}", rec.id));
+            if let Some(k) = scoped_key.as_deref()
+                && let Some(&v) = self.extension_enabled.get(k)
+            {
+                ext_enabled.insert(rec.id.clone(), v);
+            } else if let Some(&v) = self.extension_enabled.get(&rec.id) {
+                ext_enabled.insert(rec.id.clone(), v);
+            }
+        }
+
+        resolve_plugin_profile(
+            &discovered,
+            &notebook,
+            &self.device_plugin_profile,
+            &ext_enabled,
+            &self.session_plugin_profile,
+            &ctx,
+        )
+    }
+
+    fn plugins_profile_set_device_override_impl(
+        &mut self,
+        params: &crate::protocol::PluginsProfileDevicePatchParams,
+    ) -> Result<crate::protocol::ResolvedPluginProfileDto, RpcError> {
+        if let Some(plugins) = &params.plugins {
+            for (k, val) in plugins {
+                let id = k.trim();
+                if id.is_empty() {
+                    continue;
+                }
+                match val {
+                    Some(b) => {
+                        self.device_plugin_profile
+                            .plugins
+                            .insert(id.to_string(), *b);
+                    }
+                    None => {
+                        self.device_plugin_profile.plugins.remove(id);
+                    }
+                }
+            }
+        }
+        if let Some(toolsets) = &params.toolsets {
+            for (k, val) in toolsets {
+                let key = k.trim();
+                if crate::plugin_profiles::parse_toolset_key(key).is_none() {
+                    return Err(RpcError::invalid_params(format!(
+                        "Invalid toolset key `{key}` (expected `<plugin_id>:<toolset_id>`)"
+                    )));
+                }
+                match val {
+                    Some(b) => {
+                        self.device_plugin_profile
+                            .toolsets
+                            .insert(key.to_string(), *b);
+                    }
+                    None => {
+                        self.device_plugin_profile.toolsets.remove(key);
+                    }
+                }
+            }
+        }
+        if let Some(proj_toolsets) = &params.project_toolsets {
+            let proj_id = params
+                .project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    RpcError::invalid_params("projectId is required when setting projectToolsets")
+                })?;
+            let entry = self
+                .device_plugin_profile
+                .project_toolsets
+                .entry(proj_id.to_string())
+                .or_default();
+            for (k, val) in proj_toolsets {
+                let key = k.trim();
+                if crate::plugin_profiles::parse_toolset_key(key).is_none() {
+                    return Err(RpcError::invalid_params(format!(
+                        "Invalid toolset key `{key}` (expected `<plugin_id>:<toolset_id>`)"
+                    )));
+                }
+                match val {
+                    Some(b) => {
+                        entry.insert(key.to_string(), *b);
+                    }
+                    None => {
+                        entry.remove(key);
+                    }
+                }
+            }
+        }
+        self.device_plugin_profile.normalize();
+        self.persist_device_plugin_profile_to_store();
+        let rev = self.ext_runtime.bump_revision();
+        self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+        let scope = params.scope.clone().unwrap_or_default();
+        Ok(self.plugins_profile_get_impl(&scope))
+    }
+
+    fn plugins_toolsets_set_impl(
+        &mut self,
+        params: &crate::protocol::PluginsToolsetsSetParams,
+    ) -> Result<crate::protocol::PluginsToolsetsSetResult, RpcError> {
+        use crate::plugin_profiles::{
+            parse_notebook_profile_toml, parse_toolset_key, serialize_notebook_profile_toml,
+        };
+        use brulion_vault::config::VAULT_PROFILE_PATH;
+
+        let key = params.toolset_key.trim();
+        if parse_toolset_key(key).is_none() {
+            return Err(RpcError::invalid_params(format!(
+                "Invalid toolsetKey `{key}` (expected `<plugin_id>:<toolset_id>`)"
+            )));
+        }
+
+        let mut resolve_scope = crate::protocol::PluginsProfileScopeParams::default();
+        match params.scope.trim() {
+            "global" => {
+                match params.enabled {
+                    Some(b) => {
+                        self.device_plugin_profile
+                            .toolsets
+                            .insert(key.to_string(), b);
+                    }
+                    None => {
+                        self.device_plugin_profile.toolsets.remove(key);
+                    }
+                }
+                self.device_plugin_profile.normalize();
+                self.persist_device_plugin_profile_to_store();
+            }
+            "project" => {
+                let project_id = params
+                    .scope_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        RpcError::invalid_params(
+                            "scopeId (projectId) is required for project scope",
+                        )
+                    })?;
+                let map = self
+                    .device_plugin_profile
+                    .project_toolsets
+                    .entry(project_id.to_string())
+                    .or_default();
+                match params.enabled {
+                    Some(b) => {
+                        map.insert(key.to_string(), b);
+                    }
+                    None => {
+                        map.remove(key);
+                    }
+                }
+                self.device_plugin_profile.normalize();
+                self.persist_device_plugin_profile_to_store();
+                resolve_scope.project_id = Some(project_id.to_string());
+            }
+            "notebook" => {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let mut data = open
+                    .vault
+                    .read_text(VAULT_PROFILE_PATH)
+                    .map(|raw| parse_notebook_profile_toml(&raw, VAULT_PROFILE_PATH).data)
+                    .unwrap_or_default();
+                match params.enabled {
+                    Some(b) => {
+                        data.toolsets.insert(key.to_string(), b);
+                    }
+                    None => {
+                        data.toolsets.remove(key);
+                    }
+                }
+                let serialized = serialize_notebook_profile_toml(&data);
+                if !open
+                    .vault
+                    .write_text(VAULT_PROFILE_PATH, &serialized, ChangeSource::User)
+                {
+                    return Err(RpcError::io(format!(
+                        "Failed to write {VAULT_PROFILE_PATH}"
+                    )));
+                }
+                let vault_path = open.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            "thread" => {
+                let thread_id = params
+                    .scope_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        RpcError::invalid_params("scopeId (threadId) is required for thread scope")
+                    })?;
+                let Some(idx) = self.agent_threads.iter().position(|t| t.id == thread_id) else {
+                    return Err(RpcError::not_found(format!(
+                        "Agent thread not found: {thread_id}"
+                    )));
+                };
+                match params.enabled {
+                    Some(b) => {
+                        self.agent_threads[idx]
+                            .switched_tools
+                            .insert(key.to_string(), b);
+                    }
+                    None => {
+                        self.agent_threads[idx].switched_tools.remove(key);
+                    }
+                }
+                self.agent_threads[idx].updated_at_ms = self.clock.now_utc_ms();
+                let snapshot = self.agent_threads[idx].clone();
+                let _ = self.persist_agent_thread(&snapshot);
+                resolve_scope.thread_id = Some(thread_id.to_string());
+            }
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "Invalid scope `{other}` (expected global, notebook, project, or thread)"
+                )));
+            }
+        }
+
+        let rev = self.ext_runtime.bump_revision();
+        self.emit(ShellEvent::ExtensionsChanged { revision: rev });
+        Ok(crate::protocol::PluginsToolsetsSetResult {
+            profile: self.plugins_profile_get_impl(&resolve_scope),
+        })
+    }
+
+    fn agents_presets_list_impl(&mut self) -> crate::protocol::AgentsPresetsListResult {
+        let resolved =
+            self.plugins_profile_get_impl(&crate::protocol::PluginsProfileScopeParams::default());
+        crate::protocol::AgentsPresetsListResult {
+            presets: resolved.presets,
+            warnings: resolved.warnings,
+        }
+    }
+
+    fn agents_presets_save_impl(
+        &mut self,
+        params: &crate::protocol::AgentsPresetSaveParams,
+    ) -> Result<crate::protocol::AgentsPresetsListResult, RpcError> {
+        use crate::plugin_profiles::{
+            is_valid_preset_id, parse_notebook_profile_toml, parse_toolset_key,
+            serialize_notebook_profile_toml,
+        };
+        use brulion_vault::config::VAULT_PROFILE_PATH;
+
+        let mut preset = params.preset.clone();
+        preset.id = preset.id.trim().to_string();
+        if !is_valid_preset_id(&preset.id) {
+            return Err(RpcError::invalid_params(format!(
+                "Invalid preset id `{}` (expected [a-z0-9][a-z0-9._-]{{0,63}})",
+                preset.id
+            )));
+        }
+        if preset.label.trim().is_empty() {
+            preset.label = preset.id.clone();
+        }
+        for key in preset.toolsets.keys() {
+            if parse_toolset_key(key).is_none() {
+                return Err(RpcError::invalid_params(format!(
+                    "Invalid toolset key `{key}` in preset `{}`",
+                    preset.id
+                )));
+            }
+        }
+
+        match params.scope.trim() {
+            "device" => {
+                preset.source = "device".to_string();
+                if let Some(existing) = self
+                    .device_plugin_profile
+                    .presets
+                    .iter_mut()
+                    .find(|p| p.id == preset.id)
+                {
+                    *existing = preset;
+                } else {
+                    if self.device_plugin_profile.presets.len() >= brulion_wasm_plugins::MAX_PRESETS
+                    {
+                        return Err(RpcError::invalid_params(format!(
+                            "Maximum {} device presets reached",
+                            brulion_wasm_plugins::MAX_PRESETS
+                        )));
+                    }
+                    self.device_plugin_profile.presets.push(preset);
+                }
+                self.device_plugin_profile.normalize();
+                self.persist_device_plugin_profile_to_store();
+            }
+            "notebook" => {
+                preset.source = "notebook".to_string();
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let mut data = open
+                    .vault
+                    .read_text(VAULT_PROFILE_PATH)
+                    .map(|raw| parse_notebook_profile_toml(&raw, VAULT_PROFILE_PATH).data)
+                    .unwrap_or_default();
+                if !data.presets.contains_key(&preset.id)
+                    && data.presets.len() >= brulion_wasm_plugins::MAX_PRESETS
+                {
+                    return Err(RpcError::invalid_params(format!(
+                        "Maximum {} notebook presets reached",
+                        brulion_wasm_plugins::MAX_PRESETS
+                    )));
+                }
+                data.presets.insert(preset.id.clone(), preset);
+                let serialized = serialize_notebook_profile_toml(&data);
+                if !open
+                    .vault
+                    .write_text(VAULT_PROFILE_PATH, &serialized, ChangeSource::User)
+                {
+                    return Err(RpcError::io(format!(
+                        "Failed to write {VAULT_PROFILE_PATH}"
+                    )));
+                }
+                let vault_path = open.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "Invalid preset scope `{other}` (expected device or notebook)"
+                )));
+            }
+        }
+
+        Ok(self.agents_presets_list_impl())
+    }
+
+    fn agents_presets_delete_impl(
+        &mut self,
+        params: &crate::protocol::AgentsPresetDeleteParams,
+    ) -> Result<crate::protocol::AgentsPresetsListResult, RpcError> {
+        use crate::plugin_profiles::{
+            parse_notebook_profile_toml, serialize_notebook_profile_toml,
+        };
+        use brulion_vault::config::VAULT_PROFILE_PATH;
+
+        let id = params.id.trim();
+        if id.is_empty() {
+            return Err(RpcError::invalid_params("Preset id is required"));
+        }
+        match params.scope.trim() {
+            "device" => {
+                self.device_plugin_profile.presets.retain(|p| p.id != id);
+                self.persist_device_plugin_profile_to_store();
+            }
+            "notebook" => {
+                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                let mut data = open
+                    .vault
+                    .read_text(VAULT_PROFILE_PATH)
+                    .map(|raw| parse_notebook_profile_toml(&raw, VAULT_PROFILE_PATH).data)
+                    .unwrap_or_default();
+                data.presets.remove(id);
+                let serialized = serialize_notebook_profile_toml(&data);
+                if !open
+                    .vault
+                    .write_text(VAULT_PROFILE_PATH, &serialized, ChangeSource::User)
+                {
+                    return Err(RpcError::io(format!(
+                        "Failed to write {VAULT_PROFILE_PATH}"
+                    )));
+                }
+                let vault_path = open.vault.root_path().to_string();
+                self.emit(ShellEvent::VaultChanged {
+                    vault_path,
+                    reason: VaultChangeReason::Pages,
+                });
+            }
+            other => {
+                return Err(RpcError::invalid_params(format!(
+                    "Invalid preset scope `{other}` (expected device or notebook)"
+                )));
+            }
+        }
+        Ok(self.agents_presets_list_impl())
     }
 
     fn runtime_inspect_impl(&mut self) -> crate::protocol::RuntimeInspectResult {
@@ -1242,6 +1924,9 @@ impl AppShell {
         use crate::protocol::{PluginEffectDto, RuntimeInspectResult, RuntimePluginInspectDto};
 
         let mut by_id: BTreeMap<String, RuntimePluginInspectDto> = BTreeMap::new();
+        let discovered = self.discover_plugin_records();
+        let discovered_by_id: BTreeMap<String, crate::plugin_profiles::DiscoveredPluginRecord> =
+            discovered.into_iter().map(|r| (r.id.clone(), r)).collect();
 
         // First populate from built-in and discovered enabled plugins (no untrusted execution).
         let list = self.extensions_list_result();
@@ -1273,6 +1958,17 @@ impl AppShell {
                     key: hook.clone(),
                 });
             }
+            let disc = discovered_by_id.get(&ext.id);
+            let toolsets = disc.map(|d| d.toolsets.clone()).unwrap_or_default();
+            let seams = disc.map(|d| d.seams.clone()).unwrap_or_default();
+            let middleware = disc.map(|d| d.middleware.clone()).unwrap_or_default();
+            let middleware_priority = disc.map(|d| d.middleware_priority).unwrap_or(0);
+            let toolset_ids = toolsets.iter().map(|t| t.id.clone()).collect();
+            let seam_keys = seams
+                .iter()
+                .map(|s| format!("{}:{}", s.seam, s.key))
+                .collect();
+
             by_id.insert(
                 ext.id.clone(),
                 RuntimePluginInspectDto {
@@ -1299,9 +1995,12 @@ impl AppShell {
                     error: None,
                     effects,
                     docs_topics: Vec::new(),
-                    toolset_ids: Vec::new(),
-                    seam_keys: Vec::new(),
-                    middleware: Vec::new(),
+                    toolset_ids,
+                    toolsets,
+                    seam_keys,
+                    seams,
+                    middleware,
+                    middleware_priority,
                 },
             );
         }
@@ -1313,6 +2012,9 @@ impl AppShell {
             }
         }
 
+        let profile =
+            self.plugins_profile_get_impl(&crate::protocol::PluginsProfileScopeParams::default());
+
         RuntimeInspectResult {
             runtime: WasmEngine::version(),
             abi_supported: vec![
@@ -1320,6 +2022,10 @@ impl AppShell {
                 brulion_wasm_plugins::ABI_VERSION_V2,
             ],
             plugins: by_id.into_values().collect(),
+            seams: profile.seams,
+            middleware_chains: profile.middleware,
+            active_preset_id: profile.active_preset_id,
+            profile_warnings: profile.warnings,
         }
     }
 

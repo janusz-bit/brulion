@@ -53,11 +53,17 @@ mod tests {
     }
 
     #[test]
-    fn rpc_methods_catalog_reexports_all_237_methods() {
-        assert_eq!(RPC_METHODS.len(), 237);
+    fn rpc_methods_catalog_reexports_all_243_methods() {
+        assert_eq!(RPC_METHODS.len(), 243);
         assert!(RPC_METHODS.contains(&"runtime.inspect"));
         assert!(RPC_METHODS.contains(&"plugin.docs.list"));
         assert!(RPC_METHODS.contains(&"plugin.docs.read"));
+        assert!(RPC_METHODS.contains(&"plugins.profile.get"));
+        assert!(RPC_METHODS.contains(&"plugins.profile.setDeviceOverride"));
+        assert!(RPC_METHODS.contains(&"plugins.toolsets.set"));
+        assert!(RPC_METHODS.contains(&"agents.presets.list"));
+        assert!(RPC_METHODS.contains(&"agents.presets.save"));
+        assert!(RPC_METHODS.contains(&"agents.presets.delete"));
         assert!(RPC_METHODS.contains(&"flashcards.undo"));
         assert!(RPC_METHODS.contains(&"spell.checkBatch"));
         assert!(RPC_METHODS.contains(&"editor.pasteHtml"));
@@ -165,6 +171,12 @@ mod tests {
             "agents.rename",
             "agents.delete",
             "agents.recordTurn",
+            "plugins.profile.get",
+            "plugins.profile.setDeviceOverride",
+            "plugins.toolsets.set",
+            "agents.presets.list",
+            "agents.presets.save",
+            "agents.presets.delete",
         ] {
             assert!(RPC_METHODS.contains(&method), "missing {method}");
         }

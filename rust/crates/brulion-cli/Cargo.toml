@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dependencies]
 brulion-acp.workspace = true
 brulion-ai.workspace = true
+brulion-app-shell.workspace = true
 brulion-app-terminal.workspace = true
 brulion-attachments.workspace = true
 brulion-automation.workspace = true
@@ -40,6 +41,7 @@ brulion-host.workspace = true
 brulion-index.workspace = true
 brulion-io.workspace = true
 brulion-ipc.workspace = true
+brulion-log.workspace = true
 brulion-markdown.workspace = true
 brulion-notebook.workspace = true
 brulion-periodic.workspace = true
@@ -62,6 +64,7 @@ jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundl
 regex.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
+serde_json.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]

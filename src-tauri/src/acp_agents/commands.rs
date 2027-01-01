@@ -95,6 +95,9 @@ pub async fn acp_session_start<R: Runtime>(
                 first_prompt_context: None,
                 initial_config: BTreeMap::new(),
                 initial_bool_config: BTreeMap::new(),
+                thread_id: None,
+                preset_id: None,
+                switched_tools: BTreeMap::new(),
             },
         )
     })

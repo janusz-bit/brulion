@@ -29,6 +29,8 @@ fn make_saved_thread_for_orchestrator(
         worktree_path: None,
         env_mode: None,
         target_device_id: None,
+        preset_id: None,
+        switched_tools: std::collections::BTreeMap::new(),
     }
 }
 
@@ -46,6 +48,7 @@ fn make_agent_msg(id: &str, role: AgentMessageRole, text: &str) -> brulion_app_s
         proposed_changes: None,
         question: None,
         drawings: None,
+        plugin_events: None,
     }
 }
 
@@ -1250,6 +1253,8 @@ fn remote_workspace_resolution_sets_code_project_slug_scratch_notes_and_worktree
         branch: Some("brulion/feat-1".to_owned()),
         acp_session_id: None,
         target_device_id: Some("dev_desktop".to_owned()),
+        preset_id: None,
+        switched_tools: std::collections::BTreeMap::new(),
     };
 
     let code_ws = resolve_thread_workspace_in_roots(

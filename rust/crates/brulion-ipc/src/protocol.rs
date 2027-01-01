@@ -733,6 +733,36 @@ fn build_methods() -> Vec<MethodSpec> {
                 param("section", T::String, false),
             ],
         ),
+        method(
+            "pluginsProfileGet",
+            "Inspect the resolved 4-layer plugin profile, switchedTools, seams, middleware chains, and presets",
+            vec![
+                param("projectId", T::String, false),
+                param("threadId", T::String, false),
+                param("presetId", T::String, false),
+                param("notesAccess", T::Bool, false),
+                param("readOnly", T::Bool, false),
+                param("restrictedMode", T::Bool, false),
+            ],
+        ),
+        method(
+            "pluginsToolsetSet",
+            "Set or clear a scoped plugin toolset override (global, notebook, project, or thread)",
+            vec![
+                ParamSpec {
+                    values: &["global", "notebook", "project", "thread"],
+                    ..param("scope", T::String, true)
+                },
+                param("scopeId", T::String, false),
+                param("toolsetKey", T::String, true),
+                param("enabled", T::Json, false),
+            ],
+        ),
+        method(
+            "agentsPresetsList",
+            "List resolved built-in, notebook, device, and session agent presets",
+            vec![],
+        ),
         method("reload", "Load every plugin again (live ones stay)", vec![]),
         method(
             "console",
@@ -1329,6 +1359,25 @@ pub fn check_request(request: &ControlRequest) -> Option<ControlFailure> {
             "pluginDocsRead needs the plugin's id".to_owned(),
             "id",
         ));
+    }
+    if spec.name == "pluginsToolsetSet" {
+        if text("toolsetKey").trim().is_empty() {
+            return Some(bad_params(
+                request,
+                "pluginsToolsetSet needs toolsetKey".to_owned(),
+                "toolsetKey",
+            ));
+        }
+        if params.contains_key("enabled") {
+            let v = params.value("enabled");
+            if !v.is_null() && !v.is_bool() {
+                return Some(bad_params(
+                    request,
+                    "enabled must be true, false, or null".to_owned(),
+                    "enabled",
+                ));
+            }
+        }
     }
     if spec.name == "theme" && params.contains_key("tokens") && params.value("clear").to_bool() {
         return Some(bad_params(

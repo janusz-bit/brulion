@@ -1066,7 +1066,8 @@ fn dispatch_sync_method<R: Runtime>(
         }
 
         "extensions" | "contributions" | "load" | "unload" | "reload" | "console" | "eval"
-        | "runtimeInspect" | "pluginDocsList" | "pluginDocsRead" => {
+        | "runtimeInspect" | "pluginDocsList" | "pluginDocsRead" | "pluginsProfileGet"
+        | "pluginsToolsetSet" | "agentsPresetsList" => {
             dispatch_extension_method(app, shared, method, client, params)
         }
 

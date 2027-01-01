@@ -270,8 +270,11 @@ pub struct WasmInspectSummary {
     /// The events it reacts to (`hooks`).
     pub hooks: Vec<String>,
     pub middleware: Vec<String>,
+    pub middleware_priority: i32,
     pub toolset_ids: Vec<String>,
+    pub toolsets: Vec<crate::abi::ManifestToolset>,
     pub seam_keys: Vec<String>,
+    pub seams: Vec<crate::abi::ManifestSeam>,
     pub docs_topics: Vec<String>,
 }
 
@@ -393,12 +396,15 @@ pub fn inspect_wasm_compiled(
         settings: engine.settings_of(id),
         hooks: engine.hooks("").into_iter().map(|h| h.event).collect(),
         middleware: m.middleware,
-        toolset_ids: m.toolsets.into_iter().map(|t| t.id).collect(),
+        middleware_priority: m.middleware_priority,
+        toolset_ids: m.toolsets.iter().map(|t| t.id.clone()).collect(),
+        toolsets: m.toolsets,
         seam_keys: m
             .seams
-            .into_iter()
+            .iter()
             .map(|s| format!("{}:{}", s.seam, s.key))
             .collect(),
+        seams: m.seams,
         docs_topics: m.docs.map(|d| d.topics).unwrap_or_default(),
     })
 }

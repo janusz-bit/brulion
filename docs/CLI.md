@@ -345,6 +345,10 @@ Never compute a hash yourself.
 | `wasm toggle <id>` | `--enable \| --disable` | enable or disable a built-in WASM plugin or special-folder WASM plugin note in `.brulion/config.json` (`enabledExtensions` / `disabledExtensions`, preserving `VaultConfig` and unknown keys); honors `--dry-run` | yes |
 | `wasm inspect` | `[--app]` | inspect WASM Plugin Kernel runtime, active `(plugin_id, gen_id)` generation leases, ABI versions, declared capabilities, dependency status, and reversible effect graph (`--app` queries live `runtimeInspect`) | |
 | `wasm docs [plugin]` | `[--topic T] [--outline] [--section H] [--app]` | list or read embedded Markdown plugin documentation (`README` and `docs/<topic>.md`), heading outlines, or sections (`--app` queries live `pluginDocsList` / `pluginDocsRead`) | |
+| `wasm profile` | `[--project P] [--thread T] [--preset ID] [--app]` | resolve the 4-layer plugin profile (`builtin` → `notebook` `.brulion/profile.toml` / ```` ```brulion-plugins ```` as data only → `device` → `session`) with effective plugins, `switchedTools`, seams, middleware chains, presets, and warnings (`--app` queries live `pluginsProfileGet`) | |
+| `wasm toolset <key>` | `--scope global\|notebook\|project\|thread [--scope-id ID] (--enable \| --disable \| --inherit) [--app]` | set or clear a `switchedTools` override (`<plugin_id>:<toolset_id>`) at global/project (device store), notebook (`.brulion/profile.toml`), or thread (`.brulion/chats/<id>.json`) scope; honors `--read-only` and `--dry-run` (host-local device scopes refused over remote MCP) | yes |
+| `wasm seams` | `[--seam tools\|prompt-sections\|importer\|exporter\|webhook-trigger] [--app]` | list registered capability seams (and toolsets when `--seam` is omitted or `tools`) declared by built-in and approved vault WASM plugins | |
+| `wasm presets` | `[--app]` | list built-in and custom Agent Presets resolved across all 4 profile layers (`--app` queries live `agentsPresetsList`) | |
 | `uri build <action>` | `[--page P] [--title T] [--heading H] [--date D] [--text T \| --stdin] [--due D] [--remind D] [--query Q] [--partner P] [--params JSON] [--named] [--with-key] [--web]` | a brulion:// address (docs/UI.md "Automation"): `{uri, action}`; `--with-key` adds the notebook's automation key from this device (exit 3 `no_key` without one) and its name. `chat` — a prompt link — takes the text as its `prompt` (what nobody sees taken out, at most 8 000 characters: `{hidden, capped}` say so) and `--partner` (`acp:claude`) | |
 | `uri parse <uri>` | `[--stdin]` | what an address asks: `{action, access (open, write, run), scheme, params, vault?, source?, id?, xSuccess?, xError?, hasKey}` — never the key itself | |
 | `uri run <uri>` | `[--stdin]` | carry an address out in the notebook (below "brulion:// addresses"): a write's `{ok, action, path, line, block, kind, reminder?, created, changed, hashBefore, hashAfter, diff?}`, an opening's `route` | yes |
@@ -366,8 +370,10 @@ Never compute a hash yourself.
 | `publish preview <target>` | | the dry run: `{target, url, remoteChecked, remoteError?, counts {upload, update, unchanged, delete, conflict}, files [{path, action, size}], pages, attachments, bytes, leftOut [{path, reason, reasonText}], missingItems, encryptedFragmentsRemoved}` | |
 | `publish run <target>` | `[--force]` | publish: only what changed is sent (GitHub: one commit); `done {uploaded, updated, deleted, unchanged}`, `url`, `commit?`; a conflict is exit 4 `conflicts` until `--force` (needs `--allow-destructive`) | yes |
 | `publish unpublish <target>` | `[--force]` | remove what the target published (a Nextcloud link too) | destructive |
-| `import <path>` | `[--from F] [--folder F] [--csv-mode pages\|table] [--title-column C] [--title-template T] [--folder-template T] [--body-column C] [--columns "C=type[:property]; …"] [--encoding E] [--separator S] [--header yes\|no] [--list-separator S] [--no-base] [--download-attachments] [--token-file F] [--base B] [--tables T]` | import notes from another app as the import screen does (docs/IMPORT.md): a file, a folder or a ZIP, the format recognised or chosen; pages under `--folder` (default `Import/<app>`), daily notes appended under `## Import (<app>)`, nothing overwritten (`… 2`); `{importer, name, folder, pages, journals, appended, attachments, renamed, written, total, files [{path, kind, size}], failed, csv?: [{file, encoding, separator, header, rows, titleColumn, bodyColumn, columns [{name, property, type, inferred, filled}], attachments, samplePage}]}`; `--dry-run` the plan. Todoist and Airtable also through their APIs with `--token-file` (`-` = standard input, or `BRULION_IMPORT_TOKEN`). Not an MCP tool (it reads any file of the computer) | yes |
-| `import formats` | | the importers: `{formats [{id, name, fileTypes}]}` | |
+| `import <path>` | `[--from F] [--folder F] [--csv-mode pages\|table] [--title-column C] [--title-template T] [--folder-template T] [--body-column C] [--columns "C=type[:property]; …"] [--encoding E] [--separator S] [--header yes\|no] [--list-separator S] [--no-base] [--download-attachments] [--token-file F] [--base B] [--tables T]` | import notes from another app as the import screen does (docs/IMPORT.md) or via an approved plugin `importer` seam (`--from plugin:<id>:<key>` over in-memory bytes, enforcing vault jail and encrypted-day guards): a file, a folder or a ZIP, the format recognised or chosen; pages under `--folder` (default `Import/<app>`), daily notes appended under `## Import (<app>)`, nothing overwritten (`… 2`); `{importer, name, folder, pages, journals, appended, attachments, renamed, written, total, files [{path, kind, size}], failed, csv?: [{file, encoding, separator, header, rows, titleColumn, bodyColumn, columns [{name, property, type, inferred, filled}], attachments, samplePage}]}`; `--dry-run` the plan. Todoist and Airtable also through their APIs with `--token-file` (`-` = standard input, or `BRULION_IMPORT_TOKEN`). Not an MCP tool (it reads any file of the computer) | yes |
+| `import formats` | | the importers (including enabled, approved plugin `importer` seams `plugin:<id>:<key>`): `{formats [{id, name, fileTypes, plugin?}]}` | |
+| `export <ref>` | `--to F [--out PATH]` | export a page via a built-in format (`markdown`, `json`) or an approved plugin `exporter` seam (`plugin:<id>:<key>` over in-memory bytes with `no_writes=true` and basename-only filename sanitization); `--out` writes to a file or directory (honors `--dry-run`), omitting `--out` returns base64/text in JSON. Not an MCP tool | |
+| `export formats` | | the export formats (built-in and enabled, approved plugin `exporter` seams `plugin:<id>:<key>`): `{formats [{id, name, description, plugin?}]}` | |
 | `app open <target>` | a ref, `today` or `capture`; `[--line N] [--block-id ID] [--heading H] [--side]` | show the running app there (exit 5 when none runs); with its remote control on the app resolves the ref and says what it opened | |
 | `app today` | | the running app at today's note | |
 | `app capture [<text>]` | `[--stdin]` | no text: open quick capture in the running app; a text: save it as quick capture does (remote control) | yes |
@@ -426,7 +432,7 @@ Never compute a hash yourself.
 | `help [<command>]` | `[--json]` | help | |
 | `schema [<command>]` | | JSON Schema (draft 2020-12) of the arguments | |
 | `completion <shell>` | bash, fish, zsh | a completion script (`brulion-cli completion bash > ~/.local/share/bash-completion/completions/brulion-cli`) | |
-| `mcp` | `[--read-only] [--allow-destructive] [--app-control] [--app-chat] [--no-notes]` | the MCP server (below) | |
+| `mcp` | `[--read-only] [--allow-destructive] [--app-control] [--app-chat] [--no-notes] [--preset ID] [--toolset KEY=on\|off]…` | the MCP server (below) | |
 | `mcp serve` | `[--listen A] [--port N] [--public-url U] [--tls-cert F --tls-key F] [--password-file F] [--auth-file F] [--allowed-origin O] [--allowed-host H] [--read-only] [--allow-destructive]` | the remote MCP server over HTTPS with sign-in ("Remote MCP server" below) | |
 | `mcp password` | `[--stdin] [--print-hash] [--auth-file F]` | set its password (kept as a salted PBKDF2 hash) | |
 | `mcp clients` | `[--auth-file F]` | the apps connected to it: `{connections [{id, client, clientId, kind, returnsTo, scopes, write, connected, lastUsed, expires}], clients, passwordSet}` | |
@@ -778,7 +784,18 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   tunnel instead of an app of this desktop (the instructions name the device, `BRULION_APP_DEVICE`;
   `app today` and `app open` go there too, `app capture` needs its text, a notebook named here is
   not checked against the device's copy).
-* **Excluded from MCP (`mcp: false`, 39 of 203 registered commands in
+* **Plugin toolsets, presets, and middleware (Stage 4):** pass `--preset <id>` and repeatable
+  `--toolset <plugin_id>:<toolset_id>=on|off` to `brulion-cli mcp` to apply ephemeral Layer 4
+  session overrides. When `--no-notes` is off and the server is local (`!remote`) with an open
+  notebook, `tools/list` dynamically appends resolved, enabled, device-approved WASM plugin tools
+  named `brulion_plugin_<sanitized_plugin>_<sanitized_tool>` with `readOnlyHint: !mutates` and
+  `destructiveHint: mutates` (`--read-only` and missing `--allow-destructive` strip `mutates: true`
+  tools; `--no-notes` strips all plugin tools; unapproved vault plugins never appear). Every
+  built-in and plugin `tools/call` runs through active approved `tools/pre-execute` middleware
+  (**fail-closed**: traps, timeouts, or denials return `isError: true` without mutating the vault)
+  and `tools/post-execute` middleware (**fail-open** with warning, followed by host secret
+  redaction).
+* **Excluded from MCP (`mcp: false`, 41 registered commands in
   `rust/crates/brulion-cli/src/registry/defs.rs`):**
   * 8 convenience aliases (`task done`, `task doing`, `task todo`, `task cancel`, `task defer`,
     `habit tick`, `habit skip`, `card grade`);
@@ -791,7 +808,8 @@ line on standard input and output (the stdio transport), tools only. Both eras o
     `publish exclude`, `publish secret`, `publish remove`);
   * 5 Web Clipper host/browser setup commands (`clip host`, `clip install`, `clip uninstall`,
     `clip status`, `clip manifest`);
-  * 2 host-filesystem importer commands (`import`, `import formats`);
+  * 4 host-filesystem importer/exporter commands (`import`, `import formats`, `export`,
+    `export formats`);
   * 1 webhook server command (`app hooks serve`);
   * 1 WASM binary packer command (`wasm pack`).
 * The notebook stays open and indexed across calls: calls after the first reuse the loaded index

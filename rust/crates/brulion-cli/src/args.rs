@@ -321,7 +321,17 @@ pub fn parse_arguments(arguments: &[String]) -> Invocation {
         let Some(value) = value_of(arguments, &mut inv, &mut i, &option) else {
             return inv;
         };
-        args.insert(arg.name, value);
+        if command.def.id == "mcp" && arg.name == "toolset" {
+            let mut items = match args.get(arg.name) {
+                Some(Value::Array(arr)) => arr.clone(),
+                Some(Value::String(s)) => vec![Value::from(s.as_str())],
+                _ => Vec::new(),
+            };
+            items.push(Value::from(value));
+            args.insert(arg.name, Value::Array(items));
+        } else {
+            args.insert(arg.name, value);
+        }
         i += 1;
     }
     for a in command.def.args {

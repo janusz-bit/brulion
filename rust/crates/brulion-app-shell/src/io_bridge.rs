@@ -499,21 +499,21 @@ pub fn import_memory_files(
 
 /// What [`write_imported_files`] did with an importer's output.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct ImportCounts {
+pub(crate) struct ImportCounts {
     /// Notes written (planned, in a dry run).
-    imported_pages: usize,
+    pub(crate) imported_pages: usize,
     /// Attachments written (planned, in a dry run).
-    imported_assets: usize,
+    pub(crate) imported_assets: usize,
     /// Files with no usable path, pages to be appended to a note that cannot be read or is not
     /// UTF-8, days whose page is encrypted, and files whose write failed.
-    skipped: usize,
-    sample_paths: Vec<String>,
+    pub(crate) skipped: usize,
+    pub(crate) sample_paths: Vec<String>,
 }
 
 /// Write an importer's output into the vault. Every file ends up in exactly one of the three
 /// counts, so they always add up to `files.len()`; a page or an asset is counted only once its write
 /// succeeded (a dry run counts what it would write and writes nothing).
-fn write_imported_files(
+pub(crate) fn write_imported_files(
     vault: &mut Vault,
     index: &mut VaultIndex,
     files: &[ImportedFile],

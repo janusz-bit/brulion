@@ -82,7 +82,15 @@ impl AppShell {
                 )
             }
             "io.formats" => {
-                reply::<rpc_method::IoFormats>(method, build_io_formats(self.settings.language))
+                let mut formats = build_io_formats(self.settings.language);
+                let profile = self.plugins_profile_get_impl(
+                    &crate::protocol::PluginsProfileScopeParams::default(),
+                );
+                let (plugin_importers, plugin_exporters) =
+                    crate::plugin_seams::build_plugin_io_formats(&profile.seams);
+                formats.import_formats.extend(plugin_importers);
+                formats.export_formats.extend(plugin_exporters);
+                reply::<rpc_method::IoFormats>(method, formats)
             }
             "io.exportPlan" => {
                 let p: IoExportPlanParams =
@@ -496,7 +504,26 @@ impl AppShell {
                 let p: IoImportFilesParams =
                     parse_params::<rpc_method::IoImportFiles>(method, params)?;
                 let tz = self.time_zone.clone();
-                let (result, vault_path) = {
+                let (result, vault_path) = if p.importer_id.trim().starts_with("plugin:") {
+                    let fs = Arc::clone(&self.fs);
+                    let clock = Arc::clone(&self.clock);
+                    let lang = self.settings.language;
+                    let restricted = self.restricted_mode;
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = crate::plugin_seams::import_via_plugin_seam(
+                        &mut self.ext_runtime,
+                        fs,
+                        clock,
+                        tz,
+                        &mut open.vault,
+                        &mut open.index,
+                        &self.extension_enabled,
+                        restricted,
+                        &p,
+                        lang,
+                    )?;
+                    (res, open.vault.root_path().to_string())
+                } else {
                     let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
                     let res = crate::io_bridge::import_memory_files(
                         &mut open.vault,
@@ -517,20 +544,42 @@ impl AppShell {
             "io.exportPage" => {
                 let p: IoExportPageParams =
                     parse_params::<rpc_method::IoExportPage>(method, params)?;
-                let now_local = self.clock.now_local();
-                let tag_styles = crate::ext_overlay::overlay_tag_styles(
-                    &self.current_extension_overlay(false).tag_styles,
-                );
-                let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
-                reply::<rpc_method::IoExportPage>(
-                    method,
-                    crate::io_bridge::export_single_page(
+                if p.format.trim().starts_with("plugin:") {
+                    let fs = Arc::clone(&self.fs);
+                    let clock = Arc::clone(&self.clock);
+                    let tz = self.time_zone.clone();
+                    let lang = self.settings.language;
+                    let restricted = self.restricted_mode;
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    let res = crate::plugin_seams::export_via_plugin_seam(
+                        &mut self.ext_runtime,
+                        fs,
+                        clock,
+                        tz,
                         &mut open.vault,
+                        &open.index,
+                        &self.extension_enabled,
+                        restricted,
                         &p,
-                        now_local,
-                        tag_styles,
-                    )?,
-                )
+                        lang,
+                    )?;
+                    reply::<rpc_method::IoExportPage>(method, res)
+                } else {
+                    let now_local = self.clock.now_local();
+                    let tag_styles = crate::ext_overlay::overlay_tag_styles(
+                        &self.current_extension_overlay(false).tag_styles,
+                    );
+                    let open = self.open.as_mut().ok_or_else(RpcError::vault_not_open)?;
+                    reply::<rpc_method::IoExportPage>(
+                        method,
+                        crate::io_bridge::export_single_page(
+                            &mut open.vault,
+                            &p,
+                            now_local,
+                            tag_styles,
+                        )?,
+                    )
+                }
             }
             "tags.rename" => {
                 let p: TagsRenameParams = parse_params::<rpc_method::TagsRename>(method, params)?;

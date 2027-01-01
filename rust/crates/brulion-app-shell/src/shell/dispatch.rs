@@ -236,7 +236,13 @@ impl AppShell {
             | "extensions.sandboxEvalConsole"
             | "runtime.inspect"
             | "plugin.docs.list"
-            | "plugin.docs.read" => self.dispatch_extensions(method, params),
+            | "plugin.docs.read"
+            | "plugins.profile.get"
+            | "plugins.profile.setDeviceOverride"
+            | "plugins.toolsets.set"
+            | "agents.presets.list"
+            | "agents.presets.save"
+            | "agents.presets.delete" => self.dispatch_extensions(method, params),
             "tasks.list"
             | "tasks.toggle"
             | "tasks.add"

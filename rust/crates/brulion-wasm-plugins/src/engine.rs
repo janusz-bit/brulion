@@ -25,10 +25,11 @@ use wasmi::{
 };
 
 use crate::abi::{
-    ABI_VERSION_V1, ABI_VERSION_V2, CallRequest, CallResponse, EXPORT_ABI_VERSION, EXPORT_ALLOC,
-    EXPORT_CALL, EXPORT_DEALLOC, EXPORT_DISPOSE, EXPORT_MANIFEST, EXPORT_MEMORY, HOST_CALL_FN,
-    HOST_MODULE, HOST_READ_RESULT_FN, HOST_STATUS_ERR, HOST_STATUS_OK, MAX_IPC_BYTES,
-    MAX_MANIFEST_BYTES, PluginDocReadResult, PluginDocSummary, PluginEffect, PluginEffectKind,
+    ABI_VERSION_V1, ABI_VERSION_V2, CallRequest, CallResponse, DEFAULT_MIDDLEWARE_FUEL,
+    DEFAULT_SEAM_FUEL, EXPORT_ABI_VERSION, EXPORT_ALLOC, EXPORT_CALL, EXPORT_DEALLOC,
+    EXPORT_DISPOSE, EXPORT_MANIFEST, EXPORT_MEMORY, HOST_CALL_FN, HOST_MODULE, HOST_READ_RESULT_FN,
+    HOST_STATUS_ERR, HOST_STATUS_OK, MAX_IPC_BYTES, MAX_MANIFEST_BYTES, ManifestSeam,
+    ManifestToolset, PluginDocReadResult, PluginDocSummary, PluginEffect, PluginEffectKind,
     PluginManifest, RuntimeInspectSnapshot, RuntimePluginInspect, extract_markdown_outline,
     extract_markdown_section, json_to_variant, pack_u32_pair, unpack_u32_pair,
     validate_dependency_graph, validate_manifest_v2, variant_map_to_json, variant_to_json,
@@ -37,6 +38,8 @@ use crate::host_dispatch::{
     AppDecorator, AppState, DispatchCtx, HostOutcome, PluginAppSnapshot, dispatch_host_call,
     effective_settings,
 };
+use crate::middleware::MiddlewareParticipant;
+use crate::seams::ToolCallInput;
 
 const NOT_STARTED: &str = "the WASM plugin engine is not started";
 const BUSY: &str = "the WASM plugin engine is busy: a call is already running";
@@ -138,6 +141,25 @@ impl fmt::Display for SuspendTrap {
 
 impl HostError for SuspendTrap {}
 
+/// Sentinel host error returned when a plugin attempts to suspend (`ask`/`choose`/`form`/`ai`)
+/// during a non-interactive tool, seam, or middleware call.
+#[derive(Debug, Clone)]
+struct SuspendForbiddenTrap {
+    kind: String,
+}
+
+impl fmt::Display for SuspendForbiddenTrap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "suspend `{}` is forbidden during tool, seam, or middleware execution",
+            self.kind
+        )
+    }
+}
+
+impl HostError for SuspendForbiddenTrap {}
+
 /// Shared engine state reachable from host callbacks across all loaded plugin stores.
 struct EngineShared {
     host: Rc<RefCell<dyn Host>>,
@@ -233,6 +255,7 @@ struct PluginStoreData {
     response_buf: Vec<u8>,
     pending_suspend: Option<(String, Variant)>,
     no_writes: bool,
+    disallow_suspend: bool,
     loading: bool,
     /// Staging app-state used during `instantiate_plugin` so a failed reload never corrupts live state.
     staged_app: Option<AppState>,
@@ -887,6 +910,54 @@ impl WasmEngine {
         })
     }
 
+    // ---- Stage 4 discovery helpers ------------------------------------------------------------
+
+    /// Returns all loaded plugins that declare middleware for `stage`.
+    pub fn middleware_participants(&self, stage: &str) -> Vec<MiddlewareParticipant> {
+        let guard = self.runtime.borrow();
+        let Some(rt) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (id, p) in &rt.plugins {
+            if p.manifest.middleware.iter().any(|m| m == stage) {
+                out.push(MiddlewareParticipant {
+                    plugin_id: id.clone(),
+                    generation: p.generation,
+                    priority: p.manifest.middleware_priority,
+                });
+            }
+        }
+        out
+    }
+
+    /// Returns all `(plugin_id, generation, ManifestSeam)` providers registered for `seam`
+    /// (or all seams when `seam` is empty).
+    pub fn seam_providers(&self, seam: &str) -> Vec<(String, u64, ManifestSeam)> {
+        let guard = self.runtime.borrow();
+        let Some(rt) = guard.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (id, p) in &rt.plugins {
+            for s in &p.manifest.seams {
+                if seam.is_empty() || s.seam == seam {
+                    out.push((id.clone(), p.generation, s.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns declared toolsets of loaded plugin `id`.
+    pub fn toolsets_of(&self, id: &str) -> Vec<ManifestToolset> {
+        self.runtime
+            .borrow()
+            .as_ref()
+            .and_then(|rt| rt.plugins.get(id).map(|p| p.manifest.toolsets.clone()))
+            .unwrap_or_default()
+    }
+
     // ---- Execution ----------------------------------------------------------------------------
 
     pub fn run_command(&self, plugin_id: &str, name: &str, ctx: &VariantMap) -> CallResult {
@@ -898,6 +969,7 @@ impl WasmEngine {
                 action: String::new(),
                 params: variant_map_to_json(ctx),
             },
+            false,
             false,
             false,
             None,
@@ -915,6 +987,7 @@ impl WasmEngine {
             },
             false,
             true,
+            false,
             None,
         )
     }
@@ -930,6 +1003,7 @@ impl WasmEngine {
             },
             false,
             false,
+            false,
             None,
         )
     }
@@ -943,6 +1017,7 @@ impl WasmEngine {
                 action: String::new(),
                 params: variant_map_to_json(payload),
             },
+            false,
             false,
             false,
             None,
@@ -966,6 +1041,7 @@ impl WasmEngine {
             },
             true,
             false,
+            true,
             Some(fuel.unwrap_or(DEFAULT_MACRO_FUEL)),
         )
     }
@@ -987,7 +1063,116 @@ impl WasmEngine {
             },
             true,
             false,
+            true,
             Some(fuel.unwrap_or(DEFAULT_MACRO_FUEL)),
+        )
+    }
+
+    /// Invokes a declared agent tool (`kind: "tool"`, `action: toolset_id`, `name: tool_name`).
+    ///
+    /// Enforces:
+    /// - toolset & tool presence in `manifest.toolsets`
+    /// - `no_writes = !tool.mutates || input.scope.read_only || !has_permission("write")`
+    /// - suspends (`ask`/`choose`/`form`/`ai`) strictly forbidden.
+    pub fn run_tool(
+        &self,
+        plugin_id: &str,
+        toolset_id: &str,
+        tool_name: &str,
+        input: &ToolCallInput,
+    ) -> CallResult {
+        let no_writes = {
+            let guard = self.runtime.borrow();
+            let Some(rt) = guard.as_ref() else {
+                return failed(Status::Error, NOT_STARTED);
+            };
+            let Some(plugin) = rt.plugins.get(plugin_id) else {
+                return failed(Status::NotFound, format!("no plugin {plugin_id}"));
+            };
+            let Some(tool) = plugin
+                .manifest
+                .toolsets
+                .iter()
+                .find(|ts| ts.id == toolset_id)
+                .and_then(|ts| ts.tools.iter().find(|t| t.name == tool_name))
+            else {
+                return failed(
+                    Status::NotFound,
+                    format!("no tool {plugin_id}/{toolset_id}:{tool_name}"),
+                );
+            };
+            let has_write = plugin.permissions.iter().any(|p| p == "write");
+            !tool.mutates || input.scope.read_only || !has_write
+        };
+
+        let params = match serde_json::to_value(input) {
+            Ok(v) => v,
+            Err(e) => return failed(Status::Error, format!("serialization failed: {e}")),
+        };
+        self.invoke(
+            plugin_id,
+            CallRequest {
+                kind: "tool".into(),
+                name: tool_name.into(),
+                action: toolset_id.into(),
+                params,
+            },
+            no_writes,
+            false,
+            true,
+            None,
+        )
+    }
+
+    /// Invokes a declared capability seam (`kind: "seam"`, `action: seam`, `name: key`).
+    ///
+    /// Always runs with `no_writes = true` (pure in-memory transform; host performs all vault
+    /// writes through the vault jail), suspends forbidden, and `DEFAULT_SEAM_FUEL`.
+    pub fn run_seam(
+        &self,
+        plugin_id: &str,
+        seam: &str,
+        key: &str,
+        params: JsonValue,
+        fuel: Option<u64>,
+    ) -> CallResult {
+        self.invoke(
+            plugin_id,
+            CallRequest {
+                kind: "seam".into(),
+                name: key.into(),
+                action: seam.into(),
+                params,
+            },
+            true,
+            false,
+            true,
+            Some(fuel.unwrap_or(DEFAULT_SEAM_FUEL)),
+        )
+    }
+
+    /// Invokes a declared waterfall middleware stage (`kind: "middleware"`, `name: stage`).
+    ///
+    /// Always runs with `no_writes = true`, suspends forbidden, and `DEFAULT_MIDDLEWARE_FUEL`.
+    pub fn run_middleware(
+        &self,
+        plugin_id: &str,
+        stage: &str,
+        params: JsonValue,
+        fuel: Option<u64>,
+    ) -> CallResult {
+        self.invoke(
+            plugin_id,
+            CallRequest {
+                kind: "middleware".into(),
+                name: stage.into(),
+                action: String::new(),
+                params,
+            },
+            true,
+            false,
+            true,
+            Some(fuel.unwrap_or(DEFAULT_MIDDLEWARE_FUEL)),
         )
     }
 
@@ -1139,6 +1324,7 @@ impl WasmEngine {
         req: CallRequest,
         no_writes: bool,
         expect_view_tree: bool,
+        disallow_suspend: bool,
         fuel_override: Option<u64>,
     ) -> CallResult {
         let mut guard = self.runtime.borrow_mut();
@@ -1170,13 +1356,26 @@ impl WasmEngine {
             "hook" => plugin.manifest.hooks.iter().any(|h| h == &req.name),
             "macro" => plugin.manifest.macros.iter().any(|m| m.name == req.name),
             "variable" => plugin.manifest.variables.iter().any(|v| v.name == req.name),
+            "tool" => plugin
+                .manifest
+                .toolsets
+                .iter()
+                .find(|ts| ts.id == req.action)
+                .is_some_and(|ts| ts.tools.iter().any(|t| t.name == req.name)),
+            "seam" => plugin
+                .manifest
+                .seams
+                .iter()
+                .any(|s| s.seam == req.action && s.key == req.name),
+            "middleware" => plugin.manifest.middleware.iter().any(|m| m == &req.name),
             _ => false,
         };
         if !found {
-            let what = if req.kind == "action" {
-                format!("no action {} in view {plugin_id}/{}", req.action, req.name)
-            } else {
-                format!("no {} {plugin_id}/{}", req.kind, req.name)
+            let what = match req.kind.as_str() {
+                "action" => format!("no action {} in view {plugin_id}/{}", req.action, req.name),
+                "tool" => format!("no tool {plugin_id}/{}:{}", req.action, req.name),
+                "seam" => format!("no seam {plugin_id}/{}:{}", req.action, req.name),
+                _ => format!("no {} {plugin_id}/{}", req.kind, req.name),
             };
             return failed(Status::NotFound, what);
         }
@@ -1195,6 +1394,7 @@ impl WasmEngine {
             return failed(Status::Error, format!("fuel setup failed: {e}"));
         }
         plugin.store.data_mut().no_writes = no_writes;
+        plugin.store.data_mut().disallow_suspend = disallow_suspend;
         plugin.store.data_mut().pending_suspend = None;
         plugin.store.data_mut().response_buf.clear();
         plugin.store.data_mut().limits.memory_limit_hit = false;
@@ -1211,6 +1411,7 @@ impl WasmEngine {
             Err(err_result) => {
                 plugin.poisoned = true;
                 plugin.store.data_mut().no_writes = false;
+                plugin.store.data_mut().disallow_suspend = false;
                 rt.running = false;
                 return err_result;
             }
@@ -1221,6 +1422,7 @@ impl WasmEngine {
             .call_fn
             .call_resumable(&mut plugin.store, (ptr, req_len));
         plugin.store.data_mut().no_writes = false;
+        plugin.store.data_mut().disallow_suspend = false;
         rt.running = false;
 
         rt.finish_resumable(
@@ -1293,6 +1495,7 @@ impl ActiveRuntime {
             response_buf: Vec::new(),
             pending_suspend: None,
             no_writes: false,
+            disallow_suspend: false,
             loading: true,
             staged_app: Some(AppState::default()),
         };
@@ -1665,6 +1868,7 @@ impl ActiveRuntime {
                         call: call_id,
                     }
                 } else {
+                    plugin.poisoned = true;
                     free_req(plugin);
                     let err_msg = handle.host_error().to_string();
                     CallResult {
@@ -1837,6 +2041,11 @@ fn define_host_imports(linker: &mut Linker<PluginStoreData>) -> Result<(), Wasmi
             };
 
             let data = caller.data_mut();
+            if data.disallow_suspend && matches!(op, "ask" | "choose" | "form" | "ai") {
+                return Err(WasmiError::host(SuspendForbiddenTrap {
+                    kind: op.to_string(),
+                }));
+            }
             let shared = data.shared.clone();
             let mut data_cache = shared.data_cache.borrow_mut();
             let mut reads = shared.reads.borrow_mut();
@@ -1884,6 +2093,9 @@ fn define_host_imports(linker: &mut Linker<PluginStoreData>) -> Result<(), Wasmi
                 }
                 HostOutcome::Err(msg) => Ok(store_err(data, &msg)),
                 HostOutcome::Suspend { kind, question } => {
+                    if data.disallow_suspend {
+                        return Err(WasmiError::host(SuspendForbiddenTrap { kind }));
+                    }
                     data.pending_suspend = Some((kind.clone(), question));
                     Err(WasmiError::host(SuspendTrap { kind }))
                 }

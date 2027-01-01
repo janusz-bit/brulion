@@ -489,6 +489,21 @@ pub(crate) fn host_chat_read<R: Runtime>(
     ))
 }
 
+fn read_thread_plugin_overrides<R: Runtime>(
+    app: &AppHandle<R>,
+    thread_id: &str,
+) -> (
+    Option<String>,
+    std::collections::BTreeMap<String, bool>,
+    Option<bool>,
+) {
+    load_saved_threads(app)
+        .into_iter()
+        .find(|t| t.id == thread_id)
+        .map(|t| (t.preset_id, t.switched_tools, t.notes_access))
+        .unwrap_or_default()
+}
+
 pub(super) fn spawn_builtin_ai_turn<R: Runtime>(
     app: AppHandle<R>,
     thread_id: String,
@@ -499,6 +514,8 @@ pub(super) fn spawn_builtin_ai_turn<R: Runtime>(
     wake_parent: Option<String>,
 ) {
     tauri::async_runtime::spawn(async move {
+        let (thread_preset_id, thread_switched_tools, thread_notes_access) =
+            read_thread_plugin_overrides(&app, &thread_id);
         let result = ai_send_message_stream(
             app.clone(),
             AiStreamSendArgs {
@@ -509,6 +526,9 @@ pub(super) fn spawn_builtin_ai_turn<R: Runtime>(
                 mode: Some(mode.clone()),
                 enable_tools: true,
                 model_override: model_override.clone(),
+                preset_id: thread_preset_id,
+                switched_tools: thread_switched_tools,
+                notes_access: thread_notes_access,
             },
             model_override.clone(),
         )
@@ -559,6 +579,7 @@ pub(super) fn spawn_builtin_ai_turn<R: Runtime>(
                         "proposedChanges": (!final_dto.proposed_changes.is_empty()).then_some(final_dto.proposed_changes),
                         "question": final_dto.question,
                         "drawings": (!final_dto.drawings.is_empty()).then_some(final_dto.drawings),
+                        "pluginEvents": (!final_dto.plugin_events.is_empty()).then_some(final_dto.plugin_events),
                     }),
                 );
                 summary

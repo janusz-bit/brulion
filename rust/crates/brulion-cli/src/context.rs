@@ -322,6 +322,12 @@ pub struct Context {
     pub globals: Globals,
     /// The MCP server: the notebook stays open and watched.
     pub serving: bool,
+    /// True when serving over remote MCP HTTP (refuses host-local device writes and `--app`).
+    pub remote_mcp: bool,
+    /// Ephemeral Layer 4 preset override for the active MCP session (`brulion-cli mcp --preset`).
+    pub mcp_session_preset: Option<String>,
+    /// Ephemeral Layer 4 toolset overrides for the active MCP session (`brulion-cli mcp --toolset`).
+    pub mcp_session_toolsets: std::collections::BTreeMap<String, bool>,
     pub program: String,
     /// Standard input had bytes that were not valid UTF-8 (they were replaced).
     pub stdin_invalid_utf8: bool,
@@ -343,6 +349,7 @@ impl fmt::Debug for Context {
         f.debug_struct("Context")
             .field("globals", &self.globals)
             .field("serving", &self.serving)
+            .field("remote_mcp", &self.remote_mcp)
             .field("program", &self.program)
             .field("root", &self.root)
             .field("source", &self.source)
@@ -363,6 +370,9 @@ impl Context {
         Context {
             globals: Globals::default(),
             serving: false,
+            remote_mcp: false,
+            mcp_session_preset: None,
+            mcp_session_toolsets: std::collections::BTreeMap::new(),
             program: "brulion-cli".to_owned(),
             stdin_invalid_utf8: false,
             settings: None,
@@ -394,6 +404,9 @@ impl Context {
         Context {
             globals,
             serving: self.serving,
+            remote_mcp: self.remote_mcp,
+            mcp_session_preset: self.mcp_session_preset.clone(),
+            mcp_session_toolsets: self.mcp_session_toolsets.clone(),
             program: self.program.clone(),
             stdin_invalid_utf8: false,
             settings: self.settings.as_ref().map(Rc::clone),

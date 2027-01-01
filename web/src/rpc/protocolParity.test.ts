@@ -1781,6 +1781,66 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
       expect(typeof res.dismissed).toBe('number');
     },
   },
+  'plugins.profile.get': {
+    params: {},
+    validate: (res) => {
+      expect(res.layers).toHaveLength(4);
+      expect(Array.isArray(res.effectivePlugins)).toBe(true);
+      expect(Array.isArray(res.effectiveToolsets)).toBe(true);
+      expect(Array.isArray(res.presets)).toBe(true);
+    },
+  },
+  'plugins.profile.setDeviceOverride': {
+    params: { plugins: { nawyki: false } },
+    validate: (res) => {
+      expect(res.layers).toHaveLength(4);
+      const nawyki = res.effectivePlugins.find((p) => p.id === 'nawyki');
+      expect(nawyki?.enabled).toBe(false);
+    },
+  },
+  'plugins.toolsets.set': {
+    params: { scope: 'global', toolsetKey: 'silownia:workouts', enabled: false },
+    validate: (res) => {
+      expect(res.profile.layers).toHaveLength(4);
+      const workouts = res.profile.effectiveToolsets.find((ts) => ts.key === 'silownia:workouts');
+      expect(workouts?.enabled).toBe(false);
+    },
+  },
+  'agents.presets.list': {
+    params: {},
+    validate: (res) => {
+      expect(Array.isArray(res.presets)).toBe(true);
+      expect(res.presets.some((p) => p.id === 'notes-writer')).toBe(true);
+    },
+  },
+  'agents.presets.save': {
+    params: {
+      scope: 'device',
+      preset: {
+        id: 'custom-parity',
+        label: 'Custom parity',
+        description: 'Parity test preset.',
+        mode: 'notes',
+        notesAccess: true,
+      },
+    },
+    validate: (res) => {
+      expect(res.presets.some((p) => p.id === 'custom-parity')).toBe(true);
+    },
+  },
+  'agents.presets.delete': {
+    params: { id: 'custom-parity', scope: 'device' },
+    prepare: async (client) => {
+      await client.call('agents.presets.save', {
+        scope: 'device',
+        preset: { id: 'custom-parity', label: 'Custom parity' },
+      });
+      return { id: 'custom-parity', scope: 'device' };
+    },
+    validate: (res) => {
+      expect(res.presets.some((p) => p.id === 'custom-parity')).toBe(false);
+    },
+  },
 };
 
 const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
@@ -1807,17 +1867,17 @@ const DESTINATION_TEST_IDS: Record<DestinationKind, string> = {
   webViewer: 'web-viewer-view',
 };
 
-describe('RPC protocol parity (237/237) & DestinationKind render contract', () => {
+describe('RPC protocol parity (243/243) & DestinationKind render contract', () => {
   // `RpcMethods` and `RPC_METHOD_NAMES` are generated from Rust's typed method table
   // (protocol.generated.ts), and the matrix's mapped type makes tsc demand an entry per method.
   it('covers every RPC method of the generated table', () => {
     const matrixMethods = Object.keys(RPC_CONTRACT_MATRIX).sort();
 
-    expect(RPC_METHOD_NAMES).toHaveLength(237);
+    expect(RPC_METHOD_NAMES).toHaveLength(243);
     expect(matrixMethods).toEqual([...RPC_METHOD_NAMES].sort());
   });
 
-  it('handles every single one of the 237 RPC methods in createMockTransport() with well-shaped results', async () => {
+  it('handles every single one of the 243 RPC methods in createMockTransport() with well-shaped results', async () => {
     const methods = Object.keys(RPC_CONTRACT_MATRIX) as RpcMethodName[];
 
     for (const method of methods) {

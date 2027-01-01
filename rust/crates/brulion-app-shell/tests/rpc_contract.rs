@@ -104,8 +104,8 @@ fn new_seeded_shell() -> (AppShell, MemFs, Arc<FixedClock>) {
 }
 
 #[test]
-fn rpc_method_catalog_has_all_237_methods() {
-    assert_eq!(RPC_METHODS.len(), 237);
+fn rpc_method_catalog_has_all_243_methods() {
+    assert_eq!(RPC_METHODS.len(), 243);
     let unique: std::collections::BTreeSet<&str> = RPC_METHODS.iter().copied().collect();
     assert_eq!(unique.len(), RPC_METHODS.len(), "a method is listed twice");
     assert!(RPC_METHODS.contains(&"spell.checkBatch"));
@@ -122,6 +122,12 @@ fn rpc_method_catalog_has_all_237_methods() {
     assert!(RPC_METHODS.contains(&"runtime.inspect"));
     assert!(RPC_METHODS.contains(&"plugin.docs.list"));
     assert!(RPC_METHODS.contains(&"plugin.docs.read"));
+    assert!(RPC_METHODS.contains(&"plugins.profile.get"));
+    assert!(RPC_METHODS.contains(&"plugins.profile.setDeviceOverride"));
+    assert!(RPC_METHODS.contains(&"plugins.toolsets.set"));
+    assert!(RPC_METHODS.contains(&"agents.presets.list"));
+    assert!(RPC_METHODS.contains(&"agents.presets.save"));
+    assert!(RPC_METHODS.contains(&"agents.presets.delete"));
 }
 
 /// Calls every method of the typed table (`brulion_app_shell::visit_rpc_methods`) on a seeded
@@ -1199,6 +1205,7 @@ fn runtime_inspect_and_plugin_docs_respect_lock_and_polish_utf8() {
         toolset_ids: Vec::new(),
         seam_keys: Vec::new(),
         middleware: Vec::new(),
+        ..RuntimePluginInspectDto::default()
     });
     shell.set_host_extension_overlay(Some(overlay));
 

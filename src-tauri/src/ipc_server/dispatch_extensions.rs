@@ -472,8 +472,125 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
                     "plugins".to_owned(),
                     serde_json::Value::Array(by_id.into_values().collect()),
                 );
+                if !live.seams.is_empty()
+                    && let Ok(seams_val) = serde_json::to_value(&live.seams)
+                {
+                    let mut merged_seams = obj
+                        .get("seams")
+                        .and_then(serde_json::Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    if let Some(arr) = seams_val.as_array() {
+                        for item in arr {
+                            let exists = merged_seams.iter().any(|e| {
+                                e.get("pluginId") == item.get("pluginId")
+                                    && e.get("seam") == item.get("seam")
+                                    && e.get("key") == item.get("key")
+                            });
+                            if !exists {
+                                merged_seams.push(item.clone());
+                            }
+                        }
+                    }
+                    obj.insert("seams".to_owned(), serde_json::Value::Array(merged_seams));
+                }
+                if !live.middleware_chains.is_empty()
+                    && let Ok(mw_val) = serde_json::to_value(&live.middleware_chains)
+                {
+                    let mut merged_mw = obj
+                        .get("middlewareChains")
+                        .and_then(serde_json::Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    if let Some(arr) = mw_val.as_array() {
+                        for item in arr {
+                            let exists = merged_mw.iter().any(|e| {
+                                e.get("pluginId") == item.get("pluginId")
+                                    && e.get("stage") == item.get("stage")
+                            });
+                            if !exists {
+                                merged_mw.push(item.clone());
+                            }
+                        }
+                    }
+                    obj.insert(
+                        "middlewareChains".to_owned(),
+                        serde_json::Value::Array(merged_mw),
+                    );
+                }
             }
             Ok(out)
+        }
+
+        "pluginsProfileGet" => dispatch_backend_rpc(app, "plugins.profile.get", params.clone())
+            .map_err(MethodFailure::from),
+
+        "pluginsToolsetSet" => {
+            let scope = params
+                .get("scope")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginsToolsetSet requires non-empty `scope`",
+                    )
+                    .with_details(serde_json::json!({ "param": "scope" }))
+                })?;
+            let toolset_key = params
+                .get("toolsetKey")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginsToolsetSet requires non-empty `toolsetKey`",
+                    )
+                    .with_details(serde_json::json!({ "param": "toolsetKey" }))
+                })?;
+            let enabled = match params.get("enabled") {
+                None | Some(serde_json::Value::Null) => serde_json::Value::Null,
+                Some(serde_json::Value::Bool(b)) => serde_json::Value::Bool(*b),
+                Some(_) => {
+                    return Err(MethodFailure::new(
+                        control_error::BAD_PARAMS,
+                        "pluginsToolsetSet `enabled` must be boolean or null",
+                    )
+                    .with_details(serde_json::json!({ "param": "enabled" })));
+                }
+            };
+            let mut rpc_params = serde_json::json!({
+                "scope": scope,
+                "toolsetKey": toolset_key,
+                "enabled": enabled,
+            });
+            if let Some(scope_id) = params
+                .get("scopeId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                rpc_params["scopeId"] = serde_json::Value::String(scope_id.to_owned());
+            }
+            let out = dispatch_backend_rpc(app, "plugins.toolsets.set", rpc_params)
+                .map_err(MethodFailure::from)?;
+            shared.record_event(
+                "extensions",
+                serde_json::json!({
+                    "action": "toolset",
+                    "scope": scope,
+                    "toolsetKey": toolset_key,
+                    "enabled": enabled,
+                }),
+            );
+            Ok(out)
+        }
+
+        "agentsPresetsList" => {
+            dispatch_backend_rpc(app, "agents.presets.list", serde_json::json!({}))
+                .map_err(MethodFailure::from)
         }
 
         "pluginDocsList" => {
@@ -552,5 +669,137 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
             control_error::UNKNOWN_METHOD,
             format!("Unknown IPC extension method `{other}`"),
         )),
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        all(unix, not(any(target_os = "android", target_os = "ios"))),
+        windows,
+        feature = "e2e"
+    )
+))]
+mod stage4_ipc_tests {
+    use std::sync::Mutex;
+
+    use brulion_ipc::protocol::control_error;
+    use brulion_ipc::{ControlServer, GrantScope, ServerAction};
+    use serde_json::json;
+    use tauri::Manager;
+
+    use crate::backend::AppBackend;
+    use crate::ipc_server::bridge::Dispatched;
+    use crate::ipc_server::dispatch::dispatch_control_method;
+    use crate::ipc_server::runtime::IpcShared;
+
+    #[test]
+    fn ipc_grant_scope_isolation_and_app_lock_for_stage4_methods() {
+        // 1. GrantScope::Chat, Hook, and Share MUST be refused for all 3 Stage 4 IPC methods;
+        //    only GrantScope::Full is authorized by ControlServer.
+        let stage4_calls = [
+            ("pluginsProfileGet", json!({})),
+            (
+                "pluginsToolsetSet",
+                json!({ "scope": "global", "toolsetKey": "nawyki:tracker", "enabled": false }),
+            ),
+            ("agentsPresetsList", json!({})),
+        ];
+        for scope in [
+            GrantScope::Chat,
+            GrantScope::Hook,
+            GrantScope::Share,
+            GrantScope::Full,
+        ] {
+            let mut server = ControlServer::new();
+            server.set_has_handler(true);
+            server.set_open(false);
+            let token = server.add_grant("client", scope, [1, 2, 3, 4, 5, 6, 7, 8]);
+            let conn = 1u64;
+            server.accept(conn, 1000, 1000);
+            let hello = format!(
+                "{{\"id\":\"h\",\"method\":\"hello\",\"params\":{{\"token\":\"{token}\",\"client\":\"client\"}}}}\n"
+            );
+            server.receive(conn, hello.as_bytes());
+            let _ = server.take_actions();
+
+            for (idx, (method, params)) in stage4_calls.iter().enumerate() {
+                let req = json!({
+                    "id": format!("r{idx}"),
+                    "method": method,
+                    "params": params,
+                });
+                let line = format!("{req}\n");
+                server.receive(conn, line.as_bytes());
+                let actions = server.take_actions();
+                if scope == GrantScope::Full {
+                    assert!(
+                        actions
+                            .iter()
+                            .any(|a| matches!(a, ServerAction::Request { request, .. } if request.method == *method)),
+                        "GrantScope::Full must authorize {method}: {actions:?}"
+                    );
+                } else {
+                    let saw_unauth = actions.iter().any(|a| match a {
+                        ServerAction::Write { bytes, .. } => {
+                            let s = String::from_utf8_lossy(bytes);
+                            s.contains(control_error::UNAUTHORIZED)
+                        }
+                        _ => false,
+                    });
+                    assert!(
+                        saw_unauth,
+                        "GrantScope::{scope:?} must reject {method} as unauthorized: {actions:?}"
+                    );
+                }
+            }
+        }
+
+        // 2. Under App Lock, dispatch_control_method refuses all 3 Stage 4 IPC methods;
+        //    after unlock, all 3 succeed.
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("IpcStage4Vault");
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let app = tauri::test::mock_app();
+        let mut backend = AppBackend::with_state_path_and_default_vault(
+            Some(tmp.path().join("shell-state.json")),
+            Some(vault_dir),
+        );
+        backend
+            .dispatch(
+                "lock.configure",
+                json!({ "enabled": true, "passphrase": "ipc-stage4-pin", "autoLockMinutes": 15 }),
+            )
+            .unwrap();
+        backend.dispatch("lock.lock", json!({})).unwrap();
+        app.manage(Mutex::new(backend));
+        let shared = IpcShared::new("stage4-test".to_owned(), String::new(), true);
+
+        for (method, params) in &stage4_calls {
+            match dispatch_control_method(app.handle(), &shared, method, "test", params) {
+                Dispatched::Ready(Err(failure)) => {
+                    assert_eq!(
+                        failure.code, "locked",
+                        "{method} must return locked under App Lock, got {failure:?}"
+                    );
+                }
+                other => panic!("{method} must be refused under App Lock, got {other:?}"),
+            }
+        }
+
+        // Unlock and verify all 3 methods succeed.
+        app.state::<Mutex<AppBackend>>()
+            .lock()
+            .unwrap()
+            .dispatch("lock.unlock", json!({ "passphrase": "ipc-stage4-pin" }))
+            .unwrap();
+        for (method, params) in &stage4_calls {
+            match dispatch_control_method(app.handle(), &shared, method, "test", params) {
+                Dispatched::Ready(Ok(val)) => {
+                    assert!(val.is_object(), "{method} must return JSON object: {val}");
+                }
+                other => panic!("{method} failed after unlock: {other:?}"),
+            }
+        }
     }
 }

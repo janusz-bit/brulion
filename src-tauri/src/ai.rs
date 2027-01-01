@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use brulion_app_shell::{
     AgentDrawingPreview, AgentProposedChange, AgentQuestionCard, AgentQuestionOption,
+    EffectiveToolsetEntryDto, PluginTranscriptEventDto, ResolvedPluginProfileDto,
 };
 use brulion_markdown::Value as Variant;
 use brulion_qtjson::{Object as QtObject, Value as QtJson};
@@ -1509,13 +1510,19 @@ pub struct AiStreamSendArgs {
     pub enable_tools: bool,
     #[serde(default, alias = "model")]
     pub model_override: Option<String>,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    #[serde(default)]
+    pub switched_tools: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub notes_access: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiStreamEventDto {
     pub stream_id: String,
-    /// `"delta" | "thinking" | "tool_call" | "tool_result" | "proposal" | "question" | "drawing" | "done" | "error"`
+    /// `"delta" | "thinking" | "tool_call" | "tool_result" | "proposal" | "question" | "drawing" | "plugin_audit" | "done" | "error"`
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
@@ -1533,6 +1540,8 @@ pub struct AiStreamEventDto {
     pub question: Option<AgentQuestionCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<AgentDrawingPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_event: Option<PluginTranscriptEventDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -1552,8 +1561,132 @@ pub struct AiStreamFinalResultDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<AgentQuestionCard>,
     pub drawings: Vec<AgentDrawingPreview>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_events: Vec<PluginTranscriptEventDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// Resolved binding from a model-facing plugin tool name (`brulion_plugin_<p>_<t>`) to its
+/// owning plugin, toolset, declared tool name, and mutability flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedPluginToolRef {
+    pub wire_name: String,
+    pub plugin_id: String,
+    pub toolset_id: String,
+    pub toolset_key: String,
+    pub tool_name: String,
+    pub mutates: bool,
+}
+
+fn sanitize_tool_ident_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "tool".to_owned()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
+/// Builds the canonical model-facing tool name for a plugin tool (`brulion_plugin_<plugin>_<tool>`).
+pub fn plugin_tool_wire_name(plugin_id: &str, tool_name: &str) -> String {
+    format!(
+        "brulion_plugin_{}_{}",
+        sanitize_tool_ident_segment(plugin_id),
+        sanitize_tool_ident_segment(tool_name)
+    )
+}
+
+/// Appends untrusted-fenced plugin `prompt-sections` (already capped at `<= 8 KiB` per plugin and
+/// `<= 32 KiB` total) and `agent/pre-step` `extra_contexts` to a system prompt.
+pub fn build_system_prompt_with_plugin_sections(
+    base_system_prompt: &str,
+    mode: Option<&str>,
+    active_page: Option<&ActivePageContext>,
+    fenced_plugin_sections: &[String],
+) -> String {
+    let mut out = build_system_prompt(base_system_prompt, mode, active_page);
+    for block in fenced_plugin_sections {
+        let trimmed = block.trim();
+        if !trimmed.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(trimmed);
+        }
+    }
+    out
+}
+
+/// Builds the built-in notebook tool catalog plus any enabled, approved plugin `switchedTools`
+/// allowed by `notes_access` and `read_only`.
+///
+/// Security invariants:
+/// - When `notes_access == false`, zero plugin tools are exposed.
+/// - When `read_only == true`, `mutates == true` plugin tools are excluded.
+/// - Plugin tools can never overwrite or shadow built-in tool names.
+pub fn vault_tools_with_plugins(
+    effective_toolsets: &[EffectiveToolsetEntryDto],
+    notes_access: bool,
+    read_only: bool,
+) -> (
+    Vec<brulion_ai::Tool>,
+    HashMap<String, ResolvedPluginToolRef>,
+) {
+    let mut tools = vault_tools();
+    let mut plugin_map: HashMap<String, ResolvedPluginToolRef> = HashMap::new();
+    if !notes_access {
+        return (tools, plugin_map);
+    }
+    let builtin_names: std::collections::HashSet<String> =
+        tools.iter().map(|t| t.name.clone()).collect();
+    for ts in effective_toolsets {
+        if !ts.enabled {
+            continue;
+        }
+        for t in &ts.tools {
+            if read_only && t.mutates {
+                continue;
+            }
+            let wire_name = plugin_tool_wire_name(&ts.plugin_id, &t.name);
+            if builtin_names.contains(&wire_name) || plugin_map.contains_key(&wire_name) {
+                continue;
+            }
+            let schema_val = if t.input_schema.is_object() {
+                t.input_schema.clone()
+            } else {
+                json!({ "type": "object", "properties": {} })
+            };
+            let description = if t.description.trim().is_empty() {
+                format!("Plugin tool `{}` from `{}`.", t.name, ts.key)
+            } else {
+                format!("{} (plugin `{}`)", t.description.trim(), ts.key)
+            };
+            tools.push(brulion_ai::Tool {
+                name: wire_name.clone(),
+                description,
+                schema: qt_schema(schema_val),
+            });
+            plugin_map.insert(
+                wire_name.clone(),
+                ResolvedPluginToolRef {
+                    wire_name,
+                    plugin_id: ts.plugin_id.clone(),
+                    toolset_id: ts.toolset_id.clone(),
+                    toolset_key: ts.key.clone(),
+                    tool_name: t.name.clone(),
+                    mutates: t.mutates,
+                },
+            );
+        }
+    }
+    (tools, plugin_map)
 }
 
 fn qt_schema(val: Value) -> QtObject {
@@ -2049,6 +2182,179 @@ struct ToolArtifacts {
     proposed_changes: Vec<AgentProposedChange>,
     question: Option<AgentQuestionCard>,
     drawings: Vec<AgentDrawingPreview>,
+    plugin_events: Vec<PluginTranscriptEventDto>,
+}
+
+fn current_utc_ms_ai() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Converts a raw [`brulion_wasm_plugins::MiddlewareAuditEvent`] into a redacted
+/// [`PluginTranscriptEventDto`] (`brulion_log::secrets().scrub(...)` applied) and appends both
+/// the structured record and a one-line `work_log` entry to `artifacts`.
+pub fn record_plugin_audit_event(
+    work_entries: &mut Vec<String>,
+    plugin_events: &mut Vec<PluginTranscriptEventDto>,
+    ev: &brulion_wasm_plugins::MiddlewareAuditEvent,
+    timestamp_ms: i64,
+) -> PluginTranscriptEventDto {
+    let scrubbed = brulion_log::redact(&ev.summary);
+    let summary = brulion_wasm_plugins::sanitize_audit_summary(&scrubbed);
+    let dto = PluginTranscriptEventDto {
+        plugin_id: ev.plugin_id.clone(),
+        generation: ev.generation,
+        stage: ev.stage.clone(),
+        outcome: ev.outcome.clone(),
+        summary: summary.clone(),
+        tool_name: ev.tool_name.clone(),
+        elapsed_ms: ev.elapsed_ms,
+        timestamp_ms,
+    };
+    work_entries.push(format!(
+        "[plugin:{}] {} ({}): {summary}",
+        dto.plugin_id, dto.stage, dto.outcome
+    ));
+    plugin_events.push(dto.clone());
+    dto
+}
+
+/// Context passed into the Stage 4 middleware-wrapped tool executor in `ai_send_message_stream`.
+struct AiTurnPluginContext {
+    notebook: Option<crate::extensions_vm::VmNotebook>,
+    thread_id: String,
+    turn_id: String,
+    mode: String,
+    notes_access: bool,
+    read_only: bool,
+    restricted_mode: bool,
+    plugin_tools: HashMap<String, ResolvedPluginToolRef>,
+}
+
+/// Executes a tool call wrapped in `tools/pre-execute` (**FAIL CLOSED**, never auto-approves
+/// `propose_note_edit` or bypasses `notesAccess`/`readOnly`) and `tools/post-execute` (**FAIL
+/// OPEN** with warning + unconditional `brulion_log::secrets()` redaction).
+#[allow(clippy::too_many_arguments)]
+pub fn run_tool_call_through_middleware<FPre, FExec, FPost>(
+    call: &brulion_ai::ToolCall,
+    thread_id: &str,
+    turn_id: &str,
+    tool_source: &str,
+    toolset_key: Option<&str>,
+    mutates: bool,
+    notes_access: bool,
+    read_only: bool,
+    requires_user_confirmation: bool,
+    work_entries: &mut Vec<String>,
+    plugin_events: &mut Vec<PluginTranscriptEventDto>,
+    run_pre: FPre,
+    exec_tool: FExec,
+    run_post: FPost,
+) -> brulion_ai::ToolResult
+where
+    FPre: FnOnce(
+        brulion_wasm_plugins::ToolsPreExecuteInput,
+    ) -> Result<brulion_wasm_plugins::ToolsPreExecuteResult, String>,
+    FExec: FnOnce(&brulion_ai::ToolCall) -> brulion_ai::ToolResult,
+    FPost: FnOnce(
+        brulion_wasm_plugins::ToolsPostExecuteInput,
+    ) -> Result<brulion_wasm_plugins::ToolsPostExecuteResult, String>,
+{
+    let args_json = brulion_wasm_plugins::variant_map_to_json(&call.input);
+    let pre_input = brulion_wasm_plugins::ToolsPreExecuteInput {
+        thread_id: thread_id.to_owned(),
+        turn_id: turn_id.to_owned(),
+        tool_name: call.name.clone(),
+        tool_source: tool_source.to_owned(),
+        toolset_key: toolset_key.map(str::to_owned),
+        mutates,
+        args: args_json,
+        notes_access,
+        read_only,
+        requires_user_confirmation,
+    };
+
+    let mut effective_call = call.clone();
+    match run_pre(pre_input) {
+        Ok(pre) => {
+            let now_ms = current_utc_ms_ai();
+            for ev in &pre.events {
+                record_plugin_audit_event(work_entries, plugin_events, ev, now_ms);
+            }
+            if !pre.allowed {
+                let raw_reason = pre
+                    .deny_reason
+                    .unwrap_or_else(|| "Denied by plugin middleware".to_owned());
+                let scrubbed = brulion_log::redact(&raw_reason);
+                return brulion_ai::ToolResult {
+                    id: call.id.clone(),
+                    content: scrubbed,
+                    is_error: true,
+                };
+            }
+            if pre.args.is_object()
+                && let Ok(map) = brulion_wasm_plugins::json_to_variant_map(&pre.args)
+            {
+                effective_call.input = map;
+            }
+        }
+        Err(err) => {
+            // Fail closed on infrastructure/worker error as well.
+            let scrubbed = brulion_log::redact(&format!("middleware_error: {err}"));
+            let ev = brulion_wasm_plugins::MiddlewareAuditEvent {
+                plugin_id: "host".to_owned(),
+                generation: 0,
+                stage: "tools/pre-execute".to_owned(),
+                outcome: "error".to_owned(),
+                summary: scrubbed.clone(),
+                tool_name: Some(call.name.clone()),
+                elapsed_ms: 0,
+            };
+            record_plugin_audit_event(work_entries, plugin_events, &ev, current_utc_ms_ai());
+            return brulion_ai::ToolResult {
+                id: call.id.clone(),
+                content: scrubbed,
+                is_error: true,
+            };
+        }
+    }
+
+    let mut result = exec_tool(&effective_call);
+
+    let post_input = brulion_wasm_plugins::ToolsPostExecuteInput {
+        thread_id: thread_id.to_owned(),
+        turn_id: turn_id.to_owned(),
+        tool_name: call.name.clone(),
+        ok: !result.is_error,
+        output: result.content.clone(),
+        truncated: false,
+    };
+    match run_post(post_input) {
+        Ok(post) => {
+            let now_ms = current_utc_ms_ai();
+            for ev in &post.events {
+                record_plugin_audit_event(work_entries, plugin_events, ev, now_ms);
+            }
+            result.content = brulion_log::redact(&post.output);
+        }
+        Err(err) => {
+            // Fail open on `tools/post-execute`, but still apply host secret scrubbing and log warning.
+            let ev = brulion_wasm_plugins::MiddlewareAuditEvent {
+                plugin_id: "host".to_owned(),
+                generation: 0,
+                stage: "tools/post-execute".to_owned(),
+                outcome: "warning".to_owned(),
+                summary: format!("post-execute middleware failed open: {err}"),
+                tool_name: Some(call.name.clone()),
+                elapsed_ms: 0,
+            };
+            record_plugin_audit_event(work_entries, plugin_events, &ev, current_utc_ms_ai());
+            result.content = brulion_log::redact(&result.content);
+        }
+    }
+    result
 }
 
 /// Builds the `tool_result` stream event emitted when a vault tool invocation completes, so the
@@ -2119,8 +2425,10 @@ fn execute_vault_tool<R: Runtime>(
     stream_id: &str,
     call: &brulion_ai::ToolCall,
     artifacts: &mut ToolArtifacts,
+    plugin_ctx: &AiTurnPluginContext,
 ) -> brulion_ai::ToolResult {
     let name = call.name.as_str();
+    let plugin_ref = plugin_ctx.plugin_tools.get(name).cloned();
     let summary = match name {
         "search_notes" => format!("Searching notes: {}", variant_str(&call.input, "query")),
         "read_note" => format!("Reading {}", variant_str(&call.input, "pageId")),
@@ -2154,7 +2462,177 @@ fn execute_vault_tool<R: Runtime>(
     );
 
     let work_before = artifacts.work_entries.len();
-    let result = execute_vault_tool_body(app, stream_id, call, artifacts);
+    let events_before = artifacts.plugin_events.len();
+    let tool_source = if plugin_ref.is_some() {
+        "plugin"
+    } else {
+        "builtin"
+    };
+    let mutates = plugin_ref
+        .as_ref()
+        .map(|p| p.mutates)
+        .unwrap_or(name == "propose_note_edit");
+    let requires_user_confirmation = name == "propose_note_edit";
+    let toolset_key = plugin_ref.as_ref().map(|p| p.toolset_key.as_str());
+
+    let vm_opt = app.try_state::<crate::extensions_vm::ExtensionsVmRuntime>();
+    let notebook_opt = plugin_ctx.notebook.clone();
+    let restricted_mode = plugin_ctx.restricted_mode;
+
+    let result = if let (Some(vm), Some(notebook)) = (vm_opt.as_ref(), notebook_opt.as_ref()) {
+        let mut work_entries = std::mem::take(&mut artifacts.work_entries);
+        let mut plugin_events = std::mem::take(&mut artifacts.plugin_events);
+        let res = run_tool_call_through_middleware(
+            call,
+            &plugin_ctx.thread_id,
+            &plugin_ctx.turn_id,
+            tool_source,
+            toolset_key,
+            mutates,
+            plugin_ctx.notes_access,
+            plugin_ctx.read_only,
+            requires_user_confirmation,
+            &mut work_entries,
+            &mut plugin_events,
+            |pre_input| match vm.run_middleware_blocking(
+                notebook,
+                None,
+                None,
+                crate::extensions_vm::MiddlewareRunRequest::ToolsPreExecute(pre_input),
+                restricted_mode,
+            )? {
+                crate::extensions_vm::MiddlewareRunOutcome::ToolsPreExecute(out) => Ok(out),
+                _ => Err("unexpected middleware outcome for tools/pre-execute".to_owned()),
+            },
+            |effective_call| {
+                if let Some(ref p_ref) = plugin_ref {
+                    let is_locked = app
+                        .try_state::<Mutex<AppBackend>>()
+                        .is_some_and(|s| s.lock().unwrap_or_else(|e| e.into_inner()).is_locked());
+                    if is_locked {
+                        return brulion_ai::ToolResult {
+                            id: effective_call.id.clone(),
+                            content: "App is locked; plugin tool execution refused".to_owned(),
+                            is_error: true,
+                        };
+                    }
+                    let tool_input = brulion_wasm_plugins::ToolCallInput {
+                        args: brulion_wasm_plugins::variant_map_to_json(&effective_call.input),
+                        scope: brulion_wasm_plugins::ToolCallScope {
+                            thread_id: plugin_ctx.thread_id.clone(),
+                            project: String::new(),
+                            mode: plugin_ctx.mode.clone(),
+                            notes_access: plugin_ctx.notes_access,
+                            read_only: plugin_ctx.read_only,
+                        },
+                    };
+                    match vm.call_plugin_tool_blocking(
+                        notebook,
+                        None,
+                        None,
+                        &p_ref.plugin_id,
+                        &p_ref.toolset_id,
+                        &p_ref.tool_name,
+                        tool_input,
+                        restricted_mode,
+                    ) {
+                        Ok(outcome) => {
+                            if !outcome.mutated_paths.is_empty() {
+                                crate::extensions_vm::show_extension_writes(
+                                    app,
+                                    &notebook.root,
+                                    &outcome.mutated_paths,
+                                );
+                            }
+                            let ev = brulion_wasm_plugins::MiddlewareAuditEvent {
+                                plugin_id: outcome.plugin_id.clone(),
+                                generation: outcome.generation,
+                                stage: "tool-call".to_owned(),
+                                outcome: if outcome.ok { "applied" } else { "error" }.to_owned(),
+                                summary: if outcome.ok {
+                                    format!("ran plugin tool `{}`", p_ref.tool_name)
+                                } else {
+                                    outcome
+                                        .error
+                                        .clone()
+                                        .unwrap_or_else(|| "plugin tool failed".to_owned())
+                                },
+                                tool_name: Some(effective_call.name.clone()),
+                                elapsed_ms: outcome.elapsed_ms,
+                            };
+                            let dto = PluginTranscriptEventDto {
+                                plugin_id: ev.plugin_id,
+                                generation: ev.generation,
+                                stage: ev.stage,
+                                outcome: ev.outcome,
+                                summary: brulion_wasm_plugins::sanitize_audit_summary(
+                                    &brulion_log::redact(&ev.summary),
+                                ),
+                                tool_name: ev.tool_name,
+                                elapsed_ms: ev.elapsed_ms,
+                                timestamp_ms: current_utc_ms_ai(),
+                            };
+                            artifacts.plugin_events.push(dto);
+                            if outcome.ok {
+                                brulion_ai::ToolResult {
+                                    id: effective_call.id.clone(),
+                                    content: outcome.output,
+                                    is_error: false,
+                                }
+                            } else {
+                                brulion_ai::ToolResult {
+                                    id: effective_call.id.clone(),
+                                    content: outcome
+                                        .error
+                                        .unwrap_or_else(|| "Plugin tool failed".to_owned()),
+                                    is_error: true,
+                                }
+                            }
+                        }
+                        Err(err) => brulion_ai::ToolResult {
+                            id: effective_call.id.clone(),
+                            content: err,
+                            is_error: true,
+                        },
+                    }
+                } else {
+                    execute_vault_tool_body(app, stream_id, effective_call, artifacts)
+                }
+            },
+            |post_input| match vm.run_middleware_blocking(
+                notebook,
+                None,
+                None,
+                crate::extensions_vm::MiddlewareRunRequest::ToolsPostExecute(post_input),
+                restricted_mode,
+            )? {
+                crate::extensions_vm::MiddlewareRunOutcome::ToolsPostExecute(out) => Ok(out),
+                _ => Err("unexpected middleware outcome for tools/post-execute".to_owned()),
+            },
+        );
+        work_entries.append(&mut artifacts.work_entries);
+        plugin_events.append(&mut artifacts.plugin_events);
+        artifacts.work_entries = work_entries;
+        artifacts.plugin_events = plugin_events;
+        res
+    } else {
+        execute_vault_tool_body(app, stream_id, call, artifacts)
+    };
+
+    for pe in &artifacts.plugin_events[events_before..] {
+        let _ = app.emit(
+            AI_STREAM_EVENT,
+            &AiStreamEventDto {
+                stream_id: stream_id.to_owned(),
+                kind: "plugin_audit".to_owned(),
+                tool_name: pe.tool_name.clone(),
+                tool_summary: Some(pe.summary.clone()),
+                plugin_event: Some(pe.clone()),
+                ..AiStreamEventDto::default()
+            },
+        );
+    }
+
     if let Some(rt) = app.try_state::<AiStreamRuntime>() {
         rt.finish_last_live_tool(stream_id, result.is_error);
     }
@@ -2774,17 +3252,71 @@ pub async fn ai_send_message_stream<R: Runtime>(
 
     let app_for_ctx = app.clone();
     let active_page_id = args.active_page_id.clone();
-    let (cfg, page_ctx) = tauri::async_runtime::spawn_blocking(move || {
+    let req_thread_id = args.thread_id.clone();
+    let req_preset_id = args.preset_id.clone();
+    let req_notes_access = args.notes_access;
+    let (cfg, page_ctx, plugin_host_ctx) = tauri::async_runtime::spawn_blocking(move || {
         let state = app_for_ctx.state::<Mutex<AppBackend>>();
         let mut backend = state.lock().unwrap_or_else(|e| e.into_inner());
         let cfg = backend.ai_config();
         let page_ctx = active_page_id
             .as_deref()
             .and_then(|id| read_active_page_context(&mut backend, id));
-        (cfg, page_ctx)
+        let is_locked = backend.is_locked();
+        let restricted_mode = backend.is_restricted_mode()
+            || app_for_ctx
+                .try_state::<crate::extensions_vm::ExtensionsVmRuntime>()
+                .is_some_and(|vm| vm.feed().is_restricted());
+        let notebook = (!is_locked)
+            .then(|| crate::extensions_vm::VmNotebook::of_backend(&backend))
+            .flatten();
+        let language = format!("{:?}", backend.settings_snapshot().language).to_ascii_lowercase();
+        let effective_notes_access = req_notes_access.unwrap_or(true);
+        let profile: Option<ResolvedPluginProfileDto> = if !is_locked {
+            let mut scope_params = serde_json::Map::new();
+            if let Some(tid) = req_thread_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                scope_params.insert("threadId".to_owned(), Value::String(tid.to_owned()));
+            }
+            if let Some(pid) = req_preset_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                scope_params.insert("presetId".to_owned(), Value::String(pid.to_owned()));
+            }
+            scope_params.insert(
+                "notesAccess".to_owned(),
+                Value::Bool(effective_notes_access),
+            );
+            scope_params.insert("restrictedMode".to_owned(), Value::Bool(restricted_mode));
+            backend
+                .dispatch("plugins.profile.get", Value::Object(scope_params))
+                .ok()
+                .and_then(|v| serde_json::from_value::<ResolvedPluginProfileDto>(v).ok())
+        } else {
+            None
+        };
+        (
+            cfg,
+            page_ctx,
+            (
+                notebook,
+                restricted_mode,
+                language,
+                effective_notes_access,
+                profile,
+            ),
+        )
     })
     .await
     .map_err(|e| format!("AI context task failed: {e}"))?;
+
+    let (notebook, restricted_mode, language, effective_notes_access, resolved_profile) =
+        plugin_host_ctx;
 
     let effective_override = model_override
         .as_deref()
@@ -2824,14 +3356,29 @@ pub async fn ai_send_message_stream<R: Runtime>(
                 proposed_changes: Vec::new(),
                 question: None,
                 drawings: Vec::new(),
+                plugin_events: Vec::new(),
                 error: Some(error),
             });
         }
     };
 
+    let last_user_prompt = args
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role.trim() == "user")
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
+    let active_mode = args.mode.clone().unwrap_or_else(|| "notes".to_owned());
+    let active_thread_id = args
+        .thread_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| stream_id.clone());
+
     let base_send = AiSendArgs {
         messages: args.messages,
-        active_page_id: args.active_page_id,
+        active_page_id: args.active_page_id.clone(),
         mode: args.mode,
         model_override: effective_override.map(str::to_owned),
     };
@@ -2850,22 +3397,166 @@ pub async fn ai_send_message_stream<R: Runtime>(
                 proposed_changes: Vec::new(),
                 question: None,
                 drawings: Vec::new(),
+                plugin_events: Vec::new(),
                 error: Some(error),
             });
         }
     };
     request.thoughts = true;
-    if args.enable_tools {
-        request.tools = vault_tools();
+
+    let mut artifacts = ToolArtifacts::default();
+    let mut effective_toolsets = resolved_profile
+        .as_ref()
+        .map(|p| p.effective_toolsets.clone())
+        .unwrap_or_default();
+    // Apply any explicit request-level `switched_tools` disable (explicit disable always wins).
+    for ts in &mut effective_toolsets {
+        if let Some(&explicit) = args.switched_tools.get(&ts.key) {
+            if !explicit {
+                ts.enabled = false;
+            } else if ts.locked_reason.is_none() && ts.source != "veto" && ts.source != "device" {
+                ts.enabled = true;
+            }
+        }
     }
+
+    let plugin_tools = if args.enable_tools {
+        let (all_tools, pmap) =
+            vault_tools_with_plugins(&effective_toolsets, effective_notes_access, false);
+        request.tools = all_tools;
+        pmap
+    } else {
+        HashMap::new()
+    };
+
+    // Stage 4: collect untrusted-fenced `prompt-sections` + run `agent/pre-step` middleware.
+    if let (Some(vm), Some(nb)) = (
+        app.try_state::<crate::extensions_vm::ExtensionsVmRuntime>(),
+        notebook.as_ref(),
+    ) {
+        let allowed_prompt_sections: Option<Vec<String>> =
+            resolved_profile.as_ref().and_then(|p| {
+                let active_pid = p.active_preset_id.as_deref()?;
+                p.presets
+                    .iter()
+                    .find(|pr| pr.id == active_pid)
+                    .filter(|pr| !pr.prompt_sections.is_empty())
+                    .map(|pr| pr.prompt_sections.clone())
+            });
+        let sec_input = brulion_wasm_plugins::PromptSectionInput {
+            thread_id: active_thread_id.clone(),
+            mode: active_mode.clone(),
+            project: String::new(),
+            active_page: args.active_page_id.clone(),
+            notes_access: effective_notes_access,
+            language,
+        };
+        let mut fenced_blocks = Vec::new();
+        if let Ok(collected) = vm.collect_prompt_sections_blocking(
+            nb,
+            None,
+            None,
+            allowed_prompt_sections,
+            sec_input,
+            restricted_mode,
+        ) {
+            let now_ms = current_utc_ms_ai();
+            for ev in &collected.events {
+                let dto = record_plugin_audit_event(
+                    &mut artifacts.work_entries,
+                    &mut artifacts.plugin_events,
+                    ev,
+                    now_ms,
+                );
+                let _ = app.emit(
+                    AI_STREAM_EVENT,
+                    &AiStreamEventDto {
+                        stream_id: stream_id.clone(),
+                        kind: "plugin_audit".to_owned(),
+                        tool_summary: Some(dto.summary.clone()),
+                        plugin_event: Some(dto),
+                        ..AiStreamEventDto::default()
+                    },
+                );
+            }
+            for sec in collected.sections {
+                if !sec.fenced_markdown.trim().is_empty() {
+                    fenced_blocks.push(sec.fenced_markdown);
+                }
+            }
+        }
+
+        let pre_input = brulion_wasm_plugins::AgentPreStepInput {
+            thread_id: active_thread_id.clone(),
+            turn_id: stream_id.clone(),
+            mode: active_mode.clone(),
+            notes_access: effective_notes_access,
+            user_prompt: last_user_prompt,
+            prompt_sections: fenced_blocks.clone(),
+            annotations: Vec::new(),
+        };
+        if let Ok(crate::extensions_vm::MiddlewareRunOutcome::AgentPreStep(pre)) = vm
+            .run_middleware_blocking(
+                nb,
+                None,
+                None,
+                crate::extensions_vm::MiddlewareRunRequest::AgentPreStep(pre_input),
+                restricted_mode,
+            )
+        {
+            let now_ms = current_utc_ms_ai();
+            for ev in &pre.events {
+                let dto = record_plugin_audit_event(
+                    &mut artifacts.work_entries,
+                    &mut artifacts.plugin_events,
+                    ev,
+                    now_ms,
+                );
+                let _ = app.emit(
+                    AI_STREAM_EVENT,
+                    &AiStreamEventDto {
+                        stream_id: stream_id.clone(),
+                        kind: "plugin_audit".to_owned(),
+                        tool_summary: Some(dto.summary.clone()),
+                        plugin_event: Some(dto),
+                        ..AiStreamEventDto::default()
+                    },
+                );
+            }
+            fenced_blocks.extend(pre.extra_contexts);
+        }
+
+        if !fenced_blocks.is_empty() {
+            let mut combined = request.system.clone();
+            for block in &fenced_blocks {
+                let trimmed = block.trim();
+                if !trimmed.is_empty() {
+                    combined.push_str("\n\n");
+                    combined.push_str(trimmed);
+                }
+            }
+            request.system = truncate_chars(&combined, brulion_ai::MAX_REQUEST_CHARS / 2);
+        }
+    }
+
+    let plugin_ctx = AiTurnPluginContext {
+        notebook: notebook.clone(),
+        thread_id: active_thread_id.clone(),
+        turn_id: stream_id.clone(),
+        mode: active_mode,
+        notes_access: effective_notes_access,
+        read_only: false,
+        restricted_mode,
+        plugin_tools,
+    };
 
     let mut accumulated_text = String::new();
     let mut accumulated_thinking = String::new();
     let mut total_in = 0u64;
     let mut total_out = 0u64;
     let mut resolved_model = fallback_model.clone();
-    let mut artifacts = ToolArtifacts::default();
     let mut final_error: Option<String> = None;
+    let mut continuation_count: u8 = 0;
 
     for _round in 0..MAX_TOOL_ROUNDS {
         if cancel.load(Ordering::Relaxed) {
@@ -2926,6 +3617,69 @@ pub async fn ai_send_message_stream<R: Runtime>(
         }
 
         if reply.tool_calls.is_empty() || !args.enable_tools {
+            // Stage 4: bounded `agent/turn-stopping` continuation check (strictly capped at
+            // `MAX_TURN_CONTINUATIONS = 2` and skipped on cancelled/errored turns).
+            let cancelled_now = cancel.load(Ordering::Relaxed);
+            if !cancelled_now
+                && final_error.is_none()
+                && continuation_count < brulion_wasm_plugins::MAX_TURN_CONTINUATIONS
+                && let (Some(vm), Some(nb)) = (
+                    app.try_state::<crate::extensions_vm::ExtensionsVmRuntime>(),
+                    notebook.as_ref(),
+                )
+            {
+                let stop_input = brulion_wasm_plugins::AgentTurnStoppingInput {
+                    thread_id: active_thread_id.clone(),
+                    turn_id: stream_id.clone(),
+                    stop_reason: reply.stop_reason.clone(),
+                    assistant_text: accumulated_text.clone(),
+                    continuation_count,
+                    max_continuations: brulion_wasm_plugins::MAX_TURN_CONTINUATIONS,
+                    cancelled: cancelled_now,
+                    errored: false,
+                };
+                if let Ok(crate::extensions_vm::MiddlewareRunOutcome::AgentTurnStopping(stop_res)) =
+                    vm.run_middleware_blocking(
+                        nb,
+                        None,
+                        None,
+                        crate::extensions_vm::MiddlewareRunRequest::AgentTurnStopping(stop_input),
+                        restricted_mode,
+                    )
+                {
+                    let now_ms = current_utc_ms_ai();
+                    for ev in &stop_res.events {
+                        let dto = record_plugin_audit_event(
+                            &mut artifacts.work_entries,
+                            &mut artifacts.plugin_events,
+                            ev,
+                            now_ms,
+                        );
+                        let _ = app.emit(
+                            AI_STREAM_EVENT,
+                            &AiStreamEventDto {
+                                stream_id: stream_id.clone(),
+                                kind: "plugin_audit".to_owned(),
+                                tool_summary: Some(dto.summary.clone()),
+                                plugin_event: Some(dto),
+                                ..AiStreamEventDto::default()
+                            },
+                        );
+                    }
+                    if stop_res.should_continue
+                        && let Some(follow_up) = stop_res.follow_up_prompt
+                    {
+                        continuation_count = continuation_count.saturating_add(1);
+                        request
+                            .messages
+                            .push(brulion_ai::text_message("assistant", &reply.text));
+                        request
+                            .messages
+                            .push(brulion_ai::text_message("user", &follow_up));
+                        continue;
+                    }
+                }
+            }
             break;
         }
 
@@ -2944,7 +3698,7 @@ pub async fn ai_send_message_stream<R: Runtime>(
         let mut results = Vec::with_capacity(reply.tool_calls.len());
         let mut stop_for_user = false;
         for tc in &reply.tool_calls {
-            let tr = execute_vault_tool(&app, &stream_id, tc, &mut artifacts);
+            let tr = execute_vault_tool(&app, &stream_id, tc, &mut artifacts, &plugin_ctx);
             if tc.name == "ask_user_question" {
                 stop_for_user = true;
             }
@@ -2987,6 +3741,7 @@ pub async fn ai_send_message_stream<R: Runtime>(
         proposed_changes: artifacts.proposed_changes,
         question: artifacts.question,
         drawings: artifacts.drawings,
+        plugin_events: artifacts.plugin_events,
         error: final_error,
     })
 }
@@ -4621,5 +5376,182 @@ mod tests {
         );
         assert!(rt.consume_front_queued(tid, &second));
         assert_eq!(rt.thread_queue_snapshot(tid), (Vec::new(), false));
+    }
+
+    #[test]
+    fn ai_tool_loop_logs_model_visible_mutations_and_redacts_secrets_in_transcript() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // 1. Register a real secret in brulion_log::secrets() and verify redaction across transcript
+        //    events and tool outputs (cleaned up at end).
+        let secret_val = "sk-stage4-tajny-klucz-9988776655";
+        brulion_log::add_secret(secret_val);
+
+        // 2. vault_tools_with_plugins enforces notesAccess and readOnly, and never shadows built-ins.
+        let toolsets = vec![EffectiveToolsetEntryDto {
+            key: "demo-pl:notes".to_owned(),
+            plugin_id: "demo-pl".to_owned(),
+            toolset_id: "notes".to_owned(),
+            label: "Narzędzia Żółć".to_owned(),
+            enabled: true,
+            source: "builtin".to_owned(),
+            locked_reason: None,
+            tools: vec![
+                brulion_app_shell::PluginManifestToolDto {
+                    name: "read_tags".to_owned(),
+                    description: "Czytaj tagi ąćęłńóśźż".to_owned(),
+                    input_schema: json!({ "type": "object", "properties": {} }),
+                    mutates: false,
+                },
+                brulion_app_shell::PluginManifestToolDto {
+                    name: "write_tag".to_owned(),
+                    description: "Zapisz tag".to_owned(),
+                    input_schema: json!({ "type": "object", "properties": {} }),
+                    mutates: true,
+                },
+            ],
+        }];
+
+        let (_, map_no_notes) = vault_tools_with_plugins(&toolsets, false, false);
+        assert!(
+            map_no_notes.is_empty(),
+            "notesAccess=false must expose zero plugin tools"
+        );
+
+        let (_, map_ro) = vault_tools_with_plugins(&toolsets, true, true);
+        assert_eq!(map_ro.len(), 1, "readOnly must strip mutating plugin tools");
+        assert!(map_ro.contains_key("brulion_plugin_demo_pl_read_tags"));
+
+        let (_, map_rw) = vault_tools_with_plugins(&toolsets, true, false);
+        assert_eq!(map_rw.len(), 2);
+        assert!(map_rw.contains_key("brulion_plugin_demo_pl_write_tag"));
+
+        // 3. tools/pre-execute fails closed on error/veto (tool executor is NEVER invoked) and
+        //    scrubs registered secrets from the audit transcript + returned error.
+        let call = brulion_ai::ToolCall {
+            id: "tc-1".to_owned(),
+            name: "propose_note_edit".to_owned(),
+            input: std::collections::BTreeMap::new(),
+        };
+        let executed = AtomicBool::new(false);
+        let mut work_entries = Vec::new();
+        let mut plugin_events = Vec::new();
+        let denied = run_tool_call_through_middleware(
+            &call,
+            "thread-1",
+            "turn-1",
+            "builtin",
+            None,
+            true,
+            true,
+            false,
+            true,
+            &mut work_entries,
+            &mut plugin_events,
+            |pre_in| {
+                assert!(
+                    pre_in.requires_user_confirmation,
+                    "propose_note_edit must always require user confirmation"
+                );
+                Ok(brulion_wasm_plugins::ToolsPreExecuteResult {
+                    allowed: false,
+                    deny_code: Some("policy_veto".to_owned()),
+                    deny_reason: Some(format!("Blocked leaking {secret_val} ąćęłńóśźż")),
+                    annotations: Vec::new(),
+                    args: pre_in.args,
+                    requires_user_confirmation: true,
+                    warnings: Vec::new(),
+                    events: vec![brulion_wasm_plugins::MiddlewareAuditEvent {
+                        plugin_id: "guard-plugin".to_owned(),
+                        generation: 3,
+                        stage: "tools/pre-execute".to_owned(),
+                        outcome: "denied".to_owned(),
+                        summary: format!("Denied edit containing {secret_val}"),
+                        tool_name: Some("propose_note_edit".to_owned()),
+                        elapsed_ms: 4,
+                    }],
+                })
+            },
+            |_| {
+                executed.store(true, Ordering::SeqCst);
+                brulion_ai::ToolResult {
+                    id: "tc-1".to_owned(),
+                    content: "must never run".to_owned(),
+                    is_error: false,
+                }
+            },
+            |_| panic!("post-execute must not run after pre-execute denial"),
+        );
+        assert!(
+            !executed.load(Ordering::SeqCst),
+            "denied tool must NOT execute"
+        );
+        assert!(denied.is_error);
+        assert!(
+            !denied.content.contains(secret_val),
+            "secret leaked in denied tool result: {}",
+            denied.content
+        );
+        assert_eq!(plugin_events.len(), 1);
+        assert!(!plugin_events[0].summary.contains(secret_val));
+        assert!(work_entries[0].contains("[plugin:guard-plugin]"));
+        assert!(!work_entries[0].contains(secret_val));
+
+        // 4. tools/post-execute redacts secrets even if middleware fails open.
+        let mut work_entries_2 = Vec::new();
+        let mut plugin_events_2 = Vec::new();
+        let post_fail_open = run_tool_call_through_middleware(
+            &call,
+            "thread-1",
+            "turn-2",
+            "builtin",
+            None,
+            false,
+            true,
+            false,
+            false,
+            &mut work_entries_2,
+            &mut plugin_events_2,
+            |pre_in| {
+                Ok(brulion_wasm_plugins::ToolsPreExecuteResult {
+                    allowed: true,
+                    deny_code: None,
+                    deny_reason: None,
+                    annotations: Vec::new(),
+                    args: pre_in.args,
+                    requires_user_confirmation: false,
+                    warnings: Vec::new(),
+                    events: Vec::new(),
+                })
+            },
+            |_| brulion_ai::ToolResult {
+                id: "tc-1".to_owned(),
+                content: format!("Notatka zawiera {secret_val} i zażółć"),
+                is_error: false,
+            },
+            |_| Err("simulated post-execute timeout".to_owned()),
+        );
+        assert!(!post_fail_open.is_error);
+        assert!(post_fail_open.content.contains("zażółć"));
+        assert!(
+            !post_fail_open.content.contains(secret_val),
+            "secret must be scrubbed even when post-execute fails open"
+        );
+        assert!(
+            plugin_events_2
+                .iter()
+                .any(|e| e.stage == "tools/post-execute" && e.outcome == "warning")
+        );
+
+        // 5. build_system_prompt_with_plugin_sections appends untrusted-fenced Polish sections.
+        let fenced = brulion_wasm_plugins::wrap_untrusted_plugin_data(
+            "demo-pl",
+            "context",
+            "Zażółć gęślą jaźń",
+        );
+        let sys = build_system_prompt_with_plugin_sections("Base", Some("notes"), None, &[fenced]);
+        assert!(sys.contains("untrusted plugin data") && sys.contains("Zażółć gęślą jaźń"));
+
+        brulion_log::remove_secret(secret_val);
     }
 }

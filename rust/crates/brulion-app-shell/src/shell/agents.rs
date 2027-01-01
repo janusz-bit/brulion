@@ -48,6 +48,12 @@ pub(super) fn apply_record_turn_to_thread(
         params.fork_from_message_id,
     );
     AppShell::apply_opt_trimmed(&mut thread.branch_label, params.branch_label);
+    AppShell::apply_opt_trimmed(&mut thread.preset_id, params.preset_id);
+    for (k, v) in params.switched_tools {
+        if !k.trim().is_empty() {
+            thread.switched_tools.insert(k, v);
+        }
+    }
 
     let withdrawn = params.withdraw_message_id.filter(|id| {
         thread
@@ -67,7 +73,11 @@ pub(super) fn apply_record_turn_to_thread(
         .is_some_and(|s| !s.trim().is_empty())
         || params.proposed_changes.is_some()
         || params.question.is_some()
-        || params.drawings.is_some();
+        || params.drawings.is_some()
+        || params
+            .plugin_events
+            .as_ref()
+            .is_some_and(|ev| !ev.is_empty());
 
     if let Some(user_text) = user_text {
         thread.messages.push(AgentMessage {
@@ -83,6 +93,7 @@ pub(super) fn apply_record_turn_to_thread(
             proposed_changes: None,
             question: None,
             drawings: None,
+            plugin_events: None,
         });
     }
     if has_assistant_payload {
@@ -90,6 +101,7 @@ pub(super) fn apply_record_turn_to_thread(
         if let Some(ref changes) = proposed {
             thread.changed_files_count = thread.changed_files_count.max(changes.len());
         }
+        let plugin_events = params.plugin_events.filter(|ev| !ev.is_empty());
         thread.messages.push(AgentMessage {
             id: next_msg_id(),
             role: AgentMessageRole::Assistant,
@@ -103,6 +115,7 @@ pub(super) fn apply_record_turn_to_thread(
             proposed_changes: proposed,
             question: params.question,
             drawings: params.drawings,
+            plugin_events,
         });
     }
     if let Some(upd) = params.change_status_update {
@@ -214,6 +227,12 @@ impl AppShell {
                 Self::apply_opt_trimmed(&mut thread.worktree_path, params.worktree_path);
                 Self::apply_opt_trimmed(&mut thread.env_mode, params.env_mode);
                 Self::apply_opt_trimmed(&mut thread.target_device_id, params.target_device_id);
+                Self::apply_opt_trimmed(&mut thread.preset_id, params.preset_id);
+                for (k, v) in params.switched_tools {
+                    if !k.trim().is_empty() {
+                        thread.switched_tools.insert(k, v);
+                    }
+                }
                 idx
             }
             None => {
@@ -260,6 +279,12 @@ impl AppShell {
                         worktree_path: Self::non_empty_trimmed(params.worktree_path),
                         env_mode: Self::non_empty_trimmed(params.env_mode),
                         target_device_id: Self::non_empty_trimmed(params.target_device_id),
+                        preset_id: Self::non_empty_trimmed(params.preset_id),
+                        switched_tools: params
+                            .switched_tools
+                            .into_iter()
+                            .filter(|(k, _)| !k.trim().is_empty())
+                            .collect(),
                     },
                 );
                 0
@@ -320,6 +345,7 @@ impl AppShell {
                 proposed_changes: None,
                 question: None,
                 drawings: None,
+                plugin_events: None,
             });
         } else if let Some(raw_text) = params.message.as_deref()
             && !raw_text.trim().is_empty()
@@ -346,6 +372,7 @@ impl AppShell {
                 proposed_changes: None,
                 question: None,
                 drawings: None,
+                plugin_events: None,
             });
             let reply_text = match lang {
                 UiLanguage::Pl => format!(
@@ -374,6 +401,7 @@ impl AppShell {
                 proposed_changes: None,
                 question: None,
                 drawings: None,
+                plugin_events: None,
             });
             thread.state = AgentThreadState::Idle;
             thread.unread = Some(false);
@@ -458,6 +486,8 @@ impl AppShell {
             worktree_path: src.worktree_path.clone(),
             env_mode: src.env_mode.clone(),
             target_device_id: src.target_device_id.clone(),
+            preset_id: src.preset_id.clone(),
+            switched_tools: src.switched_tools.clone(),
         };
         self.agent_threads.insert(0, forked.clone());
         let forked = self.persist_agent_thread(&forked);
@@ -565,6 +595,13 @@ impl AppShell {
                         worktree_path: Self::non_empty_trimmed(params.worktree_path.clone()),
                         env_mode: Self::non_empty_trimmed(params.env_mode.clone()),
                         target_device_id: Self::non_empty_trimmed(params.target_device_id.clone()),
+                        preset_id: Self::non_empty_trimmed(params.preset_id.clone()),
+                        switched_tools: params
+                            .switched_tools
+                            .iter()
+                            .filter(|(k, _)| !k.trim().is_empty())
+                            .map(|(k, v)| (k.clone(), *v))
+                            .collect(),
                     },
                 );
                 0
@@ -582,7 +619,11 @@ impl AppShell {
             .is_some_and(|s| !s.trim().is_empty())
             || params.proposed_changes.is_some()
             || params.question.is_some()
-            || params.drawings.is_some();
+            || params.drawings.is_some()
+            || params
+                .plugin_events
+                .as_ref()
+                .is_some_and(|ev| !ev.is_empty());
         if needs_user {
             next_ids.push(self.next_message_id());
         }

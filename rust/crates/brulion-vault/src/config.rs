@@ -54,13 +54,16 @@ use jiff::civil::Time;
 pub const VAULT_CONFIG_PATH: &str = ".brulion/config.json";
 /// ".brulion/dictionary.txt" — the notebook's personal dictionary.
 pub const VAULT_DICTIONARY_PATH: &str = ".brulion/dictionary.txt";
+/// ".brulion/profile.toml" — the notebook's declarative plugin profile (data only, never executable approvals).
+pub const VAULT_PROFILE_PATH: &str = ".brulion/profile.toml";
 /// ".brulion/comments" — the folder of a shared notebook's comments, one file each.
 pub const COMMENTS_FOLDER: &str = ".brulion/comments";
 /// ".brulion/chats" — persisted AI chat threads, one JSON file per thread, synced across devices.
 pub const CHATS_FOLDER: &str = ".brulion/chats";
 
-/// The files of the settings folder a notebook tracks and syncs: its settings and its dictionary.
-pub const NOTEBOOK_SETTINGS_FILES: [&str; 2] = [VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH];
+/// The files of the settings folder a notebook tracks and syncs: its settings, its dictionary, and its declarative plugin profile.
+pub const NOTEBOOK_SETTINGS_FILES: [&str; 3] =
+    [VAULT_CONFIG_PATH, VAULT_DICTIONARY_PATH, VAULT_PROFILE_PATH];
 
 pub fn is_notebook_settings_file(path: &str) -> bool {
     NOTEBOOK_SETTINGS_FILES.contains(&path)

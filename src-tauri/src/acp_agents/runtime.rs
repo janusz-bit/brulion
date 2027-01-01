@@ -19,8 +19,9 @@ use brulion_qtjson::Object as QtObject;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::discovery::{
-    BUILTIN_AGENTS, build_local_mcp_servers, current_home_dir, discover_agents_in_dirs,
-    find_executable_in_dirs, split_acp_command, standard_search_dirs, validate_custom_agent_id,
+    BUILTIN_AGENTS, build_local_mcp_servers_with_profile, current_home_dir,
+    discover_agents_in_dirs, find_executable_in_dirs, split_acp_command, standard_search_dirs,
+    validate_custom_agent_id,
 };
 #[cfg(test)]
 use super::dto::AcpMessageDto;
@@ -1021,10 +1022,12 @@ impl AcpAgentsRuntime {
             if !Path::new(&resolved_cwd).is_dir() {
                 return Err(format!("Working directory does not exist: {resolved_cwd}"));
             }
-            let local_mcp_servers = build_local_mcp_servers(
+            let local_mcp_servers = build_local_mcp_servers_with_profile(
                 find_brulion_cli().as_deref(),
                 active_vault.as_deref(),
                 spec.notes_access,
+                spec.preset_id.as_deref(),
+                &spec.switched_tools,
             );
             let notes_attached = !local_mcp_servers.is_empty();
 
@@ -1178,6 +1181,15 @@ impl AcpAgentsRuntime {
             working_dir: resolved_cwd,
             mcp_servers,
             session_meta,
+            thread_id: spec
+                .thread_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+            preset_id: spec
+                .preset_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+            notes_access: effective_notes_access,
             resume_acp_session_id: spec
                 .resume_acp_session_id
                 .map(|s| s.trim().to_owned())
