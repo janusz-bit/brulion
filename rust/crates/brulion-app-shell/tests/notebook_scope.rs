@@ -37,7 +37,7 @@ const ABOUT_THE_NOTEBOOK: &[(&str, &[&str])] = &[
     ("commands", &["list", "run"]),
     ("tabs", &["state", "open", "close", "select", "pin"]),
     ("sync", &["status", "trigger"]),
-    ("agents", &["list", "send", "fork", "rename", "delete", "recordTurn"]),
+    ("agents", &["list", "send", "fork", "rename", "delete", "recordTurn", "presets.list", "presets.save", "presets.delete"]),
     ("settings", &["get", "set"]),
     ("extensions", &["list", "toggle", "runCommand", "getSource", "saveSource", "restoreBuiltIn", "approvalReview", "approveVersion", "getSettings", "setSetting", "resetSettings", "contributions", "activateContribution", "answerQuestion", "sandboxRenderView", "sandboxEvalConsole"]),
     ("macros", &["list", "save", "delete", "expand"]),
@@ -83,6 +83,7 @@ const ABOUT_THE_NOTEBOOK: &[(&str, &[&str])] = &[
     ("reminders", &["snooze", "dismissMissed"]),
     ("runtime", &["inspect"]),
     ("plugin", &["docs.list", "docs.read"]),
+    ("plugins", &["profile.get", "profile.setDeviceOverride", "toolsets.set"]),
 ];
 
 #[test]
