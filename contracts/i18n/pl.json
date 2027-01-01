@@ -2251,7 +2251,7 @@
     "extensionsConsoleOutputLabel": "Wynik",
     "extensionsConsoleRunBtn": "Uruchom (Ctrl+Enter)",
     "extensionsConsoleSnippetsLabel": "Przykłady",
-    "extensionsConsoleSubtitle": "Skrypty Luau zostały usunięte. Przeglądaj tu logi wtyczek lub ładuj wtyczki WebAssembly zbudowane w Blood lub Rust.",
+    "extensionsConsoleSubtitle": "Skrypty Luau zostały usunięte. Przeglądaj tu logi wtyczek notatnika lub ładuj wtyczki WebAssembly zbudowane w Blood lub Rust.",
     "extensionsConsoleTargetLabel": "Środowisko",
     "extensionsConsoleTargetSandbox": "Piaskownica konsoli (*console*)",
     "extensionsConsoleTitle": "Konsola wtyczek (WASM)",

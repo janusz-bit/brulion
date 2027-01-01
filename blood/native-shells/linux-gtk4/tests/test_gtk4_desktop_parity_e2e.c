@@ -1088,18 +1088,17 @@ static int run_disk_and_feature_parity(const char *rust_ffi_env) {
         );
         brulion_rpc_result_free(&res);
 
-        /* Live HostEffect: Luau Polish UTF-8, wasmi 4 built-ins, SSRF refusal */
+        /* Live HostEffect: retired Luau returns luau_removed, wasmi 4 built-ins, SSRF refusal */
         PCHECK(
             brulion_gtk_controller_host_effect(
                 &ctrl,
                 "host_sandbox_vm_required",
                 "{\"op\":\"luau_eval\",\"code\":\"return 'zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ'\"}",
                 &res
-            ) == BRULION_BLOOD_STATUS_OK
+            ) == BRULION_BLOOD_STATUS_RPC_ERROR
                 && res.json != NULL
-                && strstr(res.json, "\"engine\":\"luau\"") != NULL
-                && strstr(res.json, "zażółć gęślą jaźń ĄĆĘŁŃÓŚŹŻ") != NULL,
-            "HostEffect Luau Polish UTF-8 evaluation failed"
+                && strstr(res.json, "\"code\":\"luau_removed\"") != NULL,
+            "HostEffect retired luau_eval must return luau_removed"
         );
         brulion_rpc_result_free(&res);
 

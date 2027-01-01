@@ -1542,19 +1542,15 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
         $"ViewModel DecryptNotePermanently failed: {vmPermDec}");
 
     // Live brulion_session_host_effect tests:
-    // (a) Luau Polish UTF-8 execution
+    // (a) Retired Luau eval returns honest luau_removed
     BrulionHybridRpcResult luauRoute = rustRouter.CallHostEffect(
         "host_sandbox_vm_required",
         "{\"op\":\"luau_eval\",\"code\":\"return { sum = 20 + 22, greeting = \\\"zażółć gęślą jaźń ąćęłńóśźż\\\" }\",\"name\":\"winui3-luau\"}");
-    Require(luauRoute.Route == BrulionHybridRoute.RustHostEffect && luauRoute.Response.IsOk, $"Luau host effect failed: {luauRoute}");
-    using (JsonDocument luauDoc = JsonDocument.Parse(luauRoute.Response.Json))
-    {
-        Require(luauDoc.RootElement.GetProperty("engine").GetString() == "luau", $"Expected luau engine: {luauRoute.Response.Json}");
-        Require(luauDoc.RootElement.GetProperty("value").GetProperty("sum").GetInt32() == 42, $"Expected sum=42: {luauRoute.Response.Json}");
-        Require(
-            luauDoc.RootElement.GetProperty("value").GetProperty("greeting").GetString() == "zażółć gęślą jaźń ąćęłńóśźż",
-            $"Luau lost Polish UTF-8: {luauRoute.Response.Json}");
-    }
+    Require(
+        luauRoute.Route == BrulionHybridRoute.RustHostEffect
+            && luauRoute.Response.Status == BrulionStatus.RpcError
+            && luauRoute.Response.ExtractErrorCode() == "luau_removed",
+        $"Retired luau_eval must return luau_removed: {luauRoute}");
 
     // (b) wasmi 4 built-in plugins (list, inspect all 4 in PL, render view on nawyki)
     BrulionRpcResponse wasmList = hybridVmLive.CallHostEffect("host_sandbox_vm_required", "{\"op\":\"wasm_list\"}");
@@ -1682,12 +1678,19 @@ if (!string.IsNullOrWhiteSpace(rustFfiEnv))
     Require(
         postEffectUnlock.IsOk && postEffectUnlock.Json.Contains("\"unlocked\":true", StringComparison.Ordinal),
         $"Unlock after App Lock host-effect checks failed: {postEffectUnlock}");
+    BrulionRpcResponse wasmAfterUnlock = hybridVmLive.CallHostEffect(
+        "host_sandbox_vm_required",
+        "{\"op\":\"wasm_list\"}");
+    Require(
+        wasmAfterUnlock.IsOk && wasmAfterUnlock.Json.Contains("\"count\":4", StringComparison.Ordinal),
+        $"wasmi must resume after unlock: {wasmAfterUnlock}");
     BrulionRpcResponse luauAfterUnlock = hybridVmLive.CallHostEffect(
         "host_sandbox_vm_required",
         "{\"op\":\"luau_eval\",\"code\":\"return 7 * 6\"}");
     Require(
-        luauAfterUnlock.IsOk && luauAfterUnlock.Json.Contains("\"value\":42", StringComparison.Ordinal),
-        $"Luau must resume after unlock: {luauAfterUnlock}");
+        luauAfterUnlock.Status == BrulionStatus.RpcError
+            && luauAfterUnlock.ExtractErrorCode() == "luau_removed",
+        $"Retired luau_eval must return luau_removed after unlock: {luauAfterUnlock}");
 
     // (e) Live Rust FFI PTY lifecycle via ViewModel (NO mock stub — real exec_pty_runtime)
     string livePtyCwd = Path.GetTempPath();

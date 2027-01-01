@@ -1489,7 +1489,7 @@ export const pl = {
   extensionsExercisesCreatePageBtn: 'Utwórz stronę',
   extensionsConsoleTitle: 'Konsola wtyczek (WASM)',
   extensionsConsoleSubtitle:
-    'Skrypty Luau zostały usunięte. Przeglądaj tu logi wtyczek lub ładuj wtyczki WebAssembly zbudowane w Blood lub Rust.',
+    'Skrypty Luau zostały usunięte. Przeglądaj tu logi wtyczek notatnika lub ładuj wtyczki WebAssembly zbudowane w Blood lub Rust.',
   extensionsConsoleTargetLabel: 'Środowisko',
   extensionsConsoleTargetSandbox: 'Piaskownica konsoli (*console*)',
   extensionsConsoleSnippetsLabel: 'Przykłady',

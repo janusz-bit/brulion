@@ -252,7 +252,7 @@ fn ffi_guards_reject_null_and_invalid_utf8_inputs() {
 fn sandbox_vm_executes_luau_and_wasmi_builtin_plugins() {
     let session = SessionGuard::new_memory();
 
-    // 1. Luau eval with arithmetic + Polish UTF-8 string
+    // 1. Luau eval was removed in Plugin Kernel Stage 2 and fails explicitly.
     let (status, val) = session.host_effect(
         "host_sandbox_vm_required",
         json!({
@@ -261,18 +261,16 @@ fn sandbox_vm_executes_luau_and_wasmi_builtin_plugins() {
             "name": "test-luau"
         }),
     );
-    assert_eq!(status, BRULION_STATUS_OK, "val={val}");
-    assert_eq!(val["engine"], json!("luau"));
-    assert_eq!(val["value"]["sum"], json!(42));
-    assert_eq!(val["value"]["greeting"], json!("zażółć gęślą jaźń"));
+    assert_eq!(status, BRULION_STATUS_RPC_ERROR, "val={val}");
+    assert_eq!(val["code"], json!("luau_removed"));
 
-    // 2. Luau syntax/runtime errors fail explicitly
+    // 2. Any other luau_eval call also fails explicitly with luau_removed.
     let (err_status, err_val) = session.host_effect(
         "host_sandbox_vm_required",
         json!({"op": "luau_eval", "code": "error('boom')"}),
     );
     assert_eq!(err_status, BRULION_STATUS_RPC_ERROR);
-    assert_eq!(err_val["code"], json!("sandbox_error"));
+    assert_eq!(err_val["code"], json!("luau_removed"));
 
     // 3. List all 4 built-in WASM plugins
     let (list_status, list_val) =
@@ -710,12 +708,17 @@ fn app_lock_refuses_sensitive_host_effects_until_unlocked() {
     assert_eq!(u_st, BRULION_STATUS_OK, "unlock={u_val}");
     assert_eq!(u_val["unlocked"], json!(true));
 
-    let (ok_st, ok_val) = session.host_effect(
+    let (ok_st, ok_val) =
+        session.host_effect("host_sandbox_vm_required", json!({"op": "wasm_list"}));
+    assert_eq!(ok_st, BRULION_STATUS_OK, "ok={ok_val}");
+    assert_eq!(ok_val["count"], json!(4));
+
+    let (rm_st, rm_val) = session.host_effect(
         "host_sandbox_vm_required",
         json!({"op": "luau_eval", "code": "return 7 * 6"}),
     );
-    assert_eq!(ok_st, BRULION_STATUS_OK, "ok={ok_val}");
-    assert_eq!(ok_val["value"], json!(42));
+    assert_eq!(rm_st, BRULION_STATUS_RPC_ERROR, "rm={rm_val}");
+    assert_eq!(rm_val["code"], json!("luau_removed"));
 }
 
 #[test]

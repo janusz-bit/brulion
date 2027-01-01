@@ -886,6 +886,9 @@ fn check_path_in_notebook(path: &str) -> Result<(), RpcError> {
 
 /// The id `extensions.list` gives the notebook's own code at `path`.
 fn listed_id(index: Option<&VaultIndex>, path: &str) -> String {
+    if path.ends_with(".luau") {
+        return format!("file:{path}");
+    }
     let is_plugin = index.is_some_and(|idx| {
         idx.note(path).is_some_and(|note| {
             let content = idx.content(path);
@@ -937,7 +940,8 @@ fn read_extension_source_and_meta(
 
     let builtin = builtin_extension(id);
     if !builtin.id.is_empty() {
-        let _ = (check_hint, fs, vault_root);
+        check_hint("")?;
+        let _ = (fs, vault_root);
         let title = builtin_extension_title(&builtin.id, lang);
         return Ok(Some(NamedExtension {
             id: builtin.id.to_owned(),

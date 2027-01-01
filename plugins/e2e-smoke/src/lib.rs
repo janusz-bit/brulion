@@ -28,11 +28,13 @@ impl Plugin for E2eSmokePlugin {
             "version": "1.0.0",
             "description": "Test dymny wtyczki WebAssembly ABI v2 (ąćęłńóśźż).",
             "sourceLang": "rust",
-            "declaredCaps": ["write", "app", "ai"],
+            "declaredCaps": ["write"],
             "permissions": ["write", "app", "ai"],
+            "hooks": ["route"],
             "settings": [
                 { "key": "znak", "label": "Znak", "value": "żółw" },
-                { "key": "krok", "label": "Krok", "value": 2, "step": 1 }
+                { "key": "krok", "label": "Krok", "value": 2, "step": 1 },
+                { "key": "ai_mode", "label": "AI Mode", "value": "" }
             ],
             "theme": {
                 "tokens": {
@@ -85,11 +87,18 @@ impl Plugin for E2eSmokePlugin {
             ],
             "replaceViews": [
                 { "builtin": "journals", "view": "dymny", "params": { "x": 2 } },
-                { "builtin": "graph", "view": "dymny", "params": { "x": 7 } }
+                { "builtin": "graph", "view": "dymny", "params": { "x": 7 } },
+                { "builtin": "tasks", "view": "dymny" },
+                { "builtin": "calendar", "view": "dymny" },
+                { "builtin": "habits", "view": "dymny" },
+                { "builtin": "allPages", "view": "dymny" },
+                { "builtin": "tags", "view": "dymny" },
+                { "builtin": "search", "view": "dymny" }
             ],
             "commands": [
                 { "name": "smoke", "label": "Uruchom dymny test API", "palette": true },
                 { "name": "ask-flow", "label": "Test pytań API", "palette": true },
+                { "name": "choose-qa", "label": "Wybierz ćwiczenie QA", "palette": true },
                 { "name": "app-ops", "label": "Operacje brulion.app", "palette": true },
                 { "name": "app-inspect", "label": "Sprawdź stan i ustawienia aplikacji", "palette": true },
                 { "name": "app-set-theme-week", "label": "Zmień motyw i początek tygodnia", "palette": true },
@@ -133,6 +142,20 @@ impl Plugin for E2eSmokePlugin {
         match (req.kind.as_str(), req.name.as_str(), req.action.as_str()) {
             ("command", "smoke", _) => run_smoke(&req.params),
             ("command", "ask-flow", _) => run_ask_flow(),
+            ("command", "choose-qa", _) => {
+                let picked = brulion::choose(
+                    "Wybierz ćwiczenie na dziś",
+                    &[
+                        "Zażółć gęślą jaźń".to_owned(),
+                        "Ćwiczenie siłowe".to_owned(),
+                        "Powtórka fiszek".to_owned(),
+                    ],
+                )?;
+                match picked {
+                    Some(p) => Ok(json!(format!("Wybrano: {p}"))),
+                    None => Ok(json!("Anulowano")),
+                }
+            }
             ("command", "app-ops", _) => run_app_ops(),
             ("command", "app-inspect", _) => run_app_inspect(),
             ("command", "app-set-theme-week", _) => run_app_set_theme_week(),
@@ -253,6 +276,17 @@ impl Plugin for E2eSmokePlugin {
                 let delta = req.params.get("delta").and_then(Value::as_i64).unwrap_or(1);
                 self.clicks += delta;
                 Ok(json!(self.clicks))
+            }
+            ("hook", "route", _) => {
+                let ai_mode = brulion::setting("ai_mode")
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                if ai_mode == "route-copy-lista" {
+                    let text = brulion::read("Lista")?.unwrap_or_default();
+                    brulion::write("Kopia", &text)?;
+                }
+                Ok(Value::Null)
             }
             _ => Err(format!(
                 "unknown call: {}/{}/{}",
@@ -772,7 +806,7 @@ mod tests {
         assert_eq!(m["theme"]["tokens"]["accent"], "#ff3366");
         assert_eq!(m["inputRules"][0]["replace"], "żółw");
         assert_eq!(m["tagStyles"][0]["tag"], "pilne");
-        assert_eq!(m["replaceViews"].as_array().unwrap().len(), 2);
+        assert_eq!(m["replaceViews"].as_array().unwrap().len(), 8);
         assert!(m["contributions"].as_array().unwrap().len() >= 9);
         assert!(m["docs"]["readme"].as_str().unwrap().contains("ąćęłńóśźż"));
         assert!(

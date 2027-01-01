@@ -258,7 +258,7 @@ describe('Milestone 7: Full Settings, Themes, Layout & Shortcuts Parity', () => 
     });
   });
 
-  it('edits and restores built-in extension source with dirty-close confirm and configures Flashcards FSRS', async () => {
+  it('hides Luau source overrides for built-in WASM plugins and configures Flashcards FSRS', async () => {
     const { settings } = await renderSettings({ language: 'en', section: 'extensions' });
 
     // Toggle extension notifications
@@ -268,40 +268,11 @@ describe('Milestone 7: Full Settings, Themes, Layout & Shortcuts Parity', () => 
       expect(useAppStore.getState().settings?.extensionNotifications).toBe(false);
     });
 
-    // Open Edit source modal on ext-habits
-    fireEvent.click(within(settings).getByTestId('settings-ext-edit-ext-habits'));
-    const modal = await screen.findByTestId('extension-source-modal');
-    const textarea = within(modal).getByTestId('extension-source-textarea') as HTMLTextAreaElement;
-
-    fireEvent.change(textarea, { target: { value: `${textarea.value}\n-- customized by test` } });
-
-    // Closing while dirty triggers inline discard confirmation
-    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
-    const discardBox = await within(modal).findByTestId('extension-source-discard');
-    fireEvent.click(within(discardBox).getByRole('button', { name: 'Keep editing' }));
-
-    // Save changes -> marks extension as Modified
-    fireEvent.click(within(modal).getByTestId('extension-source-save'));
-    await waitFor(() => {
-      expect(within(settings).getByTestId('settings-ext-restore-ext-habits')).toBeInTheDocument();
-    });
-
-    // Close clean modal and restore built-in from row inline confirm
-    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('extension-source-modal')).not.toBeInTheDocument();
-    });
-
-    fireEvent.click(within(settings).getByTestId('settings-ext-restore-ext-habits'));
-    const restoreConfirm = await within(settings).findByTestId(
-      'settings-ext-restore-confirm-ext-habits',
-    );
-    fireEvent.click(within(restoreConfirm).getByRole('button', { name: 'Restore built-in' }));
-    await waitFor(() => {
-      expect(
-        within(settings).queryByTestId('settings-ext-restore-ext-habits'),
-      ).not.toBeInTheDocument();
-    });
+    // Built-in plugins run as compiled WebAssembly modules: no Luau edit/restore controls.
+    expect(within(settings).queryByTestId('settings-ext-edit-ext-habits')).not.toBeInTheDocument();
+    expect(
+      within(settings).queryByTestId('settings-ext-restore-ext-habits'),
+    ).not.toBeInTheDocument();
 
     // Flashcards FSRS card is mounted & Fit button works
     const fcCard = within(settings).getByTestId('settings-flashcards-card');

@@ -1463,7 +1463,7 @@ export const de: TranslationDict = {
   extensionsExercisesCreatePageBtn: 'Seite erstellen',
   extensionsConsoleTitle: 'Plugin-Konsole (WASM)',
   extensionsConsoleSubtitle:
-    'Luau-Skripte wurden entfernt. Sieh dir hier Plugin-Protokolle an oder lade WebAssembly-Plugins (Blood oder Rust).',
+    'Luau-Skripte wurden entfernt. Sieh dir hier die Protokolle der Notizbuch-Plugins an oder lade WebAssembly-Plugins aus Blood oder Rust.',
   extensionsConsoleTargetLabel: 'Umgebung',
   extensionsConsoleTargetSandbox: 'Konsolen-Sandbox (*console*)',
   extensionsConsoleSnippetsLabel: 'Beispiele',

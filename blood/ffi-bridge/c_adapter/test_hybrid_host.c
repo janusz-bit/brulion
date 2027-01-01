@@ -562,16 +562,14 @@ static void test_live_rust_host_effects(void) {
     char *resp = NULL;
     size_t rlen = 0u;
 
-    /* 1. Sandbox VM: Luau eval + error + wasmi 4 built-ins + inspect + render_view */
+    /* 1. Sandbox VM: retired luau_eval returns honest luau_removed + wasmi 4 built-ins + inspect + render_view */
     CHECK(host_effect_two_phase(
         host,
         "host_sandbox_vm_required",
         "{\"op\":\"luau_eval\",\"code\":\"return { sum = 20 + 22, greeting = \\\"za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84\\\" }\",\"name\":\"hybrid-test\"}",
         &resp, &rlen
-    ) == BRULION_HYBRID_OK);
-    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"engine\":\"luau\""));
-    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"sum\":42"));
-    CHECK(bytes_contains((const uint8_t *)resp, rlen, "za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84"));
+    ) == BRULION_HYBRID_RPC_ERROR);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"code\":\"luau_removed\""));
     free(resp);
 
     CHECK(host_effect_two_phase(
@@ -580,7 +578,7 @@ static void test_live_rust_host_effects(void) {
         "{\"op\":\"luau_eval\",\"code\":\"error('boom')\"}",
         &resp, &rlen
     ) == BRULION_HYBRID_RPC_ERROR);
-    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"code\":\"sandbox_error\""));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"code\":\"luau_removed\""));
     free(resp);
 
     CHECK(host_effect_two_phase(
@@ -1231,10 +1229,16 @@ static void test_live_rust_host_effects(void) {
     CHECK(!locked);
 
     CHECK(host_effect_two_phase(
-        lock_host, "host_sandbox_vm_required", "{\"op\":\"luau_eval\",\"code\":\"return 7 * 6\"}",
+        lock_host, "host_sandbox_vm_required", "{\"op\":\"wasm_list\"}",
         &resp, &rlen
     ) == BRULION_HYBRID_OK);
-    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"value\":42"));
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"count\":4"));
+    free(resp);
+    CHECK(host_effect_two_phase(
+        lock_host, "host_sandbox_vm_required", "{\"op\":\"luau_eval\",\"code\":\"return 7 * 6\"}",
+        &resp, &rlen
+    ) == BRULION_HYBRID_RPC_ERROR);
+    CHECK(bytes_contains((const uint8_t *)resp, rlen, "\"code\":\"luau_removed\""));
     free(resp);
     brulion_hybrid_close(&lock_host);
 }

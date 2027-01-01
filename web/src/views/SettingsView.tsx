@@ -7823,23 +7823,25 @@ export function SettingsView({ compact = false }: { compact?: boolean }) {
                       />
                     ) : (
                       <>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          icon={<Code size={14} />}
-                          data-testid={`settings-ext-edit-${ext.id}`}
-                          onClick={() =>
-                            void handleOpenExtSource(
-                              ext.id,
-                              ext.name,
-                              ext.builtIn,
-                              Boolean(ext.customized),
-                            )
-                          }
-                        >
-                          {t('extSetEditSource')}
-                        </Button>
+                        {!ext.builtIn ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            icon={<Code size={14} />}
+                            data-testid={`settings-ext-edit-${ext.id}`}
+                            onClick={() =>
+                              void handleOpenExtSource(
+                                ext.id,
+                                ext.name,
+                                ext.builtIn,
+                                Boolean(ext.customized),
+                              )
+                            }
+                          >
+                            {t('extSetEditSource')}
+                          </Button>
+                        ) : null}
                         {ext.builtIn && ext.customized ? (
                           <Button
                             type="button"

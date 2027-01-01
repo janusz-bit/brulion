@@ -574,7 +574,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
     'extensions.approveVersion': (params) => {
     const p = params as RpcParams<'extensions.approveVersion'>;
     const ext = ctx.extensions.find((e) => e.id === p.id);
-    const src = ctx.mockExtSources.get(p.id) ?? `-- ${ext?.name ?? p.id}\npermissions: [read]\nreturn {}\n`;
+    const src = ctx.mockExtSources.get(p.id) ?? `# ${ext?.name ?? p.id}\npermissions: [read]\n`;
     const liveHash = mockHash(src);
     if (p.expectedHash && p.expectedHash !== liveHash) {
       return {

@@ -131,14 +131,14 @@ pub(super) fn is_loaded(session: &VmSession, id: &str) -> bool {
     session.wasm_engine.is_loaded(id)
 }
 
-pub(super) fn wasm_fixture_bytes(file: &str) -> Vec<u8> {
+pub(crate) fn wasm_fixture_bytes(file: &str) -> Vec<u8> {
     let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../rust/crates/brulion-wasm-plugins/tests/fixtures")
         .join(file);
     fs::read(&wasm_path).unwrap_or_else(|e| panic!("read WASM fixture {file}: {e}"))
 }
 
-pub(super) fn wasm_note(file: &str, title: &str, permissions: &[&str], overrides: &str) -> String {
+pub(crate) fn wasm_note(file: &str, title: &str, permissions: &[&str], overrides: &str) -> String {
     let wasm_bytes = wasm_fixture_bytes(file);
     brulion_wasm_plugins::pack_wasm_plugin_note(
         &wasm_bytes,

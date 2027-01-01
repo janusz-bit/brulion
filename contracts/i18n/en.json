@@ -2251,7 +2251,7 @@
     "extensionsConsoleOutputLabel": "Result",
     "extensionsConsoleRunBtn": "Run (Ctrl+Enter)",
     "extensionsConsoleSnippetsLabel": "Snippets",
-    "extensionsConsoleSubtitle": "Luau scripting has been removed. Inspect plugin logs here or load WebAssembly plugins built with Blood or Rust.",
+    "extensionsConsoleSubtitle": "Luau scripting was removed. Inspect notebook plugin logs here or load WebAssembly plugins built in Blood or Rust.",
     "extensionsConsoleTargetLabel": "Environment",
     "extensionsConsoleTargetSandbox": "Console sandbox (*console*)",
     "extensionsConsoleTitle": "Plugin console (WASM)",

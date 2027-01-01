@@ -1863,11 +1863,16 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
         }),
     );
 
-    // Exercise live-change commands.
+    // Exercise live-change commands. `app eval` was removed in Plugin Kernel Stage 2.
     let r = sandbox.cli(&["app", "eval", "return 1 + 1"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!(
+        (r.code, r.error_code()),
+        (2, "luau_removed".to_owned()),
+        "{}",
+        r.describe()
+    );
     let r = sandbox.cli(&["app", "eval", "błąd"]);
-    assert_eq!((r.code, r.error_code()), (6, "extension_error".to_owned()));
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
     assert_eq!(sandbox.cli(&["app", "theme", "--clear"]).code, 0);
     assert_eq!(
         sandbox
@@ -1929,10 +1934,10 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
         assert_eq!(sandbox.cli(&["--read-only", "app", word]).code, 0, "{word}");
     }
 
-    // MCP over stdio: load with file refused, eval works, screenshot attaches PNG image content.
+    // MCP over stdio: load with file path refused, eval returns luau_removed, screenshot attaches PNG image content.
     let mcp_input = concat!(
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_load\",\"arguments\":{\"id\":\"zywy\",\"file\":\"/tmp/x.luau\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_load\",\"arguments\":{\"id\":\"zywy\",\"wasm\":\"/tmp/x.wasm\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_eval\",\"arguments\":{\"code\":\"return 2\"}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"brulion_app_screenshot\",\"arguments\":{}}}\n",
     );
@@ -1952,7 +1957,16 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
         "bad_arguments"
     );
     let eval_resp = parse(lines[2].as_bytes()).expect("eval json");
-    assert!(!eval_resp.get("result").get("isError").to_bool());
+    assert!(eval_resp.get("result").get("isError").to_bool());
+    assert_eq!(
+        eval_resp
+            .get("result")
+            .get("structuredContent")
+            .get("error")
+            .get("code")
+            .to_qstring(),
+        "luau_removed"
+    );
     let shot_resp = parse(lines[3].as_bytes()).expect("screenshot json");
     assert!(!shot_resp.get("result").get("isError").to_bool());
     let content = shot_resp
@@ -1995,7 +2009,7 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
     assert_eq!(r.text("via"), "message");
 
     let r = sandbox.spawn(
-        &["app", "eval", "return 1"],
+        &["app", "set", "density", "compact"],
         b"",
         &[
             ("BRULION_APP_TOKEN", token.as_str()),
@@ -2004,8 +2018,8 @@ fn app_remote_control_live_changes_grants_and_mcp_screenshot() {
     );
     assert_eq!(r.code, 0, "{}", r.describe());
     let reqs = granted_control.requests();
-    let last = reqs.last().expect("eval request");
-    assert_eq!(last.method, "eval");
+    let last = reqs.last().expect("set request");
+    assert_eq!(last.method, "set");
     assert_eq!(last.client, "Claude Code");
     assert!(last.granted);
 

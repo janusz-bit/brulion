@@ -152,12 +152,7 @@ numbers keep `.` regardless of system locale.
 
 ## Types
 
-The API declarations live in `rust/crates/brulion-extensions/builtin/brulion.d.luau` as Luau types.
-In the current pure-Rust build, Luau's C++ Analysis library has no Rust binding:
-`rust/crates/brulion-extensions/src/typecheck.rs` defines the `TypeChecker` trait and ships
-`NoTypeChecker` (`available() == false`), so saving a page or running `brulion.checkExtension`
-returns no type warnings and reports that no checker is active. External editors that understand
-Luau declarations can still use `brulion.d.luau`.
+The legacy Luau declaration file (`brulion.d.luau`) and `typecheck.rs` trait were removed in Plugin Kernel Stage 2 along with the Luau VM. WebAssembly plugins built in Blood or Rust are statically type-checked by their own compilers (`blood check` / `cargo check`). `brulion.checkExtension` remains an explicit honest gap until static WASM ABI v2 manifest/capability validation replaces it.
 
 * **Nonstrict** by default when run under a Luau checker: unknown globals and functions
   (`brulion.raed`, `brulion.ui.colum`), a call with a wrong count of arguments, a `nil` called.

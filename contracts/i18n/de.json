@@ -2251,7 +2251,7 @@
     "extensionsConsoleOutputLabel": "Ergebnis",
     "extensionsConsoleRunBtn": "Ausführen (Strg+Enter)",
     "extensionsConsoleSnippetsLabel": "Beispiele",
-    "extensionsConsoleSubtitle": "Luau-Skripte wurden entfernt. Sieh dir hier Plugin-Protokolle an oder lade WebAssembly-Plugins (Blood oder Rust).",
+    "extensionsConsoleSubtitle": "Luau-Skripte wurden entfernt. Sieh dir hier die Protokolle der Notizbuch-Plugins an oder lade WebAssembly-Plugins aus Blood oder Rust.",
     "extensionsConsoleTargetLabel": "Umgebung",
     "extensionsConsoleTargetSandbox": "Konsolen-Sandbox (*console*)",
     "extensionsConsoleTitle": "Plugin-Konsole (WASM)",

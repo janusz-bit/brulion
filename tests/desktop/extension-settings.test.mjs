@@ -122,9 +122,13 @@ test('an extension loaded for this run has no Approve button', async () => {
   // The Extensions view reads the VM's list when it opens: load first, then open it.
   await app.control.call('navigate', { route: 'journal' });
   await app.waitFor({ route: 'journal' });
+  const helloWasm = path.resolve(
+    import.meta.dirname,
+    '../../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm',
+  );
   await app.control.call('load', {
     id: 'qa-live',
-    source: 'brulion.command("hi", function() return "hi" end)',
+    wasmBase64: fs.readFileSync(helloWasm).toString('base64'),
   });
   await app.control.call('navigate', { route: 'extensions' });
   await app.waitFor({ text: 'qa-live', exact: true }, 30_000);

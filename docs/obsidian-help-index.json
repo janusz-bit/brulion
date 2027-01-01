@@ -288,8 +288,8 @@
       "path": "Extending Obsidian/Plugin security.md",
       "folder": "Extending Obsidian",
       "status": "implemented",
-      "evidence": "`rust/crates/brulion-extensions/src/sandbox.rs`, `rust/crates/brulion-wasm-plugins/src/sandbox.rs`, `web/src/shell/ShellExtensionApproval.tsx`, `docs/THREAT_MODEL.md`",
-      "notes": "Restricted Mode, explicit per-device approval hashes, capability permissions, Luau/wasmi memory & timeout caps, and App Lock gating."
+      "evidence": "`rust/crates/brulion-wasm-plugins/src/sandbox.rs`, `web/src/shell/ShellExtensionApproval.tsx`, `docs/THREAT_MODEL.md`",
+      "notes": "Restricted Mode, explicit per-device approval hashes, capability permissions, `wasmi` memory & fuel caps, and App Lock gating."
     },
     {
       "path": "Extending Obsidian/Themes.md",
