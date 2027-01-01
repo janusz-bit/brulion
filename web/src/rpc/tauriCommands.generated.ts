@@ -1600,6 +1600,11 @@ export type ExtNodeDto =
     icon: string;
     text: string;
     title: string;
+  }
+  | {
+    type: 'builtinSlot';
+    fallback?: string;
+    slot: string;
   };
 
 export interface ExtPagerStepDto {
@@ -1706,6 +1711,7 @@ export interface ExtViewResultDto {
   elapsedMs: number;
   error?: string;
   extensionId: string;
+  generation?: number;
   logs: string[];
   root: ExtNodeDto;
   timer?: ExtTimerDto;

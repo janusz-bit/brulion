@@ -38,7 +38,7 @@ use brulion_util::strings::utf16_len;
 use brulion_vault::config::{VaultConfig, apply_flashcards_config, is_usable_journal_format};
 use brulion_vault::{ChangeSource, Vault, VaultClock, VaultFs};
 use brulion_wasm_plugins::{
-    WasmEngine, WasmInspectSummary, WasmLimits, WasmPlugin, WasmiEngine, WasmiModule,
+    AppDecorator, WasmEngine, WasmInspectSummary, WasmLimits, WasmPlugin, WasmiEngine, WasmiModule,
     builtin_wasm_plugin, compile_module, inspect_wasm_compiled, is_wasm_plugin_folder,
     is_wasm_plugin_page, new_wasmi_engine, variant_to_json,
 };
@@ -52,11 +52,12 @@ use crate::ext_registry::{
 };
 use crate::extensions_m9b::{ExtensionApproval, is_extension_approved, verify_extension_approval};
 use crate::protocol::{
-    ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto, ExtensionDestinationDto,
-    ExtensionInputRuleDto, ExtensionPaletteCommandDto, ExtensionSandboxRenderViewParams,
-    ExtensionSandboxRenderViewResult, ExtensionTagStyleDto, ExtensionViewRef,
-    ExtensionViewReplacementDto, UiLanguage,
+    ExtensionAppOverlayDto, ExtensionCommandRef, ExtensionContributionDto, ExtensionDecoratorDto,
+    ExtensionDestinationDto, ExtensionInputRuleDto, ExtensionPaletteCommandDto,
+    ExtensionSandboxRenderViewParams, ExtensionSandboxRenderViewResult, ExtensionTagStyleDto,
+    ExtensionViewRef, ExtensionViewReplacementDto, UiLanguage,
 };
+use crate::slot_resolver::{is_protected_slot, parse_slot_cardinality};
 use crate::theme::theme_layer_css_variables;
 use crate::vault_ops::sync_vault_events;
 
@@ -1033,7 +1034,15 @@ impl ExtensionRuntimeState {
 
                 for contrib in &summary.contributions {
                     out.contributions
-                        .push(contribution_to_dto(&ext_id, &wp.title, contrib));
+                        .push(contribution_to_dto(&ext_id, &wp.title, 1, contrib));
+                }
+
+                for dec in &summary.decorators {
+                    if is_protected_slot(&dec.slot) {
+                        continue;
+                    }
+                    out.decorators
+                        .push(decorator_to_dto(&ext_id, &wp.title, 1, dec));
                 }
 
                 for theme_info in &summary.themes {
@@ -1088,6 +1097,7 @@ impl ExtensionRuntimeState {
                 .contributions
                 .iter()
                 .map(|c| c.extension.as_str())
+                .chain(host_ov.decorators.iter().map(|d| d.extension.as_str()))
                 .chain(host_ov.theme_var_owners.values().map(String::as_str))
                 .chain(host_ov.input_rules.iter().map(|r| r.extension.as_str()))
                 .chain(host_ov.tag_styles.iter().map(|s| s.extension.as_str()))
@@ -1122,12 +1132,28 @@ impl ExtensionRuntimeState {
                 if !may_run(&contrib.extension) {
                     continue;
                 }
-                if !out
+                if let Some(existing) = out
                     .contributions
-                    .iter()
-                    .any(|e| e.extension == contrib.extension && e.id == contrib.id)
+                    .iter_mut()
+                    .find(|e| e.extension == contrib.extension && e.id == contrib.id)
                 {
+                    *existing = contrib.clone();
+                } else {
                     out.contributions.push(contrib.clone());
+                }
+            }
+            for dec in &host_ov.decorators {
+                if is_protected_slot(&dec.slot) || !may_run(&dec.extension) {
+                    continue;
+                }
+                if let Some(existing) = out
+                    .decorators
+                    .iter_mut()
+                    .find(|e| e.extension == dec.extension && e.id == dec.id)
+                {
+                    *existing = dec.clone();
+                } else {
+                    out.decorators.push(dec.clone());
                 }
             }
             for (k, v) in &host_ov.theme_vars {
@@ -1138,6 +1164,7 @@ impl ExtensionRuntimeState {
                         .contributions
                         .iter()
                         .map(|c| c.extension.as_str())
+                        .chain(host_ov.decorators.iter().map(|d| d.extension.as_str()))
                         .chain(host_ov.input_rules.iter().map(|r| r.extension.as_str()))
                         .chain(host_ov.tag_styles.iter().map(|s| s.extension.as_str()))
                         .chain(
@@ -1218,6 +1245,7 @@ impl ExtensionRuntimeState {
             }
             out.live.clone_from(&host_ov.live);
             out.replaced.clone_from(&host_ov.replaced);
+            out.runtime_plugins.clone_from(&host_ov.runtime_plugins);
         }
 
         (out, inspected)
@@ -1302,6 +1330,7 @@ impl ExtensionRuntimeState {
                                         .unwrap_or_else(|| "main".to_string()),
                                     title: rel_path.to_string(),
                                     runtime: "wasm".to_string(),
+                                    generation: 0,
                                     root: json!({
                                         "type": "alert",
                                         "title": rel_path,
@@ -1532,6 +1561,13 @@ impl ExtensionRuntimeState {
             sync_vault_events(vault, index);
         }
 
+        let plugin_generation = self
+            .host_overlay
+            .as_ref()
+            .and_then(|ov| ov.runtime_plugins.iter().find(|p| p.id == resolved_id))
+            .map(|p| p.generation)
+            .unwrap_or(1);
+
         let captured_logs = logs.borrow().clone();
         if !render_res.ok() {
             let err_text = if render_res.error.is_empty() {
@@ -1546,6 +1582,7 @@ impl ExtensionRuntimeState {
                     view_id: chosen_view,
                     title: display_title,
                     runtime: "wasm".to_string(),
+                    generation: plugin_generation,
                     root: json!({
                         "type": "alert",
                         "title": "Error",
@@ -1587,6 +1624,7 @@ impl ExtensionRuntimeState {
                 view_id: chosen_view,
                 title: display_title,
                 runtime: "wasm".to_string(),
+                generation: plugin_generation,
                 root: root_json,
                 logs: captured_logs,
                 duration_ms: 1,
@@ -2051,6 +2089,7 @@ pub(crate) fn lang_code_of(lang: UiLanguage) -> &'static str {
 fn contribution_to_dto(
     ext_id: &str,
     ext_title: &str,
+    generation: u64,
     c: &Contribution,
 ) -> ExtensionContributionDto {
     let (action_kind, target) = if !c.command.is_empty() {
@@ -2069,6 +2108,7 @@ fn contribution_to_dto(
     ExtensionContributionDto {
         extension: ext_id.to_string(),
         extension_title: ext_title.to_string(),
+        generation,
         id: c.id.clone(),
         slot: c.slot.clone(),
         label: c.label.clone(),
@@ -2089,6 +2129,30 @@ fn contribution_to_dto(
     }
 }
 
+fn decorator_to_dto(
+    ext_id: &str,
+    ext_title: &str,
+    generation: u64,
+    d: &AppDecorator,
+) -> ExtensionDecoratorDto {
+    ExtensionDecoratorDto {
+        extension: ext_id.to_string(),
+        extension_title: one_line_label(ext_title, ext_id),
+        generation,
+        id: d.id.clone(),
+        slot: d.slot.clone(),
+        cardinality: parse_slot_cardinality(&d.cardinality),
+        priority: d.priority,
+        order: d.order,
+        entry_key: d.entry_key.clone(),
+        view: d.view.clone(),
+        params: match &d.params {
+            JsonValue::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        },
+    }
+}
+
 fn error_view_result(
     ext_id: &str,
     view_id: Option<&str>,
@@ -2101,6 +2165,7 @@ fn error_view_result(
         view_id: view_id.unwrap_or("main").to_string(),
         title: title.to_string(),
         runtime: "wasm".to_string(),
+        generation: 0,
         root: json!({
             "type": "alert",
             "title": title,
@@ -2439,6 +2504,11 @@ fn convert_single_line_json(content: &LineContent) -> JsonValue {
                 "viewId": s.target.view,
                 "params": variant_map_json(&s.target.params),
             })),
+        }),
+        LineContent::BuiltinSlot(b) => json!({
+            "type": "builtinSlot",
+            "slot": b.slot,
+            "fallback": b.fallback,
         }),
         LineContent::TableHead(_)
         | LineContent::TableRow(_)
@@ -3125,5 +3195,99 @@ mod tests {
                 .count();
             assert_eq!(count, 1, "tag style {} must not be duplicated", style.tag);
         }
+    }
+
+    #[test]
+    fn builtin_slot_serializes_to_ext_node_json() {
+        let lines = vec![Line {
+            content: LineContent::BuiltinSlot(viewtree::BuiltinSlot {
+                slot: "page.footer".into(),
+                fallback: "Domyślna stopka ąćęłńóśźż".into(),
+            }),
+            card: CardPart::None,
+        }];
+        let json = view_lines_to_json(&lines);
+        assert_eq!(
+            json,
+            json!({
+                "type": "stack",
+                "children": [
+                    {
+                        "type": "builtinSlot",
+                        "slot": "page.footer",
+                        "fallback": "Domyślna stopka ąćęłńóśźż"
+                    }
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn host_overlay_merges_decorators_filters_protected_and_forwards_runtime_plugins() {
+        let fs = MemFs::new();
+        let mut rt = ExtensionRuntimeState::new();
+        rt.set_host_overlay(Some(ExtensionAppOverlayDto {
+            revision: 7,
+            live: vec!["live-demo".into()],
+            decorators: vec![
+                ExtensionDecoratorDto {
+                    extension: "live-demo".into(),
+                    extension_title: "Live Demo".into(),
+                    generation: 3,
+                    id: "footer-wrap".into(),
+                    slot: "page.footer".into(),
+                    cardinality: crate::protocol::SlotCardinality::Wrap,
+                    priority: 10,
+                    order: None,
+                    entry_key: String::new(),
+                    view: "wrap_footer".into(),
+                    params: serde_json::Map::new(),
+                },
+                ExtensionDecoratorDto {
+                    extension: "live-demo".into(),
+                    extension_title: "Live Demo".into(),
+                    generation: 3,
+                    id: "bad-settings".into(),
+                    slot: "settings".into(),
+                    cardinality: crate::protocol::SlotCardinality::Wrap,
+                    priority: 99,
+                    order: None,
+                    entry_key: String::new(),
+                    view: "hijack".into(),
+                    params: serde_json::Map::new(),
+                },
+                ExtensionDecoratorDto {
+                    extension: "disabled-ext".into(),
+                    extension_title: "Disabled".into(),
+                    generation: 1,
+                    id: "blocked".into(),
+                    slot: "page.header".into(),
+                    cardinality: crate::protocol::SlotCardinality::Wrap,
+                    priority: 5,
+                    order: None,
+                    entry_key: String::new(),
+                    view: "v".into(),
+                    params: serde_json::Map::new(),
+                },
+            ],
+            runtime_plugins: vec![crate::protocol::RuntimePluginInspectDto {
+                id: "live-demo".into(),
+                name: "Live Demo".into(),
+                generation: 3,
+                abi_version: 2,
+                ephemeral: true,
+                status: "running".into(),
+                ..crate::protocol::RuntimePluginInspectDto::default()
+            }],
+            ..ExtensionAppOverlayDto::default()
+        }));
+
+        let enabled = HashMap::new();
+        let merged = rt.collect_overlay(&fs, None, None, None, &enabled, UiLanguage::Pl, true);
+        assert_eq!(merged.decorators.len(), 1);
+        assert_eq!(merged.decorators[0].id, "footer-wrap");
+        assert_eq!(merged.decorators[0].generation, 3);
+        assert_eq!(merged.runtime_plugins.len(), 1);
+        assert_eq!(merged.runtime_plugins[0].generation, 3);
     }
 }

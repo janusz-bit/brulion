@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "en",
-  "keyCount": 6410,
+  "keyCount": 6411,
   "messages": {
     "a11yCopyCode": "Copy code",
     "a11yDiagramZoomIn": "Zoom in diagram",
@@ -2135,6 +2135,7 @@
     "extBadgeRuntimeNativeHint": "Plugins run in the app’s sandboxed WebAssembly engine.",
     "extBadgeRuntimeWasm": "Browser WASM sandbox",
     "extBadgeRuntimeWasmHint": "Extensions run in a WebAssembly sandbox inside this browser tab.",
+    "extBuiltinSlotUnavailable": "Built-in slot “{slot}” is unavailable here.",
     "extCommandFailed": "Could not run the command of “{name}”",
     "extCommandNotOffered": "No extension offers {id} now. Restricted mode also hides the commands of notebook extensions.",
     "extCommandWorking": "“{name}” is still working…",

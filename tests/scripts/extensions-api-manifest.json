@@ -54,15 +54,19 @@
     },
     {
       "name": "brulion.app.decorate",
-      "status": "gap",
-      "todo": "untracked",
-      "reason": "Implemented in host_dispatch.rs; awaits Stage 3 typed slot-tree decorator UI renderer."
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "slot-trap-on",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::decorate("
     },
     {
       "name": "brulion.app.decorators",
-      "status": "gap",
-      "todo": "untracked",
-      "reason": "Implemented in host_dispatch.rs; awaits Stage 3 typed slot-tree decorator UI renderer."
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "slot-decorators-inspect",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::decorators("
     },
     {
       "name": "brulion.app.inputRule",
@@ -511,6 +515,14 @@
       "match": "e2e_smoke.wasm",
       "fixture": "plugins/e2e-smoke/src/lib.rs",
       "fixtureMatch": "brulion::today("
+    },
+    {
+      "name": "brulion.ui.builtinSlot",
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "ext-builtin-slot-page.footer",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "ui::builtin_slot("
     },
     {
       "name": "brulion.ui.button",
@@ -967,6 +979,38 @@
       "status": "gap",
       "todo": "untracked",
       "reason": "Rendered in Android's share sheet (web/src/shell/AndroidShareSheet.tsx) and the Export page dialog (web/src/views/ContentExportDialog.tsx), covered by Vitest; no running-app test (an Android share needs the emulator lane). ctx.shared.files is not filled yet, and the browser's share target and \"Open with\" show no share actions. In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
+    },
+    {
+      "name": "page.header",
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "ext-contrib-page.header-smoke-page-header",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"slot\": \"page.header\""
+    },
+    {
+      "name": "page.footer",
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "ext-contrib-page.footer-smoke-page-footer-item",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"slot\": \"page.footer\""
+    },
+    {
+      "name": "agents.composer.controls",
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "ext-contrib-agents.composer.controls-smoke-composer-ctrl",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"slot\": \"agents.composer.controls\""
+    },
+    {
+      "name": "agents.composer.below",
+      "status": "tested",
+      "test": "tests/desktop/extension-slot-tree.test.mjs",
+      "match": "ext-contrib-agents.composer.below-smoke-composer-below",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"slot\": \"agents.composer.below\""
     }
   ],
   "replaceableViews": [

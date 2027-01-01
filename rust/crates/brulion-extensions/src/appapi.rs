@@ -425,7 +425,8 @@ pub fn theme_layer_table(layer: &ThemeLayer) -> VariantMap {
 // ---- Slots ------------------------------------------------------------------------------------------
 
 /// The slots, as `brulion.app.contribute` names them: toolbar, statusbar, sidebar, pageMenu,
-/// blockMenu, slash, tabMenu, folderMenu, bottomNav, keyboardToolbar, share (docs/EXTENSIONS.md).
+/// blockMenu, slash, tabMenu, folderMenu, bottomNav, keyboardToolbar, share, page.header,
+/// page.footer, agents.composer.controls, agents.composer.below (docs/EXTENSIONS.md).
 pub fn contribution_slots() -> &'static [&'static str] {
     &[
         "toolbar",
@@ -439,11 +440,59 @@ pub fn contribution_slots() -> &'static [&'static str] {
         "bottomNav",
         "keyboardToolbar",
         "share",
+        "page.header",
+        "page.footer",
+        "agents.composer.controls",
+        "agents.composer.below",
     ]
 }
 
 pub fn is_contribution_slot(slot: &str) -> bool {
     contribution_slots().contains(&slot)
+}
+
+/// Protected built-in views/slots that plugins may NEVER replace or wrap.
+pub fn is_protected_slot(slot: &str) -> bool {
+    matches!(slot.trim(), "settings" | "extensions")
+}
+
+/// Declarative UI slots that a plugin may target with `brulion.app.decorate` or ABI v2 manifest
+/// `decorators`. Protected slots (`settings`, `extensions`) are hard-forbidden.
+pub fn decorator_slots() -> &'static [&'static str] {
+    &[
+        // Stage 3 declarative slots
+        "page.header",
+        "page.footer",
+        "agents.composer.controls",
+        "agents.composer.below",
+        "agents.toolCard",
+        "note.blockRenderer",
+        "agents.mentionProvider",
+        // Built-in views (replaceable_views() + canonical aliases/extensions)
+        "journals",
+        "journal",
+        "tasks",
+        "calendar",
+        "habits",
+        "graph",
+        "allPages",
+        "tags",
+        "search",
+        "gym",
+        "flashcards",
+        // Additional kernel slots
+        "inspector.panels",
+        "editor.inputRule",
+        "editor.pasteTransform",
+        "search.quickAction",
+        "file.viewer",
+        "app.view",
+    ]
+}
+
+/// Whether `slot` is an allowed decorator target (and never a protected slot).
+pub fn is_decorator_slot(slot: &str) -> bool {
+    !is_protected_slot(slot) && decorator_slots().contains(&slot)
 }
 
 /// An item an extension put into a slot. Exactly one of command, view, page, run, insert says
@@ -490,6 +539,13 @@ pub const MAX_KEYBOARD_TOOLBAR_PER_EXTENSION: usize = 4;
 pub const MAX_KEYBOARD_TOOLBAR_ITEMS: usize = 8;
 pub const MAX_SHARE_ACTIONS_PER_EXTENSION: usize = 4;
 pub const MAX_SHARE_ACTIONS: usize = 8;
+/// Stage 3 declarative list slot caps: of one extension, of all.
+pub const MAX_PAGE_SLOT_PER_EXTENSION: usize = 4;
+pub const MAX_PAGE_SLOT_ITEMS: usize = 12;
+pub const MAX_COMPOSER_CONTROLS_PER_EXTENSION: usize = 2;
+pub const MAX_COMPOSER_CONTROLS_ITEMS: usize = 6;
+pub const MAX_COMPOSER_BELOW_PER_EXTENSION: usize = 2;
+pub const MAX_COMPOSER_BELOW_ITEMS: usize = 4;
 
 /// How many items a slot takes: of one extension, of every extension together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -506,6 +562,12 @@ pub fn contribution_limits(slot: &str) -> ContributionLimits {
             MAX_KEYBOARD_TOOLBAR_ITEMS,
         ),
         "share" => (MAX_SHARE_ACTIONS_PER_EXTENSION, MAX_SHARE_ACTIONS),
+        "page.header" | "page.footer" => (MAX_PAGE_SLOT_PER_EXTENSION, MAX_PAGE_SLOT_ITEMS),
+        "agents.composer.controls" => (
+            MAX_COMPOSER_CONTROLS_PER_EXTENSION,
+            MAX_COMPOSER_CONTROLS_ITEMS,
+        ),
+        "agents.composer.below" => (MAX_COMPOSER_BELOW_PER_EXTENSION, MAX_COMPOSER_BELOW_ITEMS),
         _ => (MAX_CONTRIBUTIONS_PER_SLOT, MAX_CONTRIBUTIONS_IN_SLOT),
     };
     ContributionLimits { per_extension, all }
@@ -1501,5 +1563,84 @@ mod tests {
             notebook_setting_rows(&config).len(),
             notebook_settings().len()
         );
+    }
+
+    #[test]
+    fn stage3_slots_and_decorator_allowlist() {
+        for slot in [
+            "page.header",
+            "page.footer",
+            "agents.composer.controls",
+            "agents.composer.below",
+        ] {
+            assert!(
+                is_contribution_slot(slot),
+                "{slot} must be a contribution slot"
+            );
+            assert!(is_decorator_slot(slot), "{slot} must be a decorator slot");
+        }
+        assert_eq!(
+            contribution_limits("page.header"),
+            ContributionLimits {
+                per_extension: 4,
+                all: 12
+            }
+        );
+        assert_eq!(
+            contribution_limits("page.footer"),
+            ContributionLimits {
+                per_extension: 4,
+                all: 12
+            }
+        );
+        assert_eq!(
+            contribution_limits("agents.composer.controls"),
+            ContributionLimits {
+                per_extension: 2,
+                all: 6
+            }
+        );
+        assert_eq!(
+            contribution_limits("agents.composer.below"),
+            ContributionLimits {
+                per_extension: 2,
+                all: 4
+            }
+        );
+        for slot in [
+            "agents.toolCard",
+            "note.blockRenderer",
+            "agents.mentionProvider",
+            "journal",
+            "gym",
+            "flashcards",
+            "inspector.panels",
+            "editor.inputRule",
+            "editor.pasteTransform",
+            "search.quickAction",
+            "file.viewer",
+            "app.view",
+        ] {
+            assert!(is_decorator_slot(slot), "{slot} must be a decorator slot");
+        }
+        for view in replaceable_views() {
+            assert!(is_decorator_slot(view), "{view} must be a decorator slot");
+        }
+        assert!(is_protected_slot("settings"));
+        assert!(is_protected_slot("extensions"));
+        assert!(!is_decorator_slot("settings"));
+        assert!(!is_decorator_slot("extensions"));
+        assert!(!is_decorator_slot("unknown.slot"));
+        assert!(!decorator_slots().contains(&"settings"));
+        assert!(!decorator_slots().contains(&"extensions"));
+
+        let item = map(&[
+            ("id", vtext("notatka_naglowek")),
+            ("label", vtext("Zażółć gęślą jaźń")),
+            ("command", vtext("run")),
+        ]);
+        let c = contribution_from("page.header", &item).unwrap();
+        assert_eq!(c.slot, "page.header");
+        assert_eq!(c.label, "Zażółć gęślą jaźń");
     }
 }

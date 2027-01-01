@@ -43,10 +43,12 @@ import {
   type BaseCellChange,
   type BaseCellSaveOutcome,
 } from '@/views/BasesView';
+import { ExtensionKeyedSlot } from './ExtensionSlotHost';
 import { InlineExtensionViewBlock } from './InlineExtensionViewBlock';
 import { InlineMarkdown } from './InlineMarkdown';
 import { InteractiveTableBlock } from './InteractiveTableBlock';
 import { MathRenderer } from './MathRenderer';
+import { isReservedBlockLang } from './slotResolver';
 import { MediaEmbedCard } from './MediaEmbedCard';
 import { parseMediaEmbedFallback } from './mediaEmbedFallback';
 import { SocialEmbedCard } from './SocialEmbedCard';
@@ -1255,7 +1257,23 @@ export function InlineRichBlock({
 
       <div id={bodyId} className="irb__body">
         {detected.kind === 'code' ? (
-          <CodeBlockView language={detected.lang || 'text'} code={detected.body} />
+          isReservedBlockLang(detected.lang || 'text') ? (
+            <CodeBlockView language={detected.lang || 'text'} code={detected.body} />
+          ) : (
+            <ExtensionKeyedSlot
+              slot="note.blockRenderer"
+              entryKey={(detected.lang || 'text').toLowerCase()}
+              params={{
+                lang: (detected.lang || 'text').toLowerCase(),
+                code: detected.body,
+                body: detected.body,
+                page: pageId ?? '',
+                pageId: pageId ?? '',
+                blockId: block.id,
+              }}
+              fallback={<CodeBlockView language={detected.lang || 'text'} code={detected.body} />}
+            />
+          )
         ) : detected.kind === 'math' ? (
           <div role="math" aria-label={detected.body}>
             <MathRenderer tex={detected.body} display />

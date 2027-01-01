@@ -126,11 +126,13 @@ import {
   saveVaultImages,
 } from '@/shell/insertVaultImage';
 import { textHasFlashcardTag } from '@/shell/plainText';
+import { ExtensionKeyedSlot, ExtensionWrapSlot } from '@/shell/ExtensionSlotHost';
 import {
   collectInlineRichKeys,
   detectInlineRichBlock,
   type DetectedInlineRichBlock,
 } from '@/shell/InlineRichBlock';
+import { isReservedBlockLang } from '@/shell/slotResolver';
 import { XPostEmbedCard } from '@/shell/XPostEmbedCard';
 import { YouTubeEmbedCard } from '@/shell/YouTubeEmbedCard';
 import { MediaEmbedCard } from '@/shell/MediaEmbedCard';
@@ -174,7 +176,7 @@ import {
 } from '@/shell/NoteEncryptionModal';
 import { PageHistoryModal } from '@/shell/PageHistoryModal';
 import { PageQrModal } from '@/shell/PageQrModal';
-import { ShellContributionItems } from '@/shell/ShellContributionItems';
+import { ExtensionSlot, ShellContributionItems } from '@/shell/ShellContributionItems';
 import { ContentExportDialog } from './ContentExportDialog';
 import { PropertiesModal, useSaveMadeFrom } from '@/shell/PropertiesModal';
 import {
@@ -3185,8 +3187,26 @@ export function PageView({
       <CodeBlockView language={detected.lang || 'text'} code={detected.body} />
     );
     switch (detected.kind) {
-      case 'code':
-        return wrap(sourceFallback());
+      case 'code': {
+        const lang = (detected.lang || 'text').toLowerCase();
+        const builtin = sourceFallback();
+        if (isReservedBlockLang(lang)) return wrap(builtin);
+        return wrap(
+          <ExtensionKeyedSlot
+            slot="note.blockRenderer"
+            entryKey={lang}
+            params={{
+              lang,
+              code: detected.body,
+              body: detected.body,
+              page: page.id,
+              pageId: page.id,
+              blockId: block.id,
+            }}
+            fallback={builtin}
+          />,
+        );
+      }
       case 'math':
         return wrap(<MathRenderer tex={detected.body} display />);
       case 'callout': {
@@ -3520,6 +3540,15 @@ export function PageView({
       ) : null}
 
       <div className="page-header">
+        <ExtensionWrapSlot
+          slot="page.header"
+          params={{
+            page: page.id,
+            pageId: page.id,
+            title: page.title,
+            compact,
+          }}
+        >
         {!isSplitPane && (arrivedFromPage || navigationOrigin) ? (
           <div className="page-origin-row">
             <button
@@ -5019,6 +5048,8 @@ export function PageView({
             </div>
           </div>
         ) : null}
+        <ExtensionSlot slot="page.header" pagePath={page.id} />
+        </ExtensionWrapSlot>
       </div>
 
       {findBarOpen && !isLockedEncryptedNote ? (
@@ -5788,26 +5819,38 @@ export function PageView({
         </section>
       ) : null}
 
-      {!compact && pageStats ? (
-        <footer className="page-footer-bar" data-testid="page-footer-bar">
-          <button
-            type="button"
-            className="page-stats-pill voice-meta"
-            data-testid="page-stats-pill"
-            title={pageStatsTooltip}
-            onClick={() => void openMaintenanceTab('stats')}
-          >
-            <BarChart3 size={13} aria-hidden="true" />
-            <span>
-              {t('lifecycleStatsPagePill', {
-                words: tp('countWords', pageStats.words),
-                chars: tp('countChars', pageStats.characters),
-                minutes: pageStats.readingMinutes,
-              })}
-            </span>
-          </button>
-        </footer>
-      ) : null}
+      <ExtensionWrapSlot
+        slot="page.footer"
+        params={{
+          page: page.id,
+          pageId: page.id,
+          title: page.title,
+          compact,
+          words: pageStats?.words ?? 0,
+        }}
+      >
+        {!compact && pageStats ? (
+          <footer className="page-footer-bar" data-testid="page-footer-bar">
+            <button
+              type="button"
+              className="page-stats-pill voice-meta"
+              data-testid="page-stats-pill"
+              title={pageStatsTooltip}
+              onClick={() => void openMaintenanceTab('stats')}
+            >
+              <BarChart3 size={13} aria-hidden="true" />
+              <span>
+                {t('lifecycleStatsPagePill', {
+                  words: tp('countWords', pageStats.words),
+                  chars: tp('countChars', pageStats.characters),
+                  minutes: pageStats.readingMinutes,
+                })}
+              </span>
+            </button>
+          </footer>
+        ) : null}
+        <ExtensionSlot slot="page.footer" pagePath={page.id} />
+      </ExtensionWrapSlot>
 
       {!isSplitPane ? (
         <>

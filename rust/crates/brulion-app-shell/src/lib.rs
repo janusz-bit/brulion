@@ -61,6 +61,7 @@ mod rich_blocks;
 mod security;
 mod settings_parity_m7;
 pub mod shell;
+pub mod slot_resolver;
 mod spell_writing;
 mod store_file;
 pub use spell_writing::{SpellSuggestJob, SpellSuggestPlan};
@@ -96,6 +97,11 @@ pub use paper_pdf::{PaperPdfOptions, PaperPdfRenderer, render_paper_document_to_
 pub use protocol::*;
 pub use security::note_display_title;
 pub use shell::{AppShell, ShellConfig};
+pub use slot_resolver::{
+    MAX_WRAP_DEPTH, SlotLimits, SlotResolvePolicy, WrapResolution, eval_chain, is_protected_slot,
+    normalize_slot_id, parse_slot_cardinality, resolve_chain_slot, resolve_keyed_slot,
+    resolve_list_slot, resolve_single_slot, resolve_wrap_slot, slot_limits,
+};
 pub use theme::{
     compute_css_variables, normalize_dark_surface, normalize_light_surface, shell_background_rgb,
 };

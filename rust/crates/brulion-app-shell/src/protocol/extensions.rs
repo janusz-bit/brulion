@@ -122,6 +122,47 @@ pub struct ExtensionPaletteCommandDto {
     pub key: Option<String>,
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+/// Cardinality governing how multiple plugin registrations for the same UI slot resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SlotCardinality {
+    Single,
+    List,
+    Keyed,
+    Chain,
+    #[default]
+    Wrap,
+}
+
+/// Declarative UI slot decorator registered by a plugin (`brulion.app.decorate` or ABI v2 manifest).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDecoratorDto {
+    pub extension: String,
+    pub extension_title: String,
+    #[serde(default)]
+    pub generation: u64,
+    pub id: String,
+    pub slot: String,
+    #[serde(default)]
+    pub cardinality: SlotCardinality,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub entry_key: String,
+    pub view: String,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub params: serde_json::Map<String, serde_json::Value>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +170,8 @@ pub struct ExtensionAppOverlayDto {
     pub revision: u64,
     #[serde(default)]
     pub contributions: Vec<ExtensionContributionDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorators: Vec<ExtensionDecoratorDto>,
     #[serde(default)]
     pub theme_vars: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -481,8 +524,10 @@ pub struct ExtensionSettingsResult {
 pub struct ExtensionContributionDto {
     pub extension: String,
     pub extension_title: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub generation: u64,
     pub id: String,
-    /// Documented slots from `docs/EXTENSIONS.md`: `"sidebar" | "toolbar" | "statusbar" | "pageMenu" | "blockMenu" | "slash" | "tabMenu" | "folderMenu" | "bottomNav" | "keyboardToolbar" | "share"` (plus legacy `"mobileBar"` alias).
+    /// Documented slots from `docs/EXTENSIONS.md`: `"sidebar" | "toolbar" | "statusbar" | "pageMenu" | "blockMenu" | "slash" | "tabMenu" | "folderMenu" | "bottomNav" | "keyboardToolbar" | "share" | "page.header" | "page.footer" | "agents.composer.controls" | "agents.composer.below"` (plus legacy `"mobileBar"` alias).
     pub slot: String,
     pub label: String,
     #[serde(default)]
@@ -690,6 +735,8 @@ pub struct ExtensionSandboxRenderViewResult {
     pub view_id: String,
     pub title: String,
     pub runtime: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub generation: u64,
     pub root: serde_json::Value,
     pub logs: Vec<String>,
     pub duration_ms: u64,

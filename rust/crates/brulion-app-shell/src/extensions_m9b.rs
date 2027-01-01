@@ -2237,6 +2237,7 @@ fn builtin_contributions(lang: UiLanguage) -> [ExtensionContributionDto; 2] {
         ExtensionContributionDto {
             extension: "silownia".into(),
             extension_title: builtin_extension_title("silownia", lang),
+            generation: 0,
             id: "quick-log-set".into(),
             slot: "sidebar".into(),
             label: label("Zapisz serię", "Log workout set", "Satz eintragen"),
@@ -2251,6 +2252,7 @@ fn builtin_contributions(lang: UiLanguage) -> [ExtensionContributionDto; 2] {
         ExtensionContributionDto {
             extension: "nawyki".into(),
             extension_title: builtin_extension_title("nawyki", lang),
+            generation: 0,
             id: "quick-checkin".into(),
             slot: "pageMenu".into(),
             label: label("Odznacz nawyk", "Check in habit", "Gewohnheit abhaken"),
@@ -2460,6 +2462,7 @@ pub fn extensions_sandbox_render_view(
             view_id,
             title: title.clone(),
             runtime: "wasm-sandbox".into(),
+            generation: 0,
             root: ui_stack(vec![ui_alert(&title, &disabled_msg, "warning")]),
             logs: vec![format!("sandbox render blocked: {cid} is disabled")],
             duration_ms: 0,
@@ -2845,6 +2848,7 @@ pub fn extensions_sandbox_render_view(
         view_id,
         title,
         runtime: "wasm-sandbox".into(),
+        generation: 0,
         root,
         logs,
         duration_ms: 1,
@@ -2957,6 +2961,7 @@ mod tests {
         "alert",
         "divider",
         "empty",
+        "builtinSlot",
     ];
 
     fn assert_valid_ext_node_tree(node: &JsonValue, path: &str) {
@@ -3027,6 +3032,20 @@ mod tests {
                     obj.get("level").and_then(JsonValue::as_u64).is_some(),
                     "heading at {path} missing numeric 'level'"
                 );
+            }
+            "builtinSlot" => {
+                assert!(
+                    obj.get("slot")
+                        .and_then(JsonValue::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "builtinSlot at {path} missing non-empty 'slot'"
+                );
+                if let Some(fb) = obj.get("fallback") {
+                    assert!(
+                        fb.is_string(),
+                        "builtinSlot at {path} 'fallback' must be a string"
+                    );
+                }
             }
             "stats" => {
                 let items = obj

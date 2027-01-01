@@ -14736,6 +14736,12 @@
           },
           "type": "array"
         },
+        "decorators": {
+          "items": {
+            "$ref": "#/$defs/ExtensionDecoratorDto"
+          },
+          "type": "array"
+        },
         "destinations": {
           "default": [],
           "items": {
@@ -14968,6 +14974,11 @@
         "extensionTitle": {
           "type": "string"
         },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "icon": {
           "default": "",
           "type": "string"
@@ -14986,7 +14997,7 @@
           ]
         },
         "slot": {
-          "description": "Documented slots from `docs/EXTENSIONS.md`: `\"sidebar\" | \"toolbar\" | \"statusbar\" | \"pageMenu\" | \"blockMenu\" | \"slash\" | \"tabMenu\" | \"folderMenu\" | \"bottomNav\" | \"keyboardToolbar\" | \"share\"` (plus legacy `\"mobileBar\"` alias).",
+          "description": "Documented slots from `docs/EXTENSIONS.md`: `\"sidebar\" | \"toolbar\" | \"statusbar\" | \"pageMenu\" | \"blockMenu\" | \"slash\" | \"tabMenu\" | \"folderMenu\" | \"bottomNav\" | \"keyboardToolbar\" | \"share\" | \"page.header\" | \"page.footer\" | \"agents.composer.controls\" | \"agents.composer.below\"` (plus legacy `\"mobileBar\"` alias).",
           "type": "string"
         },
         "target": {
@@ -15034,6 +15045,66 @@
       "required": [
         "revision",
         "items"
+      ],
+      "type": "object"
+    },
+    "ExtensionDecoratorDto": {
+      "description": "Declarative UI slot decorator registered by a plugin (`brulion.app.decorate` or ABI v2 manifest).",
+      "properties": {
+        "cardinality": {
+          "$ref": "#/$defs/SlotCardinality",
+          "default": "wrap"
+        },
+        "entryKey": {
+          "type": "string"
+        },
+        "extension": {
+          "type": "string"
+        },
+        "extensionTitle": {
+          "type": "string"
+        },
+        "generation": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "order": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "params": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "priority": {
+          "default": 0,
+          "format": "int32",
+          "type": "integer"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "extension",
+        "extensionTitle",
+        "generation",
+        "id",
+        "slot",
+        "cardinality",
+        "priority",
+        "view"
       ],
       "type": "object"
     },
@@ -15325,6 +15396,11 @@
         },
         "extensionId": {
           "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "logs": {
           "items": {
@@ -22383,6 +22459,17 @@
           "type": "object"
         }
       ]
+    },
+    "SlotCardinality": {
+      "description": "Cardinality governing how multiple plugin registrations for the same UI slot resolve.",
+      "enum": [
+        "single",
+        "list",
+        "keyed",
+        "chain",
+        "wrap"
+      ],
+      "type": "string"
     },
     "SnippetsListResult": {
       "properties": {

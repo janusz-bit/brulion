@@ -139,6 +139,7 @@ export function ExtensionHostView({
             extensionId: res.extensionId,
             viewId: res.viewId,
             title: res.title,
+            generation: res.generation ?? 0,
             error: res.error ?? undefined,
             root: res.root as unknown as ExtNodeDto,
             logs: res.logs,
@@ -245,6 +246,7 @@ export function ExtensionHostView({
             extensionId: res.extensionId,
             viewId: res.viewId,
             title: res.title,
+            generation: res.generation ?? 0,
             error: res.error ?? undefined,
             root: res.root as unknown as ExtNodeDto,
             logs: res.logs,
@@ -287,12 +289,17 @@ export function ExtensionHostView({
     ],
   );
 
+  const pluginGen = result?.generation ?? 0;
+
   return (
     <div
       className="view-container"
       data-testid="extension-host-view"
       data-extension-id={extensionId}
       data-view-id={currentViewId}
+      data-plugin={extensionId || undefined}
+      data-plugin-gen={extensionId ? String(pluginGen) : undefined}
+      data-slot={replacedBuiltin || 'app.view'}
     >
       <header className="view-header">
         <div>
@@ -331,6 +338,9 @@ export function ExtensionHostView({
           activeViewId={currentViewId}
           vaultPath={vaultPath}
           disabled={busy}
+          pluginId={extensionId}
+          pluginGen={pluginGen}
+          slotId={replacedBuiltin || 'app.view'}
           onAction={(actionId, payload, formState) => void handleAction(actionId, payload, formState)}
           onOpenView={(nextViewId, params) => void renderView(nextViewId, params)}
           onRunCommand={(cmdId) => void runExtensionCommand(extensionId, cmdId)}

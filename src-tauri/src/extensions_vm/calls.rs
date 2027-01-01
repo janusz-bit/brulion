@@ -228,6 +228,7 @@ pub(super) fn call_given_up(origin: &CallOrigin, extension: &str) -> CallDone {
                 extension_id: extension.to_owned(),
                 view_id: view_id.clone(),
                 title: extension.to_owned(),
+                generation: 0,
                 root: ExtNodeDto::Alert {
                     title: String::new(),
                     text: AI_CALL_ENDED.to_owned(),

@@ -33,6 +33,8 @@ pub const MAX_INPUT: usize = 20000;
 pub const MAX_DEPTH: usize = 32;
 /// Tabs of one line.
 pub const MAX_TABS: usize = 8;
+/// Nested `wrap` decorator layers around a built-in UI slot.
+pub const MAX_WRAP_DEPTH: usize = 4;
 
 /// A text's, a button's, a stat's, a progress bar's colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -583,6 +585,13 @@ pub struct Pager {
     pub reset: Option<PagerStep>,
 }
 
+/// Placeholder inside a `wrap` decorator view where the wrapped built-in UI mounts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuiltinSlot {
+    pub slot: String,
+    pub fallback: String,
+}
+
 /// What a line holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LineContent {
@@ -609,6 +618,7 @@ pub enum LineContent {
     Tabs(Tabs),
     Timer(Timer),
     Pager(Pager),
+    BuiltinSlot(BuiltinSlot),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1258,6 +1268,23 @@ fn pager_node(node: &VariantMap) -> Pager {
     }
 }
 
+/// A `builtinSlot` placeholder node inside a `wrap` decorator view: requires a non-empty `slot`
+/// matching `[A-Za-z0-9._-]{1,128}` and normalizes `fallback` to one line (<= 200 UTF-16 units).
+fn builtin_slot_node(node: &VariantMap) -> Option<BuiltinSlot> {
+    let slot = text_at(node, "slot").trim().to_string();
+    if slot.is_empty()
+        || slot.len() > 128
+        || !slot
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return None;
+    }
+    let fallback_raw = brulion_qt::simplified(&text_at(node, "fallback"));
+    let fallback = crate::text::left(&fallback_raw, 200).to_string();
+    Some(BuiltinSlot { slot, fallback })
+}
+
 /// What a lines list is being parsed into: the lines so far, cut at [`MAX_LINES`].
 #[derive(Default)]
 struct Lines {
@@ -1465,6 +1492,11 @@ impl Lines {
                 stop: text_at(node, "stop"),
             })),
             "pager" => self.add(LineContent::Pager(pager_node(node))),
+            "builtinSlot" => {
+                if let Some(b) = builtin_slot_node(node) {
+                    self.add(LineContent::BuiltinSlot(b));
+                }
+            }
             _ => {
                 let Some(control) = control_of(node) else {
                     return; // any other kind is left out
@@ -1516,6 +1548,7 @@ pub fn line_kind_name(content: &LineContent) -> &'static str {
         LineContent::Tabs(_) => "tabs",
         LineContent::Timer(_) => "timer",
         LineContent::Pager(_) => "pager",
+        LineContent::BuiltinSlot(_) => "builtinSlot",
     }
 }
 
@@ -1800,5 +1833,59 @@ mod tests {
         assert_eq!(line_kind_name(&lines[0].content), "heading");
         assert_eq!(lines[1].card, CardPart::First);
         assert_eq!(lines[2].card, CardPart::Last);
+    }
+
+    #[test]
+    fn builtin_slot_parsing_and_validation() {
+        assert_eq!(MAX_WRAP_DEPTH, 4);
+        let long_fallback = format!("Zażółć gęślą jaźń {}", "ą".repeat(250));
+        let node = vmap([
+            ("type", vtext("column")),
+            (
+                "children",
+                Variant::List(vec![
+                    vmap([
+                        ("type", vtext("builtinSlot")),
+                        ("slot", vtext("page.footer")),
+                        ("fallback", vtext("  Stopka\nnotatki\tąćęłńóśźż  ")),
+                    ]),
+                    vmap([
+                        ("type", vtext("builtinSlot")),
+                        ("slot", vtext("agents.toolCard")),
+                        ("fallback", vtext(&long_fallback)),
+                    ]),
+                    // Empty slot rejected
+                    vmap([("type", vtext("builtinSlot")), ("slot", vtext("   "))]),
+                    // Invalid characters rejected (no spaces, slashes, HTML)
+                    vmap([
+                        ("type", vtext("builtinSlot")),
+                        ("slot", vtext("page/footer<script>")),
+                    ]),
+                    // Over 128 chars rejected
+                    vmap([
+                        ("type", vtext("builtinSlot")),
+                        ("slot", vtext("a".repeat(129))),
+                    ]),
+                ]),
+            ),
+        ]);
+        let lines = parse_view(&node.to_map());
+        assert_eq!(lines.len(), 2);
+        assert_eq!(line_kind_name(&lines[0].content), "builtinSlot");
+        assert_eq!(
+            lines[0].content,
+            LineContent::BuiltinSlot(BuiltinSlot {
+                slot: "page.footer".into(),
+                fallback: "Stopka notatki ąćęłńóśźż".into(),
+            })
+        );
+        match &lines[1].content {
+            LineContent::BuiltinSlot(b) => {
+                assert_eq!(b.slot, "agents.toolCard");
+                assert_eq!(brulion_util::strings::utf16_len(&b.fallback), 200);
+                assert!(b.fallback.starts_with("Zażółć gęślą jaźń"));
+            }
+            other => panic!("expected BuiltinSlot, got {other:?}"),
+        }
     }
 }

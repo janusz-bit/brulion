@@ -6709,4 +6709,5 @@ export const de: TranslationDict = {
     "{count} Zellen wurden in der Datei geändert und nicht überschrieben. Deine Werte wurden nicht gespeichert.",
   baseGridCellsConflictMany:
     "{count} Zellen wurden in der Datei geändert und nicht überschrieben. Deine Werte wurden nicht gespeichert.",
+  extBuiltinSlotUnavailable: "Integrierter Bereich „{slot}“ ist hier nicht verfügbar.",
 };

@@ -6697,4 +6697,5 @@ export const en: TranslationDict = {
     '{count} cells changed in the file and were not overwritten. Your values were not saved.',
   baseGridCellsConflictMany:
     '{count} cells changed in the file and were not overwritten. Your values were not saved.',
+  extBuiltinSlotUnavailable: 'Built-in slot “{slot}” is unavailable here.',
 };

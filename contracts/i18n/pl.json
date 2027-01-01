@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "pl",
-  "keyCount": 6410,
+  "keyCount": 6411,
   "messages": {
     "a11yCopyCode": "Kopiuj kod",
     "a11yDiagramZoomIn": "Powiększ diagram",
@@ -2135,6 +2135,7 @@
     "extBadgeRuntimeNativeHint": "Wtyczki działają w piaskownicy WebAssembly aplikacji.",
     "extBadgeRuntimeWasm": "Piaskownica WASM w przeglądarce",
     "extBadgeRuntimeWasmHint": "Rozszerzenia działają w piaskownicy WebAssembly w tej karcie przeglądarki.",
+    "extBuiltinSlotUnavailable": "Wbudowany slot „{slot}” jest tutaj niedostępny.",
     "extCommandFailed": "Nie udało się uruchomić polecenia rozszerzenia „{name}”",
     "extCommandNotOffered": "Żadne rozszerzenie nie udostępnia teraz {id}. Tryb ograniczony też ukrywa polecenia rozszerzeń z notatnika.",
     "extCommandWorking": "„{name}” wciąż pracuje…",

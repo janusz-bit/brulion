@@ -341,3 +341,95 @@ describe('an extension view’s pictures and “Show pictures from the web”', 
     expect(screen.getByTestId('ext-picture-waiting')).toHaveTextContent(`Picture from ${HOST}`);
   });
 });
+
+describe('ExtensionViewRenderer — builtinSlot, isolation attributes, and fallbackOnError', () => {
+  const initialState = useAppStore.getState();
+
+  afterEach(() => {
+    useAppStore.setState(initialState, true);
+    vi.clearAllMocks();
+  });
+
+  it('renders builtinSlot via renderBuiltinSlot and emits data-plugin/data-plugin-gen/data-slot', () => {
+    useAppStore.setState({ language: 'en' });
+    render(
+      <ExtensionViewRenderer
+        node={{
+          type: 'stack',
+          children: [
+            { type: 'text', text: 'Plugin banner', icon: '', tone: '', muted: false },
+            { type: 'builtinSlot', slot: 'page.footer' } as unknown as ExtNodeDto,
+          ],
+        }}
+        activeViewId="footer_wrap"
+        pluginId="wasm:smoke"
+        pluginGen={4}
+        slotId="page.footer"
+        wrapDepth={0}
+        renderBuiltinSlot={(slot) => <span data-testid="embedded-builtin">Built-in {slot}</span>}
+        {...handlers}
+      />,
+    );
+
+    const root = screen.getByTestId('extension-view-renderer');
+    expect(root).toHaveAttribute('data-plugin', 'wasm:smoke');
+    expect(root).toHaveAttribute('data-plugin-gen', '4');
+    expect(root).toHaveAttribute('data-slot', 'page.footer');
+    expect(screen.getByTestId('ext-builtin-slot-page.footer')).toHaveAttribute(
+      'data-builtin-slot',
+      'page.footer',
+    );
+    expect(screen.getByTestId('embedded-builtin')).toHaveTextContent('Built-in page.footer');
+  });
+
+  it('renders custom fallback or localized unavailable notice when builtinSlot is standalone or exceeds MAX_WRAP_DEPTH', () => {
+    useAppStore.setState({ language: 'pl' });
+    const { rerender } = render(
+      <ExtensionViewRenderer
+        node={{ type: 'builtinSlot', slot: 'page.header' }}
+        activeViewId="standalone"
+        {...handlers}
+      />,
+    );
+    expect(screen.getByTestId('ext-builtin-slot-page.header')).toHaveTextContent(
+      'Wbudowany slot „page.header” jest tutaj niedostępny.',
+    );
+
+    rerender(
+      <ExtensionViewRenderer
+        node={{ type: 'builtinSlot', slot: 'page.header', fallback: 'Własny tekst zastępczy' }}
+        activeViewId="standalone"
+        wrapDepth={4}
+        renderBuiltinSlot={() => <span data-testid="should-not-render">Blocked</span>}
+        {...handlers}
+      />,
+    );
+    expect(screen.queryByTestId('should-not-render')).toBeNull();
+    expect(screen.getByTestId('ext-builtin-slot-page.header')).toHaveTextContent(
+      'Własny tekst zastępczy',
+    );
+  });
+
+  it('renders fallbackOnError when renderBuiltinSlot throws during render', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      render(
+        <ExtensionViewRenderer
+          node={{ type: 'builtinSlot', slot: 'page.footer' }}
+          activeViewId="throwing"
+          pluginId="wasm:bad"
+          slotId="page.footer"
+          renderBuiltinSlot={() => {
+            throw new Error('boom inside slot');
+          }}
+          fallbackOnError={<div data-testid="recovered-builtin">Recovered Built-in</div>}
+          {...handlers}
+        />,
+      );
+      expect(screen.getByTestId('recovered-builtin')).toBeInTheDocument();
+      expect(screen.queryByTestId('render-error')).toBeNull();
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+});
