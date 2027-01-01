@@ -24,12 +24,11 @@ test('Plugin Kernel Stage 1: live WASM load, rollback, inspect, docs, and unload
   const wasmBytes = fs.readFileSync(FIXTURE_WASM);
   const validB64 = wasmBytes.toString('base64');
 
-  // 1. Load live WASM plugin (gen 1).
+  // 1. Load read-only live WASM plugin (gen 1 — activates immediately without approval modal).
   const loaded = await app.control.call('load', {
     id: 'pk-stage1-live',
     title: 'Wtyczka Żółć',
     wasmBase64: validB64,
-    permissions: ['write'],
   });
   assert.equal(loaded.ok, true, `expected ok load: ${JSON.stringify(loaded)}`);
   assert.equal(loaded.abiVersion, 1);
@@ -50,7 +49,6 @@ test('Plugin Kernel Stage 1: live WASM load, rollback, inspect, docs, and unload
     id: 'pk-stage1-live',
     title: 'Broken',
     wasmBase64: Buffer.from('not-a-wasm-binary').toString('base64'),
-    permissions: ['write'],
   });
   assert.equal(bad.ok, false);
   assert.equal(bad.generation, gen1);
@@ -65,7 +63,6 @@ test('Plugin Kernel Stage 1: live WASM load, rollback, inspect, docs, and unload
     id: 'pk-stage1-live',
     title: 'Wtyczka Żółć v2',
     wasmBase64: validB64,
-    permissions: ['write'],
   });
   assert.equal(reloaded.ok, true);
   assert.ok(reloaded.generation > gen1, `expected generation > ${gen1}, got ${reloaded.generation}`);

@@ -15,6 +15,7 @@ import {
   type HotkeyBindingDto,
 } from '@/rpc';
 import {
+  subscribeEphemeralPluginApproval,
   subscribeExtensionNotify,
   subscribeExtensionTimers,
 } from '@/rpc/nativeBridge';
@@ -248,6 +249,7 @@ export function AppShell() {
   const hydrateExtensionTimers = useAppStore((s) => s.hydrateExtensionTimers);
   const applyExtensionTimersEvent = useAppStore((s) => s.applyExtensionTimersEvent);
   const handleExtensionNotifyEvent = useAppStore((s) => s.handleExtensionNotifyEvent);
+  const openEphemeralPluginApproval = useAppStore((s) => s.openEphemeralPluginApproval);
   const notebookLuau = useAppStore((s) => luauExtensionsKey(s.extensions));
   const pushToast = useAppStore((s) => s.pushToast);
   const isLocked = useAppStore((s) => s.lockStatus.locked);
@@ -424,7 +426,7 @@ export function AppShell() {
 
   useExtensionReactions(ready);
 
-  // Hydrate persistent extension timers and subscribe to live timer/notify events while unlocked.
+  // Hydrate persistent extension timers and subscribe to live timer/notify/ephemeral-approval events while unlocked.
   useEffect(() => {
     if (!ready || !isTauriRuntime() || isLocked) return;
     void hydrateExtensionTimers();
@@ -434,9 +436,15 @@ export function AppShell() {
     const unsubNotify = subscribeExtensionNotify((evt) => {
       handleExtensionNotifyEvent(evt);
     });
+    const unsubEphemeralApproval = subscribeEphemeralPluginApproval((pending) => {
+      if (!useAppStore.getState().lockStatus.locked) {
+        openEphemeralPluginApproval(pending);
+      }
+    });
     return () => {
       unsubTimers();
       unsubNotify();
+      unsubEphemeralApproval();
     };
   }, [
     ready,
@@ -445,6 +453,7 @@ export function AppShell() {
     hydrateExtensionTimers,
     applyExtensionTimersEvent,
     handleExtensionNotifyEvent,
+    openEphemeralPluginApproval,
   ]);
 
   // The desktop app's events: control requests, navigation, `brulion://` links, tray actions.

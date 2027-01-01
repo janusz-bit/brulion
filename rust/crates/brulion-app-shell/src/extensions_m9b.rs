@@ -2909,7 +2909,7 @@ pub fn extensions_sandbox_eval_console(
         duration_ms: 0,
         mutated_paths: Vec::new(),
         error: Some(
-            "Luau scripting was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead."
+            "blood_toolchain_unavailable: Blood Scratch / REPL requires the desktop app with an external Blood toolchain."
                 .into(),
         ),
     }
@@ -3512,12 +3512,13 @@ mod tests {
             date,
         );
         assert!(!listed.ok);
+        assert!(listed.output.is_empty());
         assert!(
             listed
                 .error
                 .as_deref()
                 .unwrap_or("")
-                .contains("Luau scripting was removed")
+                .contains("blood_toolchain_unavailable")
         );
     }
 

@@ -33,6 +33,7 @@ fn run_command_chains_ask_choose_and_form_questions_and_supports_cancel() {
         switches(&[(id, true)]),
         shared,
         std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
     )
     .expect("open VM session");
     let step1 = session.run_command(id, "ask-flow", None);

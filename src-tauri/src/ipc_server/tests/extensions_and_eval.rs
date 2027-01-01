@@ -39,6 +39,10 @@ fn an_extension_is_listed_with_its_state_and_the_events_it_hears() {
         hooks: vec!["change".to_owned(), "open".to_owned()],
         reactions_stopped: None,
         live: None,
+        ephemeral: false,
+        generation: None,
+        abi_version: None,
+        source_lang: None,
     };
     let mut stopped = extension("page:Zbieg.md", Some("Zbieg.md"));
     stopped.hooks.clear();
@@ -154,17 +158,17 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
     use brulion_crypto::encode_base64;
     let (mut stage, _vault) = Stage::with_full_runtimes(silent());
 
-    // 1. `eval` honestly reports Luau removal in Plugin Kernel Stage 2.
-    let eval_res = stage.call(
-        "eval",
-        serde_json::json!({ "code": "print('Zażółć gęślą jaźń'); return 40 + 2" }),
-    );
-    assert!(!eval_res.ok, "eval must fail after Luau removal");
-    assert!(
-        eval_res.message.contains("luau_removed"),
-        "unexpected eval message: {}",
-        eval_res.message
-    );
+    // 1. `eval` routes to Blood Scratch and honestly reports `blood_toolchain_unavailable`
+    //    when no external Blood compiler is installed (never a fake ok stub).
+    let eval_res = stage.call("eval", serde_json::json!({ "code": "brulion.today()" }));
+    assert!(eval_res.ok, "{} {}", eval_res.code, eval_res.message);
+    if eval_res.result["ok"] == false {
+        assert_eq!(
+            eval_res.result["status"], "blood_toolchain_unavailable",
+            "unexpected eval result: {}",
+            eval_res.result
+        );
+    }
 
     // 2. `console` still returns the numbered console ring buffer and paginates with `since`.
     let console1 = stage.call("console", serde_json::json!({}));
@@ -174,7 +178,7 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
     assert!(console2.ok);
     assert_eq!(console2.result["lines"].as_array().unwrap().len(), 0);
 
-    // 3. `load` rejects legacy Luau `source` with `luau_removed` and loads ABI v2 `wasmBase64`.
+    // 3. `load` rejects legacy Luau `source` with `luau_removed` and stages privileged ABI v2 `wasmBase64`.
     let luau_refused = stage.call(
         "load",
         serde_json::json!({
@@ -206,6 +210,7 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
     );
     assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
     assert_eq!(loaded.result["ok"], true);
+    assert_eq!(loaded.result["pendingApproval"], true);
     assert_eq!(loaded.result["id"], "licznik-live");
     assert!(
         loaded.result["commands"]
@@ -226,6 +231,19 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
         loaded.result
     );
     assert!(loaded.result["contributions"].as_u64().unwrap() >= 1);
+
+    // Explicit UI approval activates the staged privileged plugin for this session.
+    let staged_sha = loaded.result["sha256"]
+        .as_str()
+        .expect("staged sha256")
+        .to_owned();
+    let approved = tauri::async_runtime::block_on(crate::extensions_vm::ext_vm_approve_ephemeral(
+        stage.handle.clone(),
+        "licznik-live".to_owned(),
+        staged_sha,
+    ))
+    .expect("approve ephemeral");
+    assert!(approved.ok, "approval failed: {approved:?}");
 
     // 4. `extensions` reports the live extension, and `contributions` exposes its toolbar button.
     let exts = stage.call("extensions", serde_json::json!({}));
@@ -951,17 +969,22 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
         });
     }
 
-    // 0. Legacy Luau `eval` is retired with an explicit error once unlocked/authorized.
-    let retired = stage.call(
-        "eval",
-        serde_json::json!({ "code": "return brulion.app.state()" }),
-    );
+    // 0. `eval` routes to Blood Scratch (honestly reporting `blood_toolchain_unavailable` when absent).
+    let scratch_eval = stage.call("eval", serde_json::json!({ "code": "brulion.today()" }));
     assert!(
-        !retired.ok && retired.message.contains("luau_removed"),
-        "expected honest luau_removed error from eval, got: {retired:?}"
+        scratch_eval.ok,
+        "eval transport must succeed: {scratch_eval:?}"
     );
+    if scratch_eval.result["ok"] == false {
+        assert_eq!(
+            scratch_eval.result["status"], "blood_toolchain_unavailable",
+            "unexpected eval result: {}",
+            scratch_eval.result
+        );
+    }
 
-    // Load `e2e_smoke.wasm` live over the real control socket with its declared ABI v2 caps.
+    // Load `e2e_smoke.wasm` live over the real control socket with its declared ABI v2 caps,
+    // then explicitly approve via the WebView-only `ext_vm_approve_ephemeral` command.
     let smoke_bytes = std::fs::read(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm"),
@@ -979,6 +1002,18 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
     );
     assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
     assert_eq!(loaded.result["ok"], true);
+    assert_eq!(loaded.result["pendingApproval"], true);
+    let smoke_sha = loaded.result["sha256"]
+        .as_str()
+        .expect("smoke sha256")
+        .to_owned();
+    let approved = tauri::async_runtime::block_on(crate::extensions_vm::ext_vm_approve_ephemeral(
+        stage.handle.clone(),
+        smoke_id.to_owned(),
+        smoke_sha,
+    ))
+    .expect("approve ephemeral");
+    assert!(approved.ok, "approval failed: {approved:?}");
 
     let run_smoke = |stage: &Stage, command: &str, args: Option<serde_json::Value>| {
         tauri::async_runtime::block_on(crate::extensions_vm::ext_vm_run_command(
@@ -1081,14 +1116,13 @@ fn stage1_live_wasm_load_inspect_docs_and_unload_over_ipc() {
 
     let (mut stage, _vault) = Stage::with_full_runtimes(silent());
 
-    // 1. Load live WASM plugin over the real control socket (runs brulion-ipc check_request).
+    // 1. Load read-only live WASM plugin over the real control socket (runs brulion-ipc check_request).
     let loaded = stage.call(
         "load",
         serde_json::json!({
             "id": "pk-stage1-ipc",
             "title": "Wtyczka Żółć",
             "wasmBase64": valid_b64,
-            "permissions": ["write"],
         }),
     );
     assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
@@ -1117,7 +1151,6 @@ fn stage1_live_wasm_load_inspect_docs_and_unload_over_ipc() {
             "id": "pk-stage1-ipc",
             "title": "Broken",
             "wasmBase64": brulion_crypto::encode_base64(b"not-a-wasm-binary"),
-            "permissions": ["write"],
         }),
     );
     assert!(bad.ok, "{} {}", bad.code, bad.message);
@@ -1131,7 +1164,6 @@ fn stage1_live_wasm_load_inspect_docs_and_unload_over_ipc() {
             "id": "pk-stage1-ipc",
             "title": "Wtyczka Żółć v2",
             "wasmBase64": valid_b64,
-            "permissions": ["write"],
         }),
     );
     assert!(reloaded.ok, "{} {}", reloaded.code, reloaded.message);

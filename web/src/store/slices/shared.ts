@@ -1879,7 +1879,7 @@ export const INITIAL_DATA_STATE = {
   userMacros: [] as UserMacroEntry[],
   macrosFileProblem: null as string | null,
   macroDialog: null as AppState['macroDialog'],
-  extensionApprovalTarget: null as { extensionId: string; path?: string } | null,
+  extensionApprovalTarget: null as AppState['extensionApprovalTarget'],
   extensionQuestion: null as ExtSuspendedQuestionDto | null,
   extensionQuestionNative: null as ExtensionQuestionNativeContext | null,
   extensionSettingsTarget: null as { extensionId: string; extensionName?: string } | null,

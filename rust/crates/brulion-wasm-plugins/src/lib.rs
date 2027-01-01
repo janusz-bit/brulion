@@ -20,9 +20,11 @@ pub mod engine;
 mod host_dispatch;
 pub mod middleware;
 pub mod page;
+pub mod relink;
 pub mod sandbox;
 pub mod seams;
 pub mod source_hash;
+pub mod toolchain;
 
 pub use abi::{
     ABI_VERSION, ABI_VERSION_V1, ABI_VERSION_V2, AppTimerRecord, CallRequest, CallResponse,
@@ -60,8 +62,15 @@ pub use middleware::{
 pub use page::{
     MAX_WASM_BYTES, PLUGIN_TAGS, PackPluginOptions, SPECIAL_FOLDERS, WASM_MAGIC, WasmBlockEncoding,
     WasmPayloadSource, WasmPluginPage, default_plugin_folder, is_wasm_plugin_folder,
-    is_wasm_plugin_page, pack_wasm_plugin_note, read_wasm_plugin_page, verify_wasm_sha256,
-    wasm_approved_store_key, wasm_bytes_sha256, wasm_plugin_hash,
+    is_wasm_plugin_page, pack_wasm_plugin_note, read_wasm_plugin_page,
+    update_wasm_plugin_note_preserving_prose, verify_wasm_sha256, wasm_approved_store_key,
+    wasm_bytes_sha256, wasm_plugin_hash,
+};
+pub use relink::{
+    WasmImportDesc, WasmImportEntry, WasmRelinkError, WasmSection, decode_uleb128_u32,
+    encode_import_section_payload, encode_uleb128_u32, encode_wasm_module, inspect_wasm_imports,
+    inspect_wasm_sections, is_allowed_brulion_import, is_canonical_brulion_import,
+    relink_brulion_wasm_imports, relink_import_entry, validate_wasm_header, validate_zero_wasi,
 };
 pub use sandbox::{
     WasmInspectSummary, check_wasm_plugin, check_wasm_plugin_page, inspect_wasm_compiled,
@@ -74,5 +83,11 @@ pub use seams::{
     cap_prompt_sections, parse_prompt_section_output, sanitize_export_filename,
     sanitize_prompt_section, validate_exporter_output, validate_importer_output,
     validate_webhook_trigger_output,
+};
+pub use toolchain::{
+    BLOOD_TOOLCHAIN_UNAVAILABLE_CODE, BloodToolchainError, BloodToolchainPaths,
+    BloodToolchainStatus, contains_forbidden_path_chars, current_toolchain_platform,
+    discover_blood_binary, discover_blood_toolchain, discover_wasm_ld, parse_blood_package_caps,
+    probe_blood_toolchain, validate_blood_package_caps, validate_executable_path,
 };
 pub use wasmi::{Engine as WasmiEngine, Module as WasmiModule};

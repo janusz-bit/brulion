@@ -201,7 +201,19 @@ fn a_live_wasm_extension_reacts_again_once_it_is_loaded_again() {
         wasm_base64: Some(hooks_b64),
     };
     let loaded = notebook.session.load_live_extension(spec.clone(), false);
-    assert!(loaded.result.ok, "{:?}", loaded.result.error);
+    assert!(
+        loaded.result.ok && loaded.result.pending_approval,
+        "{:?}",
+        loaded.result.error
+    );
+    let sha1 = loaded.result.sha256.expect("staged sha1");
+    assert!(
+        notebook
+            .session
+            .approve_ephemeral("żywe", &sha1, false)
+            .result
+            .ok
+    );
     notebook.session.settle(1);
     notebook.session.stopped.insert(
         "żywe".to_owned(),
@@ -216,7 +228,15 @@ fn a_live_wasm_extension_reacts_again_once_it_is_loaded_again() {
     );
 
     let reloaded = notebook.session.load_live_extension(spec, false);
-    assert!(reloaded.result.ok);
+    assert!(reloaded.result.ok && reloaded.result.pending_approval);
+    let sha2 = reloaded.result.sha256.expect("staged sha2");
+    assert!(
+        notebook
+            .session
+            .approve_ephemeral("żywe", &sha2, false)
+            .result
+            .ok
+    );
     notebook.session.settle(1);
     assert_eq!(
         listed(&notebook.session.list_dto(), "żywe").reactions_stopped,

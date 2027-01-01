@@ -358,3 +358,77 @@
   }
 }
 
+/* Plugin Kernel Stage 5: Ephemeral approval cards & Blood Scratch / REPL */
+.ext-ephemeral-pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  margin-bottom: var(--brulion-space-4);
+  padding: var(--brulion-space-3) var(--brulion-space-4);
+  border-radius: var(--brulion-radius-lg);
+  background: var(--brulion-warning-bg);
+  border: 1px solid color-mix(in srgb, var(--brulion-warning-text) 28%, transparent);
+}
+.ext-ephemeral-pending__heading {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  font-size: var(--brulion-text-body);
+  font-weight: 600;
+  color: var(--brulion-warning-text);
+}
+.ext-ephemeral-pending__cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+}
+.ext-ephemeral-pending__card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brulion-space-3);
+  padding: var(--brulion-space-3);
+  border-radius: var(--brulion-radius-md);
+  background: var(--brulion-bg-elevated);
+  border: 1px solid var(--brulion-border-subtle);
+}
+.ext-ephemeral-pending__info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-1);
+  min-width: 0;
+  flex: 1;
+}
+.ext-ephemeral-pending__title-line,
+.ext-ephemeral-pending__perms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+.ext-ephemeral-pending__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  flex-shrink: 0;
+}
+.ext-console-header__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+}
+.ext-console-actions {
+  flex-wrap: wrap;
+}
+:root[data-mobile-shell='true'] .ext-ephemeral-pending__card {
+  flex-direction: column;
+  align-items: stretch;
+}
+:root[data-mobile-shell='true'] .ext-ephemeral-pending__actions {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: var(--brulion-touch-target);
+}

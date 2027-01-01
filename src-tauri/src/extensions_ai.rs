@@ -795,7 +795,17 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(loaded.result.ok, "{:?}", loaded.result.error);
+        assert!(
+            loaded.result.ok && loaded.result.pending_approval,
+            "{:?}",
+            loaded.result.error
+        );
+        let sha = loaded.result.sha256.expect("staged sha256");
+        let approved = tauri::async_runtime::block_on(
+            crate::extensions_vm::ext_vm_approve_ephemeral(app.clone(), "na-zywo".to_owned(), sha),
+        )
+        .expect("approve ephemeral");
+        assert!(approved.ok, "approval failed: {approved:?}");
         {
             let store_path = std::path::Path::new(&notebook.device_state).join("store.json");
             let mut store_obj = fs::read(&store_path)
@@ -884,7 +894,8 @@ mod tests {
                 "the console",
                 block_on(ext_vm_eval_console(
                     app.clone(),
-                    s("return #brulion.pages()"),
+                    s("brulion.today()"),
+                    None,
                     None,
                 ))
                 .map(|v| shown(&v)),

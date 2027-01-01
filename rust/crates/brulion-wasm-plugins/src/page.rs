@@ -605,7 +605,13 @@ pub fn pack_wasm_plugin_note(
         return Ok(out);
     }
 
-    let (fence, payload_bytes) = if opts.gzip {
+    let fence_block = encode_wasm_fence_block(wasm_bytes, opts.gzip)?;
+    out.push_str(&fence_block);
+    Ok(out)
+}
+
+fn encode_wasm_fence_block(wasm_bytes: &[u8], gzip: bool) -> Result<String, String> {
+    let (fence, payload_bytes) = if gzip {
         let mut enc = GzEncoder::new(Vec::new(), Compression::best());
         std::io::Write::write_all(&mut enc, wasm_bytes).map_err(|e| e.to_string())?;
         let gz = enc.finish().map_err(|e| e.to_string())?;
@@ -615,14 +621,256 @@ pub fn pack_wasm_plugin_note(
     };
 
     let b64 = encode_base64(&payload_bytes);
-    out.push_str(&format!("```{fence}\n"));
+    let mut block = String::with_capacity(b64.len() + 64);
+    block.push_str(&format!("```{fence}\n"));
     for chunk in b64.as_bytes().chunks(76) {
         if let Ok(line) = std::str::from_utf8(chunk) {
-            out.push_str(line);
-            out.push('\n');
+            block.push_str(line);
+            block.push('\n');
         }
     }
-    out.push_str("```\n");
+    block.push_str("```\n");
+    Ok(block)
+}
+
+/// Finds the byte range `(start, end)` within `body` of the first embedded WASM fenced block.
+fn find_wasm_fence_span(body: &str) -> Option<(usize, usize)> {
+    let mut open_ch: Option<(char, usize, usize)> = None;
+    let mut offset = 0usize;
+
+    for raw_segment in body.split_inclusive('\n') {
+        let seg_start = offset;
+        let seg_end = offset + raw_segment.len();
+        offset = seg_end;
+
+        let line = raw_segment
+            .strip_suffix('\n')
+            .unwrap_or(raw_segment)
+            .strip_suffix('\r')
+            .unwrap_or_else(|| raw_segment.strip_suffix('\n').unwrap_or(raw_segment));
+
+        if let Some((ch, len, fence_start)) = open_ch {
+            let trimmed = line.trim();
+            if trimmed.len() >= len && trimmed.chars().all(|c| c == ch) {
+                return Some((fence_start, seg_end));
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let Some(first) = trimmed.chars().next() else {
+            continue;
+        };
+        if first != '`' && first != '~' {
+            continue;
+        }
+        let run = trimmed.chars().take_while(|&c| c == first).count();
+        if run < 3 {
+            continue;
+        }
+        let info = trimmed[run..].trim();
+        if first == '`' && info.contains('`') {
+            continue;
+        }
+        let lang = info.split_whitespace().next().unwrap_or("");
+        if block_encoding(lang).is_some() {
+            open_ch = Some((first, run, seg_start));
+        }
+    }
+    None
+}
+
+fn frontmatter_key_lower(line: &str) -> Option<String> {
+    if line.starts_with(' ') || line.starts_with('\t') || line.trim_start().starts_with('#') {
+        return None;
+    }
+    let (key, _) = line.split_once(':')?;
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
+fn rewrite_frontmatter_yaml(existing_yaml: &str, hash: &str, opts: &PackPluginOptions) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut saw_sha = false;
+    let mut saw_perms = false;
+    let mut saw_wasm = false;
+    let mut saw_desc = false;
+    let mut saw_overrides = false;
+    let mut skip_list_continuation = false;
+
+    for raw_line in existing_yaml.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if skip_list_continuation {
+            let trimmed_start = line.trim_start();
+            let is_indented = line.starts_with(' ') || line.starts_with('\t');
+            let is_yaml_item = trimmed_start.starts_with("- ");
+            if is_indented || is_yaml_item {
+                continue;
+            }
+            skip_list_continuation = false;
+        }
+
+        match frontmatter_key_lower(line).as_deref() {
+            Some("sha256") => {
+                lines.push(format!("sha256: {hash}"));
+                saw_sha = true;
+            }
+            Some("permissions" | "uprawnienia") => {
+                saw_perms = true;
+                // Skip any multi-line YAML list items under the old permissions key.
+                let after_colon = line.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+                if after_colon.is_empty() {
+                    skip_list_continuation = true;
+                }
+                if !opts.permissions.is_empty() {
+                    lines.push(format!("permissions: [{}]", opts.permissions.join(", ")));
+                }
+            }
+            Some("wasm" | "plik") => {
+                saw_wasm = true;
+                if let Some(file) = &opts.companion_file {
+                    lines.push(format!("wasm: {}", file.trim()));
+                }
+            }
+            Some("description" | "opis") => {
+                saw_desc = true;
+                if !opts.description.trim().is_empty() {
+                    lines.push(format!(
+                        "description: {}",
+                        yaml_quote(opts.description.trim())
+                    ));
+                } else {
+                    lines.push(line.to_owned());
+                }
+            }
+            Some("overrides" | "zastępuje" | "zastepuje") => {
+                saw_overrides = true;
+                if !opts.overrides.trim().is_empty() {
+                    lines.push(format!("overrides: {}", opts.overrides.trim()));
+                } else {
+                    lines.push(line.to_owned());
+                }
+            }
+            _ => {
+                lines.push(line.to_owned());
+            }
+        }
+    }
+
+    if !saw_desc && !opts.description.trim().is_empty() {
+        lines.push(format!(
+            "description: {}",
+            yaml_quote(opts.description.trim())
+        ));
+    }
+    if !saw_perms && !opts.permissions.is_empty() {
+        lines.push(format!("permissions: [{}]", opts.permissions.join(", ")));
+    }
+    if !saw_overrides && !opts.overrides.trim().is_empty() {
+        lines.push(format!("overrides: {}", opts.overrides.trim()));
+    }
+    if !saw_wasm && let Some(file) = &opts.companion_file {
+        lines.push(format!("wasm: {}", file.trim()));
+    }
+    if !saw_sha {
+        lines.push(format!("sha256: {hash}"));
+    }
+
+    let mut out = String::from("---\n");
+    for l in lines {
+        out.push_str(&l);
+        out.push('\n');
+    }
+    out.push_str("---\n");
+    out
+}
+
+/// Re-packs an existing special-folder Markdown plugin note while preserving all surrounding user
+/// prose, headings, changelogs, `[[wikilinks]]`, and custom frontmatter fields.
+///
+/// Replaces only the first ```` ```wasm* ```` fenced block and updates frontmatter `sha256:` (and
+/// `permissions:` / `wasm:` when changed). Falls back to [`pack_wasm_plugin_note`] when `existing`
+/// is empty or whitespace-only.
+pub fn update_wasm_plugin_note_preserving_prose(
+    existing: &str,
+    wasm_bytes: &[u8],
+    opts: &PackPluginOptions,
+) -> Result<String, String> {
+    if wasm_bytes.len() < 8 || &wasm_bytes[..4] != WASM_MAGIC {
+        return Err("input is not a valid WebAssembly binary (missing \\0asm header)".into());
+    }
+    if wasm_bytes.len() > MAX_WASM_BYTES {
+        return Err(format!(
+            "WASM binary exceeds maximum size ({} bytes)",
+            MAX_WASM_BYTES
+        ));
+    }
+    if existing.trim().is_empty() {
+        return pack_wasm_plugin_note(wasm_bytes, opts);
+    }
+
+    let hash = wasm_plugin_hash(wasm_bytes, &opts.permissions);
+    let (frontmatter_out, body) = if let Some(fm) = find_frontmatter(existing) {
+        (
+            rewrite_frontmatter_yaml(&fm.yaml, &hash, opts),
+            &existing[fm.body_start..],
+        )
+    } else {
+        let mut fm = String::from("---\ntags: [plugin, wasm]\n");
+        if !opts.description.trim().is_empty() {
+            fm.push_str(&format!(
+                "description: {}\n",
+                yaml_quote(opts.description.trim())
+            ));
+        }
+        if !opts.permissions.is_empty() {
+            fm.push_str(&format!("permissions: [{}]\n", opts.permissions.join(", ")));
+        }
+        if !opts.overrides.trim().is_empty() {
+            fm.push_str(&format!("overrides: {}\n", opts.overrides.trim()));
+        }
+        if let Some(file) = &opts.companion_file {
+            fm.push_str(&format!("wasm: {}\n", file.trim()));
+        }
+        fm.push_str(&format!("sha256: {hash}\n---\n\n"));
+        (fm, existing)
+    };
+
+    let updated_body = if opts.companion_file.is_some() {
+        if let Some((start, end)) = find_wasm_fence_span(body) {
+            let mut b = String::with_capacity(body.len());
+            b.push_str(&body[..start]);
+            b.push_str(&body[end..]);
+            b
+        } else {
+            body.to_owned()
+        }
+    } else {
+        let new_fence = encode_wasm_fence_block(wasm_bytes, opts.gzip)?;
+        if let Some((start, end)) = find_wasm_fence_span(body) {
+            let mut b = String::with_capacity(body.len() + new_fence.len());
+            b.push_str(&body[..start]);
+            b.push_str(&new_fence);
+            b.push_str(&body[end..]);
+            b
+        } else {
+            let mut b = body.to_owned();
+            if !b.is_empty() && !b.ends_with('\n') {
+                b.push('\n');
+            }
+            if !b.is_empty() && !b.ends_with("\n\n") {
+                b.push('\n');
+            }
+            b.push_str(&new_fence);
+            b
+        }
+    };
+
+    let mut out = String::with_capacity(frontmatter_out.len() + updated_body.len());
+    out.push_str(&frontmatter_out);
+    out.push_str(&updated_body);
     Ok(out)
 }
 

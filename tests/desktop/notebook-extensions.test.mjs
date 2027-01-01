@@ -317,7 +317,6 @@ test('the open Extensions page follows app load --wasm and app unload', async ()
     id: 'licznik-live',
     title: 'Licznik na żywo',
     wasmBase64: fs.readFileSync(HELLO_WASM).toString('base64'),
-    permissions: ['write'],
   };
   await app.control.call('load', load);
   await app.waitFor({ text: 'Licznik na żywo', exact: true }, 20_000);

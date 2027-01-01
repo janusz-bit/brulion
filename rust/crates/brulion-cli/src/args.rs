@@ -286,18 +286,19 @@ pub fn parse_arguments(arguments: &[String]) -> Invocation {
             i += 1;
             continue;
         }
-        if global(arguments, &mut inv, &mut i) {
+        let option = split_option(a);
+        let found =
+            command.def.args.iter().find(|candidate| {
+                !candidate.positional && option_name(candidate.name) == option.name
+            });
+        let handled_by_cmd = found.is_some_and(|arg| arg.ty != ArgType::Bool);
+        if !handled_by_cmd && global(arguments, &mut inv, &mut i) {
             if inv.error.is_some() {
                 return inv;
             }
             i += 1;
             continue;
         }
-        let option = split_option(a);
-        let found =
-            command.def.args.iter().find(|candidate| {
-                !candidate.positional && option_name(candidate.name) == option.name
-            });
         let Some(arg) = found else {
             inv.error = Some(
                 usage(

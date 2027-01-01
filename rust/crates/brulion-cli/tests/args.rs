@@ -410,7 +410,11 @@ fn registry() {
     // The app control commands: "app …", no notebook needed, the input ones refused in read-only
     // mode (they can change notes).
     for c in commands().iter().filter(|c| c.def.app_control) {
-        assert!(c.def.id.starts_with("app."), "{}", c.def.id);
+        assert!(
+            c.def.id.starts_with("app.") || c.def.id == "plugin.export",
+            "{}",
+            c.def.id
+        );
         assert!(!(c.def.needs_vault || c.def.destructive), "{}", c.def.id);
     }
     for id in [

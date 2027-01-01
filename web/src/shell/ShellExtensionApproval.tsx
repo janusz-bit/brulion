@@ -1,4 +1,5 @@
 import {
+  Clock,
   FileCode2,
   RefreshCw,
   ShieldAlert,
@@ -9,7 +10,14 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Modal, SegmentedControl, Spinner } from '@/components';
 import { useI18n } from '@/i18n/useI18n';
-import { extVmList, isTauriRuntime, type ExtensionApprovalReviewResult } from '@/rpc';
+import {
+  extVmApproveEphemeral,
+  extVmList,
+  extVmRejectEphemeral,
+  isTauriRuntime,
+  type ExtensionApprovalReviewResult,
+  type PendingEphemeralApprovalDto,
+} from '@/rpc';
 import { isLuauOfNotebook } from '@/shell/destinations';
 import { useAppStore } from '@/store/appStore';
 
@@ -30,14 +38,19 @@ type ApprovalPreviewEntry =
 const WASM_FENCE_OPEN_RE = /^\s*(```|~~~)\s*wasm(?:\+[a-z0-9+_-]+)?(?:\s.*)?$/i;
 const PURE_BASE64_LINE_RE = /^[A-Za-z0-9+/=]{40,}$/;
 
+function formatByteLen(bytes: number): string {
+  const safe = Math.max(0, Math.round(bytes));
+  if (safe < 1024) return `${safe} B`;
+  return `${(safe / 1024).toFixed(1)} KB`;
+}
+
 function formatWasmSize(rows: DiffRow[]): string {
   let b64Chars = 0;
   for (const r of rows) {
     b64Chars += r.text.replace(/\s+/g, '').length;
   }
   const approxBytes = Math.max(0, Math.round((b64Chars * 3) / 4));
-  if (approxBytes < 1024) return `${approxBytes} B`;
-  return `${(approxBytes / 1024).toFixed(1)} KB`;
+  return formatByteLen(approxBytes);
 }
 
 export function buildApprovalPreviewEntries(lines: DiffRow[]): ApprovalPreviewEntry[] {
@@ -110,9 +123,339 @@ export function buildApprovalPreviewEntries(lines: DiffRow[]): ApprovalPreviewEn
   return out;
 }
 
+function EphemeralApprovalDialog({ pending }: { pending: PendingEphemeralApprovalDto }) {
+  const { t, language } = useI18n();
+  const closeExtensionApproval = useAppStore((s) => s.closeExtensionApproval);
+  const openEphemeralPluginApproval = useAppStore((s) => s.openEphemeralPluginApproval);
+  const loadExtensions = useAppStore((s) => s.loadExtensions);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [stale, setStale] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setStale(false);
+    setError(null);
+    window.setTimeout(() => cancelBtnRef.current?.focus(), 20);
+  }, [pending.id, pending.sha256]);
+
+  const handleRefresh = async () => {
+    setError(null);
+    try {
+      const list = await extVmList(language);
+      const latest = (list.pendingEphemeral ?? []).find((item) => item.id === pending.id);
+      if (latest) {
+        setStale(false);
+        openEphemeralPluginApproval(latest);
+      } else {
+        setError(t('extEphemeralNotFound'));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleApprove = async () => {
+    if (stale || running) return;
+    setRunning(true);
+    setError(null);
+    try {
+      const res = await extVmApproveEphemeral(pending.id, pending.sha256);
+      if (res.outcome === 'changed') {
+        setStale(true);
+        return;
+      }
+      if (!res.ok || res.outcome !== 'ok') {
+        setError(
+          res.error ||
+            res.message ||
+            t('extEphemeralApproveFailed', { message: res.outcome }),
+        );
+        return;
+      }
+      await loadExtensions();
+      pushToast({
+        id: `ext-ephemeral-approve-${Date.now()}`,
+        message: res.message || t('extEphemeralApprovedToast', { name: pending.title || pending.id }),
+        tone: 'success',
+      });
+      closeExtensionApproval();
+    } catch (err) {
+      setError(
+        t('extEphemeralApproveFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (running) return;
+    setRunning(true);
+    setError(null);
+    try {
+      await extVmRejectEphemeral(pending.id);
+      await loadExtensions();
+      pushToast({
+        id: `ext-ephemeral-reject-${Date.now()}`,
+        message: t('extEphemeralRejectedToast', { name: pending.title || pending.id }),
+        tone: 'neutral',
+      });
+      closeExtensionApproval();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const surfaceCategories: Array<{ key: string; label: string; items: string[] }> = [
+    {
+      key: 'commands',
+      label: t('extEphemeralCatCommands'),
+      items: pending.commands.map((c) => (c.label && c.label !== c.id ? `${c.label} (${c.id})` : c.id)),
+    },
+    {
+      key: 'views',
+      label: t('extEphemeralCatViews'),
+      items: pending.views.map((v) => (v.title && v.title !== v.id ? `${v.title} (${v.id})` : v.id)),
+    },
+    { key: 'slots', label: t('extEphemeralCatSlots'), items: pending.contributions },
+    { key: 'decorators', label: t('extEphemeralCatDecorators'), items: pending.decorators },
+    { key: 'toolsets', label: t('extEphemeralCatToolsets'), items: pending.toolsetIds },
+    { key: 'seams', label: t('extEphemeralCatSeams'), items: pending.seamKeys },
+    { key: 'middleware', label: t('extEphemeralCatMiddleware'), items: pending.middleware },
+  ].filter((cat) => cat.items.length > 0);
+
+  const shortSha = pending.sha256.slice(0, 12);
+
+  return (
+    <Modal
+      open
+      onClose={closeExtensionApproval}
+      ariaLabel={t('extEphemeralAria')}
+      role="alertdialog"
+      className="m9b-approval"
+    >
+      <div
+        data-testid="ext-approval"
+        data-approval-kind="ephemeral"
+        className="m9b-approval__inner"
+      >
+        <div className="b-modal-header">
+          <div>
+            <h2 className="m9b-dialog-title" data-tone="warn">
+              <ShieldAlert size={20} />
+              <span>{t('extEphemeralTitle', { name: pending.title || pending.id })}</span>
+            </h2>
+            <p className="m9b-dialog-sub">
+              <code>{pending.id}</code>
+            </p>
+          </div>
+          <Button
+            variant="icon"
+            size="sm"
+            aria-label={t('commonCancel')}
+            onClick={closeExtensionApproval}
+          >
+            <X size={16} />
+          </Button>
+        </div>
+
+        <div className="m9b-approval__info">
+          <div
+            className="m9b-callout"
+            data-kind="ephemeral"
+            data-testid="ext-ephemeral-session-callout"
+          >
+            <Clock size={16} />
+            <span>{t('extEphemeralSessionOnly')}</span>
+          </div>
+
+          {stale ? (
+            <div
+              id="ext-approval-stale-banner"
+              className="m9b-banner"
+              role="alert"
+              data-testid="ext-approval-stale"
+            >
+              <TriangleAlert size={15} />
+              <span className="m9b-banner__text">{t('extEphemeralStale')}</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleRefresh()}
+                data-testid="ext-approval-refresh"
+              >
+                <RefreshCw size={13} />
+                <span>{t('extReviewShowNew')}</span>
+              </Button>
+            </div>
+          ) : null}
+
+          <div
+            className="m9b-perms"
+            style={{ flexWrap: 'wrap' }}
+            data-testid="ext-ephemeral-meta"
+          >
+            {pending.who ? (
+              <Badge kind="agent" data-testid="ext-ephemeral-who">
+                {t('extensionsLiveFrom', { who: pending.who })}
+              </Badge>
+            ) : null}
+            <Badge kind="neutral" data-testid="ext-ephemeral-lang">
+              {pending.sourceLang}
+            </Badge>
+            <Badge kind="neutral" data-testid="ext-ephemeral-abi">
+              {t('extAbiVersionBadge', { version: pending.abiVersion })}
+            </Badge>
+            <Badge kind="neutral" data-testid="ext-ephemeral-size">
+              {formatByteLen(pending.byteLen)}
+            </Badge>
+            {shortSha ? (
+              <Badge kind="neutral" data-testid="ext-ephemeral-sha">
+                <code>{shortSha}</code>
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="m9b-perms" data-testid="ext-approval-perms">
+            <span className="m9b-perms__label">{t('extReviewPerms')}</span>
+            <div className="m9b-perms__list">
+              {pending.permissions.length === 0 ? (
+                <span className="sp-hint">{t('extReviewPermsNone')}</span>
+              ) : (
+                pending.permissions.map((perm) => (
+                  <Badge
+                    key={perm}
+                    kind="warning"
+                    data-testid={`ext-approval-perm-${perm}`}
+                  >
+                    <ShieldCheck size={12} />
+                    <span>{perm}</span>
+                  </Badge>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="m9b-perms" data-testid="ext-ephemeral-declared-caps">
+            <span className="m9b-perms__label">{t('extEphemeralDeclaredCaps')}</span>
+            <div className="m9b-perms__list">
+              {pending.declaredCaps.length === 0 ? (
+                <span className="sp-hint">{t('extEphemeralNone')}</span>
+              ) : (
+                pending.declaredCaps.map((cap) => (
+                  <Badge
+                    key={cap}
+                    kind="neutral"
+                    data-testid={`ext-ephemeral-cap-${cap}`}
+                  >
+                    {cap}
+                  </Badge>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        <section
+          className="m9b-diff"
+          aria-label={t('extEphemeralSummaryAria')}
+          data-testid="ext-ephemeral-summary"
+        >
+          <div className="m9b-diff__head">
+            <span>{t('extEphemeralSummaryHeading')}</span>
+            <code>{pending.id}</code>
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 'var(--brulion-space-2)',
+              padding: 'var(--brulion-space-3)',
+            }}
+          >
+            {surfaceCategories.length === 0 ? (
+              <span className="sp-hint">{t('extEphemeralSummaryEmpty')}</span>
+            ) : (
+              surfaceCategories.map((cat) => (
+                <div
+                  key={cat.key}
+                  className="m9b-perms"
+                  style={{ flexWrap: 'wrap' }}
+                  data-testid={`ext-ephemeral-cat-${cat.key}`}
+                >
+                  <span className="m9b-perms__label">{cat.label}</span>
+                  <div className="m9b-perms__list" style={{ flexWrap: 'wrap' }}>
+                    {cat.items.map((item) => (
+                      <Badge key={`${cat.key}-${item}`} kind="neutral">
+                        {item}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {error ? (
+          <div className="m9b-approval__info" style={{ paddingTop: 'var(--brulion-space-2)' }}>
+            <div className="sp-inline-error" role="alert">
+              <span>{error}</span>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="m9b-modal-foot m9b-modal-foot--split">
+          <span className="m9b-actions__spacer" />
+          <Button
+            ref={cancelBtnRef}
+            variant="ghost"
+            size="sm"
+            disabled={running}
+            onClick={() => void handleReject()}
+            data-testid="ext-approval-cancel"
+          >
+            {t('extEphemeralReject')}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={stale || running}
+            aria-describedby={stale ? 'ext-approval-stale-banner' : undefined}
+            onClick={() => void handleApprove()}
+            data-testid="ext-approval-run"
+          >
+            {running ? <Spinner size={14} /> : null}
+            <span>{t('extEphemeralRun')}</span>
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function ShellExtensionApproval() {
-  const { t, tp, language } = useI18n();
   const target = useAppStore((s) => s.extensionApprovalTarget);
+  if (!target) return null;
+  if (target.kind === 'ephemeral') {
+    return <EphemeralApprovalDialog pending={target.pending} />;
+  }
+  return <VaultExtensionApprovalDialog target={target} />;
+}
+
+function VaultExtensionApprovalDialog({
+  target,
+}: {
+  target: { kind: 'vault'; extensionId: string; path?: string };
+}) {
+  const { t, tp, language } = useI18n();
   const closeExtensionApproval = useAppStore((s) => s.closeExtensionApproval);
   const client = useAppStore((s) => s.client);
   const loadExtensions = useAppStore((s) => s.loadExtensions);
@@ -129,7 +472,7 @@ export function ShellExtensionApproval() {
   const diffRef = useRef<HTMLDivElement | null>(null);
 
   const loadReview = useCallback(async () => {
-    if (!client || !target) return;
+    if (!client) return;
     setError(null);
     setReview(null);
     setExpandedWasmBlocks({});
@@ -143,13 +486,12 @@ export function ShellExtensionApproval() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [client, target]);
+  }, [client, target.extensionId, target.path]);
 
   useEffect(() => {
-    if (!target) return;
     void loadReview();
     window.setTimeout(() => cancelBtnRef.current?.focus(), 20);
-  }, [target, loadReview]);
+  }, [loadReview]);
 
   const handleRefresh = async () => {
     await loadReview();
@@ -160,7 +502,7 @@ export function ShellExtensionApproval() {
   };
 
   // Luau of the notebook needs the app's VM: the browser edition can show it, not run it.
-  const runsHere = isTauriRuntime() || !isLuauOfNotebook(target?.extensionId ?? '');
+  const runsHere = isTauriRuntime() || !isLuauOfNotebook(target.extensionId);
 
   // One request approves the version shown and switches the extension on, so that nothing but
   // what was read here can start: its hash is compared with the files both times.
@@ -244,8 +586,6 @@ export function ShellExtensionApproval() {
       </div>
     );
   };
-
-  if (!target) return null;
 
   const summaryKind = review
     ? review.builtin

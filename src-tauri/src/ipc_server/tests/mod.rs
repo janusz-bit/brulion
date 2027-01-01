@@ -9,6 +9,8 @@ mod lock_and_open;
 mod loopback_share;
 #[cfg(unix)]
 mod params_and_protocol;
+#[cfg(unix)]
+mod plugin_stage5;
 mod pool_reset;
 #[cfg(unix)]
 mod window_bridge;

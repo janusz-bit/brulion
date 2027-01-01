@@ -64,6 +64,13 @@ pub(crate) use self::bridge::{
 // Re-export Tauri commands via glob so `#[tauri::command]` macro-generated `__cmd__*` and
 // `__tauri_command_name_*` items remain visible to `tauri::generate_handler!` in `lib.rs`.
 pub use self::commands::*;
+#[cfg(any(
+    all(unix, not(any(target_os = "android", target_os = "ios"))),
+    windows,
+    test,
+    feature = "e2e"
+))]
+pub(crate) use self::dispatch_extensions::record_approved_ephemeral_load;
 pub use self::params::{
     ParsedNavigate, ParsedOpenParams, format_commands_response, is_ui_only_command,
     map_view_to_destination, parse_ipc_image_command, parse_navigate_params, parse_open_params,

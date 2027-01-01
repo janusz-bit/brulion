@@ -695,6 +695,16 @@ export interface BloodEngineStatus {
 
 export type BloodLinkMode = 'compile-time-feature' | 'dynamic-runtime' | 'unavailable';
 
+export interface BloodToolchainStatusDto {
+  available: boolean;
+  bloodPath?: string;
+  bloodVersion?: string;
+  error?: string;
+  errorCode?: string;
+  platform: string;
+  wasmLdPath?: string;
+}
+
 export interface CalDavAccountDto {
   alarmsEnabled: boolean;
   calendarName: string;
@@ -1088,6 +1098,7 @@ export interface DeepLinkAction {
 
 export interface DesktopSettingsDto {
   appVersion: string;
+  bloodToolchainPath: string;
   checkUpdates: boolean;
   closeToTray: boolean;
   defaultShortcut: string;
@@ -1106,6 +1117,7 @@ export interface DesktopSettingsDto {
 }
 
 export interface DesktopSettingsPatch {
+  bloodToolchainPath?: string | null;
   checkUpdates?: boolean | null;
   closeToTray?: boolean | null;
   detailedLog?: boolean | null;
@@ -1253,6 +1265,24 @@ export interface EncodeWavToM4aResult {
 }
 
 export type EndReason = 'crashed' | 'memory';
+
+export interface EphemeralApproveResultDto {
+  error?: string;
+  generation?: number;
+  id: string;
+  message?: string;
+  ok: boolean;
+  outcome: string;
+  sha256?: string;
+}
+
+export interface EphemeralExportResultDto {
+  error?: string;
+  ok: boolean;
+  path: string;
+  requiresApproval: boolean;
+  sha256: string;
+}
 
 export interface ExportRunRequest {
   destinationPath: string;
@@ -1728,6 +1758,7 @@ export interface ExtVmListDto {
   activeVaultPath?: string | null;
   available: boolean;
   extensions: ExtensionRuntimeDto[];
+  pendingEphemeral?: PendingEphemeralApprovalDto[];
   vmVersion: string;
 }
 
@@ -1737,11 +1768,14 @@ export interface ExtensionCommandRefDto {
 }
 
 export interface ExtensionRuntimeDto {
+  abiVersion?: number;
   builtin: boolean;
   commands: ExtensionCommandRefDto[];
   description: string;
   enabled: boolean;
+  ephemeral?: boolean;
   errors: string[];
+  generation?: number;
   hooks?: string[];
   id: string;
   live?: string;
@@ -1749,6 +1783,7 @@ export interface ExtensionRuntimeDto {
   path?: string;
   permissions: string[];
   reactionsStopped?: string;
+  sourceLang?: string;
   state: string;
   views: ExtensionViewRefDto[];
 }
@@ -2383,6 +2418,26 @@ export interface PdfTextSpanDto {
   width: number;
   x: number;
   y: number;
+}
+
+export interface PendingEphemeralApprovalDto {
+  abiVersion: number;
+  byteLen: number;
+  commands: ExtensionCommandRefDto[];
+  contributions: string[];
+  createdAt?: string;
+  declaredCaps: string[];
+  decorators: string[];
+  id: string;
+  middleware: string[];
+  permissions: string[];
+  seamKeys: string[];
+  sha256: string;
+  sourceLang: string;
+  title: string;
+  toolsetIds: string[];
+  views: ExtensionViewRefDto[];
+  who: string;
 }
 
 export interface PersistedAcpAgentDto {
@@ -3688,12 +3743,17 @@ export interface TauriCommandMap {
   docscan_save_pages_pdf: { args: { insertIntoPageId?: string | null; jpegDataUrls: string[]; outputName?: string | null }; result: DocScanToPdfResultDto };
   docscan_to_pdf: { args: { insertIntoPageId?: string | null; outputName?: string | null; sourceImagePaths: string[] }; result: DocScanToPdfResultDto };
   ext_vm_answer_question: { args: { answer?: unknown; callId: number; cancelled?: boolean | null; isWasm?: boolean | null }; result: ExtCommandResultDto };
+  ext_vm_approve_ephemeral: { args: { expectedSha256: string; id: string }; result: EphemeralApproveResultDto };
+  ext_vm_blood_scratch_reset: { args: TauriEmptyArgs; result: boolean };
+  ext_vm_blood_status: { args: TauriEmptyArgs; result: BloodToolchainStatusDto };
   ext_vm_dispatch_action: { args: { actionId: string; extensionId: string; formState?: unknown; payload?: unknown; viewId?: string | null }; result: ExtActionResultDto };
-  ext_vm_eval_console: { args: { code: string; extensionId?: string | null }; result: ExtConsoleResultDto };
+  ext_vm_eval_console: { args: { allowWrite?: boolean | null; code: string; extensionId?: string | null }; result: ExtConsoleResultDto };
   ext_vm_eval_macro: { args: { arguments?: string | null; extensionId: string; macroName: string; pagePath?: string | null }; result: ExtMacroEvalResultDto };
   ext_vm_exercises_search: { args: { limit?: number | null; locale?: string | null; muscleGroup?: string | null; query?: string | null }; result: GymExercisesResult };
+  ext_vm_export_ephemeral: { args: { id: string; outPath?: string | null }; result: EphemeralExportResultDto };
   ext_vm_list: { args: { locale?: string | null }; result: ExtVmListDto };
   ext_vm_list_timers: { args: TauriEmptyArgs; result: ExtTimersEventDto };
+  ext_vm_reject_ephemeral: { args: { id: string }; result: boolean };
   ext_vm_render_view: { args: { extensionId: string; locale?: string | null; params?: unknown; theme?: string | null; viewId?: string | null }; result: ExtViewResultDto };
   ext_vm_report_window: { args: { restricted: boolean; route?: WindowRoute | null }; result: number };
   ext_vm_run_command: { args: { args?: unknown; commandId: string; extensionId: string; page?: string | null }; result: ExtCommandResultDto };

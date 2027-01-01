@@ -1194,24 +1194,42 @@ fn luau_result(
     };
     let out = result.to_object();
     if !out.value("ok").to_bool() {
-        let message = format_failure(&out.value("error").to_qstring());
+        let status = out.value("status").to_qstring();
+        let err_text = out.value("error").to_qstring();
+        if status == brulion_wasm_plugins::BLOOD_TOOLCHAIN_UNAVAILABLE_CODE {
+            return call.fail(
+                EXIT_PARSE,
+                brulion_wasm_plugins::BLOOD_TOOLCHAIN_UNAVAILABLE_CODE,
+                &err_text,
+                out,
+            );
+        }
+        let message = format_failure(&err_text);
         return call.fail(EXIT_PARSE, "extension_error", &message, out);
     }
     call.ok(out, "")
 }
 
-/// `app eval` (removed in Plugin Kernel Stage 2).
+/// Shared helper for `brulion-cli plugin apply --app` -> IPC `pluginApply`.
+pub(crate) fn app_plugin_apply(call: &mut Call<'_>, params: &Object) -> CommandResult {
+    luau_result(call, "pluginApply", params, |err| {
+        tr!("brulion::cli", "The live WASM plugin apply failed: %1", err)
+    })
+}
+
+/// `app eval` — evaluates a Blood Scratch / REPL snippet in the running desktop app
+/// (read-only by default; returns `blood_toolchain_unavailable` when Blood is absent).
 pub(super) fn app_eval(call: &mut Call<'_>) -> CommandResult {
-    let _ = call.text("code");
-    call.fail(
-        EXIT_USAGE,
-        "luau_removed",
-        &tr!(
-            "brulion::cli",
-            "Luau scripting was removed in Plugin Kernel Stage 2; use WebAssembly plugins with `app load --wasm`"
-        ),
-        Object::new(),
-    )
+    let code = call.text("code");
+    let mut params = Object::new();
+    params.insert("code", code);
+    copy_given(call, &mut params, &["extension"]);
+    if call.flag("allowWrite") {
+        params.insert("allowWrite", true);
+    }
+    luau_result(call, "eval", &params, |err| {
+        tr!("brulion::cli", "Blood Scratch eval failed: %1", err)
+    })
 }
 
 /// `app extensions`.
@@ -1222,25 +1240,30 @@ pub(super) fn app_extensions(call: &mut Call<'_>) -> CommandResult {
 /// `app load`.
 pub(super) fn app_load(call: &mut Call<'_>) -> CommandResult {
     let from_wasm = call.has("wasm");
+    let from_project = call.has("project");
     let from_file = call.has("file");
     let from_code = call.has("code") || call.ctx.globals.stdin_text;
-    if (from_file || from_code) && !from_wasm {
+    if (from_file || from_code) && !from_wasm && !from_project {
         return call.fail(
             EXIT_USAGE,
             "luau_removed",
             &tr!(
                 "brulion::cli",
-                "Luau scripting was removed in Plugin Kernel Stage 2; load WebAssembly plugins with `app load --wasm <file.wasm>`"
+                "Luau scripting was removed in Plugin Kernel Stage 2; load WebAssembly plugins with `app load --wasm <file.wasm>` or `--project <dir>`"
             ),
             Object::new(),
         );
     }
-    let sources_count = u8::from(from_wasm) + u8::from(from_file) + u8::from(from_code);
+    let sources_count =
+        u8::from(from_wasm) + u8::from(from_project) + u8::from(from_file) + u8::from(from_code);
     if sources_count != 1 {
         return call.fail(
             EXIT_USAGE,
             "missing_argument",
-            &tr!("brulion::cli", "Give the plugin with `--wasm <file.wasm>`"),
+            &tr!(
+                "brulion::cli",
+                "Give the plugin with `--wasm <file.wasm>` or `--project <dir>`"
+            ),
             Object::new(),
         );
     }
@@ -1252,53 +1275,84 @@ pub(super) fn app_load(call: &mut Call<'_>) -> CommandResult {
             Object::new(),
         );
     }
-    let path = trimmed(&call.str("wasm")).to_owned();
-    let expanded = call.ctx.expand_home(&path);
-    let abs = call.ctx.absolute_file_path(&expanded);
-    let Ok(meta) = std::fs::metadata(&abs) else {
-        let mut details = Object::new();
-        details.insert("wasm", path.as_str());
-        return call.fail(
-            EXIT_NOT_FOUND,
-            "file_not_found",
-            &tr!("brulion::cli", "Cannot read %1", path),
-            details,
-        );
+
+    let bytes = if from_project {
+        let project_raw = trimmed(&call.str("project")).to_owned();
+        let expanded = call.ctx.expand_home(&project_raw);
+        let abs = call.ctx.absolute_file_path(&expanded);
+        let perms_raw = trimmed(&call.str("permissions")).to_owned();
+        let perms_words: Vec<String> = perms_raw
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        let perms = brulion_extensions::pageextension::permissions_from(&perms_words, None);
+        match crate::commands::plugin::compile_project_to_wasm_bytes(
+            std::path::Path::new(&abs),
+            &perms,
+        ) {
+            Ok(b) => b,
+            Err(err) => return call.fail(err.exit, err.code, &err.message, err.details),
+        }
+    } else {
+        let path = trimmed(&call.str("wasm")).to_owned();
+        let expanded = call.ctx.expand_home(&path);
+        let abs = call.ctx.absolute_file_path(&expanded);
+        let Ok(meta) = std::fs::metadata(&abs) else {
+            let mut details = Object::new();
+            details.insert("wasm", path.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "file_not_found",
+                &tr!("brulion::cli", "Cannot read %1", path),
+                details,
+            );
+        };
+        if meta.len() > brulion_wasm_plugins::MAX_WASM_BYTES as u64 {
+            return call.fail(
+                EXIT_USAGE,
+                "too_large",
+                &tr!(
+                    "brulion::cli",
+                    "A WASM plugin is at most %1 bytes",
+                    brulion_wasm_plugins::MAX_WASM_BYTES.to_string()
+                ),
+                Object::new(),
+            );
+        }
+        let Ok(bytes) = std::fs::read(&abs) else {
+            let mut details = Object::new();
+            details.insert("wasm", path.as_str());
+            return call.fail(
+                EXIT_NOT_FOUND,
+                "file_not_found",
+                &tr!("brulion::cli", "Cannot read %1", path),
+                details,
+            );
+        };
+        if bytes.len() < 8 || &bytes[..4] != brulion_wasm_plugins::WASM_MAGIC {
+            return call.fail(
+                EXIT_USAGE,
+                "invalid_wasm",
+                &tr!(
+                    "brulion::cli",
+                    "File %1 is not a valid WebAssembly binary (missing \\0asm header)",
+                    path
+                ),
+                Object::new(),
+            );
+        }
+        if let Err(err) = brulion_wasm_plugins::validate_zero_wasi(&bytes) {
+            return call.fail(
+                EXIT_PARSE,
+                "disallowed_import",
+                &format!("Zero-WASI import validation failed for {path}: {err}"),
+                Object::new(),
+            );
+        }
+        bytes
     };
-    if meta.len() > brulion_wasm_plugins::MAX_WASM_BYTES as u64 {
-        return call.fail(
-            EXIT_USAGE,
-            "too_large",
-            &tr!(
-                "brulion::cli",
-                "A WASM plugin is at most %1 bytes",
-                brulion_wasm_plugins::MAX_WASM_BYTES.to_string()
-            ),
-            Object::new(),
-        );
-    }
-    let Ok(bytes) = std::fs::read(&abs) else {
-        let mut details = Object::new();
-        details.insert("wasm", path.as_str());
-        return call.fail(
-            EXIT_NOT_FOUND,
-            "file_not_found",
-            &tr!("brulion::cli", "Cannot read %1", path),
-            details,
-        );
-    };
-    if bytes.len() < 8 || &bytes[..4] != brulion_wasm_plugins::WASM_MAGIC {
-        return call.fail(
-            EXIT_USAGE,
-            "invalid_wasm",
-            &tr!(
-                "brulion::cli",
-                "File %1 is not a valid WebAssembly binary (missing \\0asm header)",
-                path
-            ),
-            Object::new(),
-        );
-    }
+
     let b64 = brulion_crypto::encode_base64(&bytes);
     let mut params = Object::new();
     params.insert("id", trimmed(&call.str("id")));

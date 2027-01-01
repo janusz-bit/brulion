@@ -146,6 +146,13 @@ impl VmSession {
                 }
 
                 let runs_as = m.runs_as.as_ref().unwrap_or(&m.id);
+                let generation = self.wasm_engine.generation_of(runs_as);
+                let abi_version = self.wasm_engine.abi_version_of(runs_as);
+                let source_lang = self
+                    .wasm_engine
+                    .manifest_of(runs_as)
+                    .map(|mf| mf.source_lang)
+                    .filter(|s| !s.trim().is_empty());
                 ExtensionRuntimeDto {
                     id: m.id.clone(),
                     name: m.name.clone(),
@@ -169,6 +176,10 @@ impl VmSession {
                         .collect(),
                     reactions_stopped: self.stopped.get(runs_as).cloned(),
                     live: m.live.as_ref().map(|(_, who)| one_line_label(who, "agent")),
+                    ephemeral: m.live.is_some(),
+                    generation,
+                    abi_version,
+                    source_lang,
                 }
             })
             .collect();
@@ -178,6 +189,7 @@ impl VmSession {
             vm_version: WasmEngine::version(),
             extensions,
             active_vault_path: Some(self.vault_root.clone()),
+            pending_ephemeral: self.pending_ephemeral_dtos(),
         }
     }
 

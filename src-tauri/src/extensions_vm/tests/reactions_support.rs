@@ -200,6 +200,7 @@ impl Notebook {
             on,
             shared,
             BTreeMap::new(),
+            BTreeMap::new(),
         )
         .expect("open VM session");
         session.switches_known = true;

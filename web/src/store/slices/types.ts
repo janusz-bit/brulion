@@ -185,7 +185,11 @@ import type {
   WebhookListDto,
   WritingPresetDto,
 } from '@/rpc';
-import type { ExtNotificationEventDto, ExtTimersEventDto } from '@/rpc/nativeBridge';
+import type {
+  ExtNotificationEventDto,
+  ExtTimersEventDto,
+  PendingEphemeralApprovalDto,
+} from '@/rpc/nativeBridge';
 import type { FlowResetOptions, FlowResetResult } from '@/shell/flowHarness';
 import type { SettingsSectionId } from '../appStore';
 
@@ -362,6 +366,10 @@ export interface ExtensionQuestionNativeContext {
   isWasm: boolean;
   onResolved?: (res: ExtCommandResultDto) => void;
 }
+
+export type ExtensionApprovalTarget =
+  | { kind: 'vault'; extensionId: string; path?: string }
+  | { kind: 'ephemeral'; extensionId: string; pending: PendingEphemeralApprovalDto };
 
 /**
  * What a window does when another notebook is opened (docs/TAURI.md "Each window has its notebook"):
@@ -984,8 +992,9 @@ export interface AppState {
     errorText?: string;
   }) => void;
   closeMacroDialog: () => void;
-  extensionApprovalTarget: { extensionId: string; path?: string } | null;
+  extensionApprovalTarget: ExtensionApprovalTarget | null;
   openExtensionApproval: (extensionId: string, path?: string) => void;
+  openEphemeralPluginApproval: (pending: PendingEphemeralApprovalDto) => void;
   closeExtensionApproval: () => void;
   extensionQuestion: (ExtensionQuestionDto & { defaultValue?: string; isWasm?: boolean }) | null;
   extensionQuestionNative: ExtensionQuestionNativeContext | null;

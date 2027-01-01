@@ -16,7 +16,7 @@ use brulion_extensions::appapi::Contribution;
 use brulion_extensions::builtin::builtin_extensions;
 use brulion_wasm_plugins::WasmEngine;
 use serde_json::Value as JsonValue;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::extension_timers::ExtTimersEventDto;
 use crate::paths::normalize_root_str;
@@ -27,9 +27,9 @@ use super::app_bridge::TauriAppHostBridge;
 use super::calls::{CallStep, ReactionRound};
 use super::convert::{builtin_description, builtin_name, normalize_locale};
 use super::dto::{
-    ExtConsoleResultDto, ExtMacroEvalResultDto, ExtViewResultDto, ExtVmListDto,
-    ExtensionRuntimeDto, LiveExtensionSnapshot, LiveLoadOutcome, LiveReloadResultDto,
-    LiveUnloadResultDto,
+    EphemeralApproveOutcome, EphemeralExportResultDto, ExtConsoleResultDto, ExtMacroEvalResultDto,
+    ExtViewResultDto, ExtVmListDto, ExtensionRuntimeDto, LiveExtensionSnapshot, LiveLoadOutcome,
+    LiveReloadResultDto, LiveUnloadResultDto,
 };
 use super::policy::builtin_enabled;
 use super::session::{LiveRegistryState, SharedVmState, VmNotebook, VmSession};
@@ -130,6 +130,8 @@ pub(super) enum WorkerCommand {
         enabled_map: Option<EnabledMap>,
         code: String,
         extension_id: Option<String>,
+        allow_write: bool,
+        blood_toolchain_path: Option<String>,
         reply: mpsc::Sender<Result<ExtConsoleResultDto, String>>,
     },
     EvalMacro {
@@ -182,6 +184,46 @@ pub(super) enum WorkerCommand {
         dark: bool,
         spec: LiveExtensionSnapshot,
         reply: mpsc::Sender<LiveLoadReply>,
+    },
+    ApplyPlugin {
+        notebook: VmNotebook,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        dark: bool,
+        spec: LiveExtensionSnapshot,
+        reply: mpsc::Sender<LiveLoadReply>,
+    },
+    ApproveEphemeral {
+        notebook: VmNotebook,
+        locale: String,
+        enabled_map: EnabledMap,
+        dark: bool,
+        id: String,
+        expected_sha256: String,
+        reply: mpsc::Sender<Result<EphemeralApproveOutcome, String>>,
+    },
+    RejectEphemeral {
+        notebook: VmNotebook,
+        locale: String,
+        enabled_map: EnabledMap,
+        dark: bool,
+        id: String,
+        reply: mpsc::Sender<Result<(bool, Option<ExtensionAppOverlayDto>), String>>,
+    },
+    ExportEphemeral {
+        notebook: VmNotebook,
+        locale: Option<String>,
+        enabled_map: Option<EnabledMap>,
+        id: String,
+        title: Option<String>,
+        out_path: Option<String>,
+        raw: bool,
+        link: bool,
+        reply: mpsc::Sender<Result<(EphemeralExportResultDto, Vec<String>), String>>,
+    },
+    ResetBloodScratch {
+        notebook: Option<VmNotebook>,
+        reply: mpsc::Sender<Result<bool, String>>,
     },
     UnloadLive {
         notebook: VmNotebook,
@@ -314,6 +356,13 @@ pub(super) fn ensure_session<'a>(
         } else {
             BTreeMap::new()
         };
+        let carried_pending = if same_vault {
+            slot.as_ref()
+                .map(|s| s.pending_ephemeral.clone())
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
         let switches_known = enabled_map.is_some()
             || (same_vault && slot.as_ref().is_some_and(|s| s.switches_known));
         let earlier = slot.take().and_then(|mut s| {
@@ -335,6 +384,7 @@ pub(super) fn ensure_session<'a>(
             map,
             shared.clone(),
             carried_live,
+            carried_pending,
         )?;
         opened.switches_known = switches_known;
         if let Some(reactions) = earlier {
@@ -367,6 +417,10 @@ pub(super) fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtV
                 hooks: Vec::new(),
                 reactions_stopped: None,
                 live: None,
+                ephemeral: false,
+                generation: None,
+                abi_version: None,
+                source_lang: None,
                 id,
             }
         })
@@ -376,6 +430,7 @@ pub(super) fn list_without_vault(locale: &str, enabled_map: &EnabledMap) -> ExtV
         vm_version: WasmEngine::version(),
         extensions,
         active_vault_path: None,
+        pending_ephemeral: Vec::new(),
     }
 }
 
@@ -492,8 +547,15 @@ pub(super) fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVm
                 enabled_map,
                 code,
                 extension_id,
+                allow_write,
+                blood_toolchain_path,
                 reply,
             } => {
+                let cache_base = shared
+                    .cache_dir
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 let res = ensure_session(
                     &mut session,
                     &notebook,
@@ -501,7 +563,15 @@ pub(super) fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVm
                     enabled_map.as_ref(),
                     &shared,
                 )
-                .map(|s| s.eval_console(&code, extension_id.as_deref()));
+                .map(|s| {
+                    s.eval_console(
+                        &code,
+                        extension_id.as_deref(),
+                        allow_write,
+                        blood_toolchain_path.as_deref(),
+                        cache_base.as_deref(),
+                    )
+                });
                 let _ = reply.send(res);
             }
             WorkerCommand::EvalMacro {
@@ -610,6 +680,99 @@ pub(super) fn vm_worker_loop(rx: mpsc::Receiver<WorkerCommand>, shared: SharedVm
                     &shared,
                 )
                 .map(|s| s.load_live_extension(spec, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ApplyPlugin {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                spec,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &shared,
+                )
+                .map(|s| s.apply_plugin_wasm(spec, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ApproveEphemeral {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                id,
+                expected_sha256,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &shared,
+                )
+                .map(|s| s.approve_ephemeral(&id, &expected_sha256, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::RejectEphemeral {
+                notebook,
+                locale,
+                enabled_map,
+                dark,
+                id,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    Some(&locale),
+                    Some(&enabled_map),
+                    &shared,
+                )
+                .map(|s| s.reject_ephemeral(&id, dark));
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ExportEphemeral {
+                notebook,
+                locale,
+                enabled_map,
+                id,
+                title,
+                out_path,
+                raw,
+                link,
+                reply,
+            } => {
+                let res = ensure_session(
+                    &mut session,
+                    &notebook,
+                    locale.as_deref(),
+                    enabled_map.as_ref(),
+                    &shared,
+                )
+                .and_then(|s| {
+                    s.export_ephemeral_to_vault_note(
+                        &id,
+                        title.as_deref(),
+                        out_path.as_deref(),
+                        raw,
+                        link,
+                    )
+                });
+                let _ = reply.send(res);
+            }
+            WorkerCommand::ResetBloodScratch { notebook, reply } => {
+                let res = match (&mut session, notebook) {
+                    (Some(open), _) => Ok(open.reset_blood_scratch()),
+                    (None, Some(nb)) => ensure_session(&mut session, &nb, None, None, &shared)
+                        .map(VmSession::reset_blood_scratch),
+                    (None, None) => Ok(true),
+                };
                 let _ = reply.send(res);
             }
             WorkerCommand::UnloadLive {
@@ -835,13 +998,21 @@ impl ExtensionsVmRuntime {
     }
 
     /// Attaches the live Tauri `AppHandle` host bridge so `brulion.app.*` operations read real
-    /// window state, commands, and device settings and execute UI actions.
+    /// window state, commands, and device settings and execute UI actions, and captures the
+    /// private app cache directory for Blood Scratch builds.
     pub(crate) fn attach_app<R: Runtime>(&self, app: &AppHandle<R>) {
         *self
             .shared
             .host_bridge
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(TauriAppHostBridge(app.clone())));
+        if let Ok(cache_dir) = app.path().app_cache_dir() {
+            *self
+                .shared
+                .cache_dir
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(cache_dir);
+        }
     }
 
     /// Whether an extension loaded for this run (`app load`) runs under `id`.

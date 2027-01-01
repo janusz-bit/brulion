@@ -28,7 +28,11 @@ pub struct ExtensionViewRefDto {
     pub panel: Option<String>,
 }
 
-/// Runtime metadata for one built-in or vault extension inside the sandboxed Luau VM.
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Runtime metadata for one built-in or vault extension inside the sandboxed WASM VM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionRuntimeDto {
@@ -60,6 +64,18 @@ pub struct ExtensionRuntimeDto {
     /// it. It has no switch and no approval; `ext_vm_unload_live` takes it out again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<String>,
+    /// True when this plugin is an ephemeral session-only WASM override (clears on restart).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ephemeral: bool,
+    /// Active runtime generation counter (`>= 1` once loaded in `WasmEngine`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    /// Negotiated plugin ABI version (`1` or `2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abi_version: Option<i32>,
+    /// Declared plugin source language (`"rust"` | `"blood"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_lang: Option<String>,
 }
 
 /// Result of `ext_vm_list`.
@@ -70,6 +86,9 @@ pub struct ExtVmListDto {
     pub vm_version: String,
     pub extensions: Vec<ExtensionRuntimeDto>,
     pub active_vault_path: Option<String>,
+    /// Privileged ephemeral WASM plugins staged in memory waiting for explicit UI approval.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_ephemeral: Vec<PendingEphemeralApprovalDto>,
 }
 
 /// Timer event emitted by an extension (e.g. Gym Log rest timer).
@@ -631,7 +650,7 @@ pub struct LiveExtensionSnapshot {
     pub wasm_base64: Option<String>,
 }
 
-/// Result of loading a live Luau or WASM extension via `app load`.
+/// Result of loading a live WASM plugin via `app load` or `pluginApply`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveLoadResultDto {
@@ -660,15 +679,29 @@ pub struct LiveLoadResultDto {
     pub generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi_version: Option<i32>,
+    /// True when privileged permissions were requested and the plugin is staged in memory
+    /// waiting for explicit UI approval (`ext_vm_approve_ephemeral`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pending_approval: bool,
+    /// `"running"` | `"pending_approval"` | `"error"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Canonical SHA-256 digest of the staged or loaded WASM binary + permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Capabilities declared by the plugin's ABI v2 manifest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_caps: Vec<String>,
 }
 
-/// Combined outcome of loading a live Luau extension (result, previous live snapshot for revert,
-/// and updated host overlay).
+/// Combined outcome of loading a live WASM plugin (result, previous live snapshot for revert,
+/// optional staged approval payload to emit to the window, and updated host overlay).
 #[derive(Debug, Clone)]
 pub struct LiveLoadOutcome {
     pub result: LiveLoadResultDto,
     pub previous: Option<LiveExtensionSnapshot>,
     pub overlay: ExtensionAppOverlayDto,
+    pub pending_approval: Option<PendingEphemeralApprovalDto>,
 }
 
 /// Result of unloading a live Luau extension via `app unload`.
@@ -774,4 +807,93 @@ pub enum MiddlewareRunOutcome {
     ToolsPreExecute(brulion_wasm_plugins::ToolsPreExecuteResult),
     ToolsPostExecute(brulion_wasm_plugins::ToolsPostExecuteResult),
     AgentTurnStopping(brulion_wasm_plugins::AgentTurnStoppingResult),
+}
+
+// ---------------------------------------------------------------------------
+// Stage 5: Ephemeral Approval, Export, and Blood Scratch / REPL DTOs
+// ---------------------------------------------------------------------------
+
+/// Payload emitted via `brulion://ephemeral-plugin-approval` and listed in
+/// `ExtVmListDto::pending_ephemeral` for privileged ephemeral WASM plugins waiting
+/// for explicit user UI approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingEphemeralApprovalDto {
+    pub id: String,
+    pub title: String,
+    pub who: String,
+    pub sha256: String,
+    pub byte_len: usize,
+    pub source_lang: String,
+    pub abi_version: i32,
+    pub permissions: Vec<String>,
+    pub declared_caps: Vec<String>,
+    pub commands: Vec<ExtensionCommandRefDto>,
+    pub views: Vec<ExtensionViewRefDto>,
+    pub contributions: Vec<String>,
+    pub decorators: Vec<String>,
+    pub toolset_ids: Vec<String>,
+    pub seam_keys: Vec<String>,
+    pub middleware: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+/// Result of `ext_vm_approve_ephemeral` (Tauri WebView command only — never on IPC).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EphemeralApproveResultDto {
+    pub ok: bool,
+    /// `"ok" | "changed" | "not_found" | "error"`
+    pub outcome: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Worker outcome of `ext_vm_approve_ephemeral` carrying revert/overlay metadata for `commands.rs`.
+#[derive(Debug, Clone)]
+pub(crate) struct EphemeralApproveOutcome {
+    pub result: EphemeralApproveResultDto,
+    pub previous: Option<LiveExtensionSnapshot>,
+    pub title: String,
+    pub permissions: Vec<String>,
+    pub who: String,
+    pub overlay: Option<ExtensionAppOverlayDto>,
+}
+
+/// Result of `ext_vm_export_ephemeral` and IPC `pluginExport`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EphemeralExportResultDto {
+    pub ok: bool,
+    pub path: String,
+    pub sha256: String,
+    pub requires_approval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Result of `ext_vm_blood_status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BloodToolchainStatusDto {
+    pub available: bool,
+    pub platform: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blood_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blood_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm_ld_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }

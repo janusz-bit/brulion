@@ -8,7 +8,8 @@ Polish (`pl`), and German (`de`). Apply it whenever adding or editing interface 
 
 - **Web / Tauri / WASM UI:** `web/src/i18n/en.ts`, `web/src/i18n/pl.ts`, `web/src/i18n/de.ts`
   (flat `key: 'text'` dictionaries, 5,704 keys each at commit `590711d04`, identical key sets;
-  `TranslationDict` is typed from `pl.ts`). Components read strings through `useI18n()`
+  `TranslationDict` is typed from `pl.ts`, mirrored into `contracts/i18n/{en,pl,de}.json` via
+  `node scripts/export-i18n-contracts.mjs`). Components read strings through `useI18n()`
   (`web/src/i18n/useI18n.ts`), which returns `{ language, t, tp }`: `t(key, params?)` and
   `tp(pluralKey, count, params?)`.
 - **Rust crates & CLI:** `tr!("brulion::<module>", "English text", args…)` with `%1`…`%99` and

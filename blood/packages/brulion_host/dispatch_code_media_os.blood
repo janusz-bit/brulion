@@ -400,7 +400,7 @@ priv fn dispatch_code_media_os(
         "offline_archive_url" => .Some(fail_tls(mut hs, command, p, "Archiving remote links offline requires audited Rust TLS transport"))
 
         // --- blood_engine (1) ---
-        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":243,\"hostCommandCount\":280,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
+        "blood_engine_status" => .Some(h_ok(command, "{\"available\":true,\"engine\":\"pure-blood\",\"rpcCount\":243,\"hostCommandCount\":285,\"cryptoTcb\":\"delegate_rust_ffi\"}"))
 
         // --- retired WebView commands (2) ---
         "notebook_window_saved"

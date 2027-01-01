@@ -24,6 +24,8 @@ mod index;
 mod journal;
 mod meta;
 mod pages;
+mod plugin;
+mod plugin_scaffolds;
 mod publish;
 mod rich_blocks;
 mod semantic;
@@ -115,6 +117,13 @@ pub fn find_handler(id: &str) -> Option<Handler> {
         "wasm.toolset" => wasm::wasm_toolset,
         "wasm.seams" => wasm::wasm_seams,
         "wasm.presets" => wasm::wasm_presets,
+        "plugin.new" => plugin::plugin_new,
+        "plugin.check" => plugin::plugin_check,
+        "plugin.test" => plugin::plugin_test,
+        "plugin.apply" => plugin::plugin_apply,
+        "plugin.export" => plugin::plugin_export,
+        "plugin.inspect" => plugin::plugin_inspect,
+        "plugin.docs" => plugin::plugin_docs,
         "uri.build" => uri::uri_build,
         "uri.parse" => uri::uri_parse,
         "uri.run" => uri::uri_run,
