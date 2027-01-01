@@ -16,54 +16,77 @@
 //!   never `ai` or `app`).
 //! - Failed snippets never poison `BloodScratchSession::definitions`.
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::cell::RefCell;
 use std::fs;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::process::{Command, Stdio};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::rc::Rc;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Arc;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use brulion_extensions::{Status, VariantMap};
+use brulion_wasm_plugins::BLOOD_TOOLCHAIN_UNAVAILABLE_CODE;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use brulion_wasm_plugins::current_toolchain_platform;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use brulion_wasm_plugins::{
-    BLOOD_TOOLCHAIN_UNAVAILABLE_CODE, MAX_WASM_BYTES, WasmEngine, WasmLimits, WasmPlugin,
-    discover_blood_toolchain, probe_blood_toolchain, relink_brulion_wasm_imports,
+    MAX_WASM_BYTES, WasmEngine, WasmLimits, WasmPlugin, discover_blood_toolchain,
+    probe_blood_toolchain, relink_brulion_wasm_imports,
 };
 use serde_json::Value as JsonValue;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::CONSOLE_EXT_ID;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use super::calls::CallCapture;
-use super::convert::{elapsed_ms_since, variant_to_serde_json};
+use super::convert::elapsed_ms_since;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use super::convert::variant_to_serde_json;
 use super::dto::{BloodToolchainStatusDto, ExtConsoleResultDto};
 use super::session::VmSession;
 
 /// Hard wall-clock limit for `blood build` compilation (15 seconds).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const SCRATCH_COMPILE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Maximum compiler stdout/stderr bytes captured per scratch build (256 KiB).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const MAX_COMPILE_OUTPUT_BYTES: usize = 256 * 1024;
 
 /// Hard execution timeout threshold for Blood Scratch `wasmi` evaluation (2000 ms).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const SCRATCH_EXEC_TIMEOUT_MS: u64 = 2000;
 
 /// Instruction fuel cap for Blood Scratch `wasmi` evaluation.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const SCRATCH_WASM_FUEL: u64 = 100_000_000;
 
 /// Linear memory cap for Blood Scratch `wasmi` evaluation (64 MiB).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const SCRATCH_WASM_MEMORY_BYTES: usize = 64 << 20;
 
 /// Table element cap for Blood Scratch `wasmi` evaluation.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const SCRATCH_WASM_TABLE_ELEMENTS: usize = 10_000;
 
 /// Maximum retained definitions in one Blood Scratch session to prevent unbounded growth.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const MAX_SCRATCH_DEFINITIONS: usize = 128;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 static SCRATCH_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Probes whether the external Blood + `wasm-ld` toolchain is available on this platform/device.
@@ -101,6 +124,7 @@ pub fn probe_blood_status(configured_blood_path: Option<&str>) -> BloodToolchain
 
 /// Ensures `dir` exists as a real non-symlink directory with owner-only `0o700` permissions on
 /// Unix. Fails closed if `dir` is a symlink or a regular file.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     if let Ok(meta) = fs::symlink_metadata(dir) {
         if meta.file_type().is_symlink() {
@@ -242,6 +266,7 @@ impl BloodScratchSession {
 
     /// Lazily provisions `<cache_base>/blood-scratch/<pid>-<seq>/` with `0o700` and symlink
     /// refusal.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn ensure_session_dir(&mut self, cache_base: &Path) -> Result<PathBuf, String> {
         if let Some(existing) = &self.session_dir {
             ensure_private_dir(existing)?;
@@ -267,6 +292,7 @@ impl Drop for BloodScratchSession {
 
 /// Returns `true` when `snippet` is a top-level Blood declaration (`fn`, `struct`, `enum`,
 /// `const`, `type`) rather than a statement/expression to evaluate inside `scratch_eval()`.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) fn is_top_level_blood_definition(snippet: &str) -> bool {
     let trimmed = snippet.trim_start();
     const PREFIXES: &[&str] = &[
@@ -286,10 +312,12 @@ pub(super) fn is_top_level_blood_definition(snippet: &str) -> bool {
 
 /// Valid plugin id used inside the isolated Blood Scratch `WasmEngine` (must satisfy
 /// `brulion_wasm_plugins::is_valid_plugin_id`).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) const SCRATCH_PLUGIN_ID: &str = "blood-scratch";
 
 /// Builds the freestanding Blood scratch package files (`package.blood` and `scratch.blood`)
 /// wrapping accumulated `definitions` plus the current `snippet`.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) fn generate_scratch_package(
     definitions: &[String],
     snippet: &str,
@@ -523,6 +551,7 @@ pub fn brulion_dispose() -> i32 {{
 
 /// Reads at most `cap` bytes from `reader`, draining any remainder so the child process cannot
 /// block on a full OS pipe.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn read_bounded_stream<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut truncated = false;
@@ -547,6 +576,7 @@ fn read_bounded_stream<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
     (out, truncated)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) enum CompileOutcome {
     Ok(Vec<u8>),
     Timeout(String),
@@ -555,6 +585,7 @@ pub(super) enum CompileOutcome {
 
 /// Invokes `blood build` via direct `Command::new` argv with a hard wall-clock timeout and
 /// 256 KiB output cap, returning the raw compiled `.wasm` bytes on success.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) fn compile_blood_scratch_with_timeout(
     blood_bin: &Path,
     wasm_ld: &Path,
@@ -725,7 +756,7 @@ impl VmSession {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push("error", &msg, "console");
-            return ExtConsoleResultDto {
+            ExtConsoleResultDto {
                 ok: false,
                 status: BLOOD_TOOLCHAIN_UNAVAILABLE_CODE.to_owned(),
                 output: String::new(),
@@ -735,7 +766,7 @@ impl VmSession {
                 mutated_paths: Vec::new(),
                 error: Some(msg),
                 app_actions: Vec::new(),
-            };
+            }
         }
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -890,6 +921,7 @@ impl VmSession {
 
     /// Relinks `raw_wasm` through the zero-WASI gate and executes its `eval` command inside an
     /// isolated `WasmEngine` with strict memory/fuel/timeout/permission bounds.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn execute_blood_scratch_wasm(
         &mut self,
         raw_wasm: &[u8],

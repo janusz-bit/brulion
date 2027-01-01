@@ -1489,7 +1489,7 @@ export const pl = {
   extensionsExercisesCreatePageBtn: 'Utwórz stronę',
   extensionsConsoleTitle: 'Brudnopis Blood / REPL',
   extensionsConsoleSubtitle:
-    'Kompiluj i uruchamiaj krótkie fragmenty Blood w piaskownicy WebAssembly. Domyślnie tylko do odczytu; wymaga zewnętrznego narzędzia Blood na komputerze.',
+    'Kompiluj i uruchamiaj krótkie fragmenty Blood na danych notatnika w piaskownicy WebAssembly. Domyślnie tylko do odczytu; wymaga zewnętrznego narzędzia Blood na komputerze.',
   extensionsConsoleTargetLabel: 'Środowisko',
   extensionsConsoleTargetSandbox: 'Piaskownica konsoli (*console*)',
   extensionsConsoleSnippetsLabel: 'Przykłady',

@@ -200,9 +200,14 @@ priv fn dispatch_automation_ai(
                 .Some(h_err(command, .NativeBlood, rep.error_code, rep.error_message))
             }
         }
-        "ext_vm_unload_live" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_unload", "Unloading a live Luau/WASM VM instance requires host sandbox runtime"))
+        "ext_vm_unload_live" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_unload", "Unloading a live WASM VM instance requires host sandbox runtime"))
+        "ext_vm_approve_ephemeral"
+        | "ext_vm_reject_ephemeral"
+        | "ext_vm_export_ephemeral" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_ephemeral", "Ephemeral WASM plugin approval and export require host sandbox runtime"))
+        "ext_vm_blood_status"
+        | "ext_vm_blood_scratch_reset" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_blood_scratch", "Blood Scratch toolchain probing and reset require host sandbox runtime"))
         "ext_vm_list_timers"
-        | "ext_vm_stop_timer" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_timers", "Extension timer management requires host Luau/WASM sandbox runtime"))
+        | "ext_vm_stop_timer" => .Some(fail_runtime(mut hs, command, p, "host_sandbox_vm_required", "sandbox_vm_timers", "Extension timer management requires host WASM sandbox runtime"))
         "ext_vm_exercises_search" => {
             let q = brulion_vault.fold_case(h_str_or(p, "query", ""))
             let all = brulion_gym.builtin_catalog()

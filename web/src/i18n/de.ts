@@ -1463,7 +1463,7 @@ export const de: TranslationDict = {
   extensionsExercisesCreatePageBtn: 'Seite erstellen',
   extensionsConsoleTitle: 'Blood-Scratch / REPL',
   extensionsConsoleSubtitle:
-    'Kurze Blood-Snippets in der WebAssembly-Sandbox kompilieren und ausführen. Standardmäßig schreibgeschützt; erfordert eine externe Blood-Toolchain auf dem Desktop.',
+    'Kurze Blood-Snippets mit dem Notizbuch in der WebAssembly-Sandbox kompilieren und ausführen. Standardmäßig schreibgeschützt; erfordert eine externe Blood-Toolchain auf dem Desktop.',
   extensionsConsoleTargetLabel: 'Umgebung',
   extensionsConsoleTargetSandbox: 'Konsolen-Sandbox (*console*)',
   extensionsConsoleSnippetsLabel: 'Beispiele',

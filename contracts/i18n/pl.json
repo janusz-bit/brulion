@@ -2302,7 +2302,7 @@
     "extensionsConsoleOutputLabel": "Wynik",
     "extensionsConsoleRunBtn": "Uruchom (Ctrl+Enter)",
     "extensionsConsoleSnippetsLabel": "Przykłady",
-    "extensionsConsoleSubtitle": "Kompiluj i uruchamiaj krótkie fragmenty Blood w piaskownicy WebAssembly. Domyślnie tylko do odczytu; wymaga zewnętrznego narzędzia Blood na komputerze.",
+    "extensionsConsoleSubtitle": "Kompiluj i uruchamiaj krótkie fragmenty Blood na danych notatnika w piaskownicy WebAssembly. Domyślnie tylko do odczytu; wymaga zewnętrznego narzędzia Blood na komputerze.",
     "extensionsConsoleTargetLabel": "Środowisko",
     "extensionsConsoleTargetSandbox": "Piaskownica konsoli (*console*)",
     "extensionsConsoleTitle": "Brudnopis Blood / REPL",

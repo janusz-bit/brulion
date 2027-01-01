@@ -2302,7 +2302,7 @@
     "extensionsConsoleOutputLabel": "Result",
     "extensionsConsoleRunBtn": "Run (Ctrl+Enter)",
     "extensionsConsoleSnippetsLabel": "Snippets",
-    "extensionsConsoleSubtitle": "Compile and run short Blood snippets inside the WebAssembly sandbox. Read-only by default; requires an external desktop Blood toolchain.",
+    "extensionsConsoleSubtitle": "Compile and run short Blood snippets against your notebook in the WebAssembly sandbox. Read-only by default; requires an external desktop Blood toolchain.",
     "extensionsConsoleTargetLabel": "Environment",
     "extensionsConsoleTargetSandbox": "Console sandbox (*console*)",
     "extensionsConsoleTitle": "Blood scratch / REPL",

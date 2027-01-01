@@ -363,12 +363,9 @@ function EphemeralApprovalDialog({ pending }: { pending: PendingEphemeralApprova
           </div>
         </div>
 
-        <div
+        <section
           className="m9b-diff"
-          role="region"
           aria-label={t('extEphemeralSummaryAria')}
-          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable region must be keyboard-reachable (WCAG 2.1.1)
-          tabIndex={0}
           data-testid="ext-ephemeral-summary"
         >
           <div className="m9b-diff__head">
@@ -405,7 +402,7 @@ function EphemeralApprovalDialog({ pending }: { pending: PendingEphemeralApprova
               ))
             )}
           </div>
-        </div>
+        </section>
 
         {error ? (
           <div className="m9b-approval__info" style={{ paddingTop: 'var(--brulion-space-2)' }}>

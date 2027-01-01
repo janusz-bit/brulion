@@ -1008,6 +1008,18 @@ pub async fn ext_vm_approve_ephemeral<R: Runtime>(
                 &outcome.who,
                 outcome.previous.as_ref(),
             );
+            #[cfg(not(any(
+                all(unix, not(any(target_os = "android", target_os = "ios"))),
+                windows,
+                test,
+                feature = "e2e"
+            )))]
+            let _ = (
+                &outcome.title,
+                &outcome.permissions,
+                &outcome.who,
+                &outcome.previous,
+            );
         }
         Ok(outcome.result)
     })

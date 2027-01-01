@@ -13,7 +13,13 @@
 //!   back to another binary on `PATH`.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 

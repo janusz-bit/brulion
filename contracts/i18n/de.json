@@ -2302,7 +2302,7 @@
     "extensionsConsoleOutputLabel": "Ergebnis",
     "extensionsConsoleRunBtn": "Ausführen (Strg+Enter)",
     "extensionsConsoleSnippetsLabel": "Beispiele",
-    "extensionsConsoleSubtitle": "Kurze Blood-Snippets in der WebAssembly-Sandbox kompilieren und ausführen. Standardmäßig schreibgeschützt; erfordert eine externe Blood-Toolchain auf dem Desktop.",
+    "extensionsConsoleSubtitle": "Kurze Blood-Snippets mit dem Notizbuch in der WebAssembly-Sandbox kompilieren und ausführen. Standardmäßig schreibgeschützt; erfordert eine externe Blood-Toolchain auf dem Desktop.",
     "extensionsConsoleTargetLabel": "Umgebung",
     "extensionsConsoleTargetSandbox": "Konsolen-Sandbox (*console*)",
     "extensionsConsoleTitle": "Blood-Scratch / REPL",
