@@ -133,7 +133,7 @@ jobs:
                 libgtk-4-dev libadwaita-1-dev meson xvfb
 
           - name: Setup .NET 10 SDK for WinUI 3 P/Invoke bridge tests
-            uses: actions/setup-dotnet@v4
+            uses: actions/setup-dotnet@v6
             with:
               dotnet-version: '10.0.x'
 
@@ -274,7 +274,7 @@ jobs:
                 clang gcc libgtk-4-dev libadwaita-1-dev meson xvfb
 
           - name: Setup .NET 10 SDK for live dual-backend WinUI 3 P/Invoke tests
-            uses: actions/setup-dotnet@v4
+            uses: actions/setup-dotnet@v6
             with:
               dotnet-version: '10.0.x'
 
@@ -462,7 +462,7 @@ jobs:
 
       - parallel:
           - name: Setup .NET 10 SDK
-            uses: actions/setup-dotnet@v4
+            uses: actions/setup-dotnet@v6
             with:
               dotnet-version: '10.0.x'
 
