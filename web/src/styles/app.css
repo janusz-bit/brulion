@@ -2285,23 +2285,17 @@ input[type='radio'] {
   background: var(--brulion-bg-pressed);
 }
 
-.journal-day {
-  position: relative;
-}
-
 .journal-day + .journal-day {
   margin-top: var(--brulion-space-8);
-  padding-top: var(--brulion-space-8);
 }
 
 .journal-day + .journal-day::before {
   content: '';
-  position: absolute;
-  top: 0;
-  left: var(--journal-text-inset);
-  right: 0;
+  display: block;
   height: 1px;
-  background: var(--brulion-border-subtle);
+  margin-left: var(--journal-text-inset);
+  margin-bottom: calc(var(--brulion-space-8) - 1px);
+  background-color: var(--brulion-border-subtle);
 }
 
 .journal-day__head {
@@ -2409,19 +2403,16 @@ input[type='radio'] {
 }
 
 .block-bullet--ghost {
-  opacity: 0.38;
-  transition:
-    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
-    background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
+  background-color: color-mix(in srgb, var(--brulion-fg-faint) 38%, transparent);
+  transition: background-color var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
 .block-append-row:hover .block-bullet--ghost {
-  opacity: 0.72;
+  background-color: color-mix(in srgb, var(--brulion-fg-faint) 72%, transparent);
 }
 
 .block-append-row--active .block-bullet--ghost {
-  opacity: 1;
-  background: var(--brulion-accent);
+  background-color: var(--brulion-accent);
 }
 
 .block-append-trigger {
@@ -2438,16 +2429,13 @@ input[type='radio'] {
 }
 
 .block-append-trigger__text {
-  opacity: 0.85;
-  transition:
-    opacity var(--brulion-duration-fast) var(--brulion-ease-enter),
-    color var(--brulion-duration-fast) var(--brulion-ease-enter);
+  color: color-mix(in srgb, var(--brulion-fg-faint) 85%, transparent);
+  transition: color var(--brulion-duration-fast) var(--brulion-ease-enter);
 }
 
 .block-append-row--empty-page .block-append-trigger__text,
 .block-append-row:hover .block-append-trigger__text,
 .block-append-trigger:focus-visible .block-append-trigger__text {
-  opacity: 1;
   color: var(--brulion-fg-muted);
 }
 
@@ -2546,7 +2534,6 @@ input[type='radio'] {
 }
 
 .block-body {
-  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -2560,12 +2547,11 @@ input[type='radio'] {
 
 .block-body--indented::before {
   content: '';
-  position: absolute;
-  left: 6px;
-  top: 2px;
-  bottom: 2px;
+  flex-shrink: 0;
+  align-self: stretch;
   width: 1px;
-  background: var(--brulion-border-subtle);
+  margin: -1px 7px -1px -16px;
+  background-color: var(--brulion-border-subtle);
   pointer-events: none;
 }
 
@@ -2580,14 +2566,12 @@ input[type='radio'] {
 }
 
 .block-fold-btn {
-  position: absolute;
-  left: 2px;
-  top: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
   height: 24px;
+  margin: 0 -6px -4px -20px;
   color: var(--brulion-fg-muted);
   flex-shrink: 0;
 }
@@ -3414,7 +3398,8 @@ button.inline-link,
 }
 
 .block-body--editing {
-  background: var(--brulion-bg-well);
+  position: relative;
+  background-color: var(--brulion-bg-well);
 }
 
 .block-bullet-btn {
@@ -10586,7 +10571,6 @@ input[type='checkbox'].b-switch:focus-visible {
    the block's threads are open, or a check once all are resolved (DESIGN.md "Chips and tags",
    "The State Label Rule"). Neutral: a comment has no colour of its own ("The One Job Rule"). */
 .block-comment-badge {
-  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -10628,6 +10612,10 @@ input[type='checkbox'].b-switch:focus-visible {
    and a finger needs more than the capsule: its touch area reaches past it. */
 :root[data-mobile-shell='true'] .block-body--has-comments {
   padding-right: 6px;
+}
+
+:root[data-mobile-shell='true'] .block-comment-badge {
+  position: relative;
 }
 
 :root[data-mobile-shell='true'] .block-comment-badge::after {

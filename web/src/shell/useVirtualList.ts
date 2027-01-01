@@ -151,10 +151,40 @@ export function buildVirtualSegments(
   return segments;
 }
 
+interface WindowState {
+  start: number;
+  end: number;
+  height: number;
+}
+
+function computeRawVisibleRange(
+  relScrollTop: number,
+  height: number,
+  prefix: Float64Array,
+  count: number,
+  estimatedItemHeight: number,
+): { rawStart: number; rawEnd: number } {
+  if (count <= 0 || height <= 0) return { rawStart: 0, rawEnd: 0 };
+  if (prefix.length === count + 1) {
+    return {
+      rawStart: findStartIndex(prefix, count, relScrollTop),
+      rawEnd: findEndIndex(prefix, count, relScrollTop + height),
+    };
+  }
+  const itemH = Math.max(1, estimatedItemHeight);
+  const rawStart = Math.max(0, Math.min(count - 1, Math.floor(relScrollTop / itemH)));
+  const rawEnd = Math.max(1, Math.min(count, Math.ceil((relScrollTop + height) / itemH)));
+  return { rawStart, rawEnd };
+}
+
 /**
  * Zero-dependency variable-height windowing hook backed by cached item measurements.
  * Automatically stays inactive (rendering all items directly with zero spacers) when
  * `count <= threshold` or when the scroll container has `clientHeight === 0` (e.g. default jsdom).
+ *
+ * Uses range hysteresis so smooth wheel scrolling inside the overscan buffer performs zero DOM
+ * layout reads (`getBoundingClientRect`), zero React re-renders, and zero `offsetHeight`
+ * measurements until the visible viewport approaches the edge of the mounted slice.
  */
 export function useVirtualList(
   listRef: RefObject<HTMLElement | null>,
@@ -170,93 +200,25 @@ export function useVirtualList(
 ): UseVirtualListResult {
   const heightsRef = useRef<Map<string, number>>(new Map());
   const scrollerRef = useRef<HTMLElement | null>(null);
+  const listOffsetRef = useRef(0);
   const [measureVersion, setMeasureVersion] = useState(0);
-  const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>({
-    scrollTop: 0,
+  const [windowState, setWindowState] = useState<WindowState>({
+    start: 0,
+    end: 0,
     height: 0,
   });
+  const windowStateRef = useRef<WindowState>(windowState);
+  windowStateRef.current = windowState;
+
   const [forcedRange, setForcedRange] = useState<{ start: number; end: number } | null>(null);
+  const forcedRangeRef = useRef<{ start: number; end: number } | null>(forcedRange);
+  forcedRangeRef.current = forcedRange;
+
   const getKeyRef = useRef(getKey);
   getKeyRef.current = getKey;
 
   const shouldConsider = count > threshold;
-
-  const syncViewport = useCallback(() => {
-    const listEl = listRef.current;
-    if (!listEl) return;
-    const scroller = scrollPane(listEl);
-    scrollerRef.current = scroller;
-    if (!scroller) {
-      setViewport((prev) => (prev.height === 0 && prev.scrollTop === 0 ? prev : { scrollTop: 0, height: 0 }));
-      return;
-    }
-    const height = scroller.clientHeight;
-    const listOffset = listOffsetInsideScroller(listEl, scroller);
-    const nextScrollTop = Math.max(0, scroller.scrollTop - listOffset);
-    setViewport((prev) => {
-      if (Math.abs(prev.scrollTop - nextScrollTop) < 1 && prev.height === height) return prev;
-      return { scrollTop: nextScrollTop, height };
-    });
-  }, [listRef]);
-
-  useLayoutEffect(() => {
-    if (!shouldConsider) return;
-    syncViewport();
-  }, [shouldConsider, count, syncViewport]);
-
-  useEffect(() => {
-    if (!shouldConsider) return undefined;
-    const listEl = listRef.current;
-    if (!listEl) return undefined;
-    const scroller = scrollPane(listEl);
-    scrollerRef.current = scroller;
-    if (!scroller) return undefined;
-
-    let rafId: number | null = null;
-    const scheduleSync = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        setForcedRange(null);
-        syncViewport();
-      });
-    };
-
-    const onScroll = () => {
-      // Update immediately when scrollTop jumps directly (including synchronous jsdom fireEvent.scroll),
-      // while coalescing rapid real-browser wheel bursts in rAF when supported.
-      setForcedRange(null);
-      if (scroller.clientHeight > 0 && typeof window.requestAnimationFrame === 'function') {
-        const listOffset = listOffsetInsideScroller(listEl, scroller);
-        const nextScrollTop = Math.max(0, scroller.scrollTop - listOffset);
-        setViewport((prev) => {
-          if (Math.abs(prev.scrollTop - nextScrollTop) < 1 && prev.height === scroller.clientHeight) {
-            return prev;
-          }
-          return { scrollTop: nextScrollTop, height: scroller.clientHeight };
-        });
-      } else {
-        scheduleSync();
-      }
-    };
-
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver === 'function') {
-      ro = new ResizeObserver(scheduleSync);
-      ro.observe(scroller);
-    }
-    window.addEventListener('resize', scheduleSync, { passive: true });
-
-    return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      scroller.removeEventListener('scroll', onScroll);
-      ro?.disconnect();
-      window.removeEventListener('resize', scheduleSync);
-    };
-  }, [shouldConsider, listRef, syncViewport]);
-
-  const virtualized = shouldConsider && viewport.height > 0;
+  const virtualized = shouldConsider && windowState.height > 0;
 
   const offsetIndex = useMemo(
     () =>
@@ -267,8 +229,162 @@ export function useVirtualList(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [virtualized, count, estimatedItemHeight, measureVersion],
   );
+  const offsetIndexRef = useRef<OffsetIndex>(offsetIndex);
+  offsetIndexRef.current = offsetIndex;
 
-  // Measure mounted rows after render (never caches 0px heights from unlaid-out jsdom rows).
+  const pinnedKey = pinnedIndices.length === 0 ? '' : pinnedIndices.join(',');
+  const pinnedRef = useRef<readonly number[]>(pinnedIndices);
+  pinnedRef.current = pinnedIndices;
+
+  const syncWindow = useCallback(
+    (forceRefreshOffset: boolean, useHysteresis: boolean) => {
+      const listEl = listRef.current;
+      if (!listEl) return;
+      const scroller =
+        scrollerRef.current && scrollerRef.current.isConnected
+          ? scrollerRef.current
+          : scrollPane(listEl);
+      scrollerRef.current = scroller;
+      if (!scroller) {
+        const cur = windowStateRef.current;
+        if (cur.height !== 0 || cur.start !== 0 || cur.end !== 0) {
+          const reset = { start: 0, end: 0, height: 0 };
+          windowStateRef.current = reset;
+          setWindowState(reset);
+        }
+        return;
+      }
+      const height = scroller.clientHeight;
+      if (height <= 0) {
+        const cur = windowStateRef.current;
+        if (cur.height !== 0) {
+          const reset = { start: 0, end: 0, height: 0 };
+          windowStateRef.current = reset;
+          setWindowState(reset);
+        }
+        return;
+      }
+
+      if (forceRefreshOffset) {
+        listOffsetRef.current = listOffsetInsideScroller(listEl, scroller);
+      }
+
+      const prefix = offsetIndexRef.current.prefix;
+      let relScrollTop = Math.max(0, scroller.scrollTop - listOffsetRef.current);
+      let { rawStart, rawEnd } = computeRawVisibleRange(
+        relScrollTop,
+        height,
+        prefix,
+        count,
+        estimatedItemHeight,
+      );
+
+      const cur = windowStateRef.current;
+      if (useHysteresis && cur.height === height && cur.end > cur.start && cur.end <= count) {
+        const margin = Math.max(1, Math.floor(overscan / 3));
+        const safeTop = cur.start === 0 || rawStart >= cur.start + margin;
+        const safeBottom = cur.end === count || rawEnd <= cur.end - margin;
+        if (safeTop && safeBottom) {
+          return;
+        }
+        // Only re-read list geometry when the window actually shifts (keeps multi-section
+        // streams like JournalView accurate without reading getBoundingClientRect() per scroll tick).
+        if (!forceRefreshOffset) {
+          listOffsetRef.current = listOffsetInsideScroller(listEl, scroller);
+          relScrollTop = Math.max(0, scroller.scrollTop - listOffsetRef.current);
+          ({ rawStart, rawEnd } = computeRawVisibleRange(
+            relScrollTop,
+            height,
+            prefix,
+            count,
+            estimatedItemHeight,
+          ));
+        }
+      }
+
+      const nextStart = Math.max(0, rawStart - overscan);
+      const nextEnd = Math.min(count, rawEnd + overscan);
+      if (forcedRangeRef.current !== null) {
+        forcedRangeRef.current = null;
+        setForcedRange(null);
+      }
+      if (cur.start !== nextStart || cur.end !== nextEnd || cur.height !== height) {
+        const next = { start: nextStart, end: nextEnd, height };
+        windowStateRef.current = next;
+        setWindowState(next);
+      }
+    },
+    [listRef, count, estimatedItemHeight, overscan],
+  );
+
+  useLayoutEffect(() => {
+    if (!shouldConsider) return;
+    syncWindow(true, false);
+  }, [shouldConsider, count, measureVersion, syncWindow]);
+
+  useEffect(() => {
+    if (!shouldConsider) return undefined;
+    const listEl = listRef.current;
+    if (!listEl) return undefined;
+    const scroller = scrollPane(listEl);
+    scrollerRef.current = scroller;
+    if (!scroller) return undefined;
+    listOffsetRef.current = listOffsetInsideScroller(listEl, scroller);
+
+    let rafId: number | null = null;
+    const scheduleResizeSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncWindow(true, false);
+      });
+    };
+
+    const onScroll = () => {
+      syncWindow(false, true);
+    };
+
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(scheduleResizeSync);
+      ro.observe(scroller);
+    }
+    window.addEventListener('resize', scheduleResizeSync, { passive: true });
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      scroller.removeEventListener('scroll', onScroll);
+      ro?.disconnect();
+      window.removeEventListener('resize', scheduleResizeSync);
+    };
+  }, [shouldConsider, listRef, syncWindow]);
+
+  const { startIndex, endIndex, segments } = useMemo(() => {
+    if (!virtualized) {
+      return {
+        startIndex: 0,
+        endIndex: count,
+        segments: count > 0 ? [{ kind: 'items' as const, start: 0, end: count }] : [],
+      };
+    }
+    let start = Math.max(0, Math.min(count, windowState.start));
+    let end = Math.max(start, Math.min(count, windowState.end));
+    if (forcedRange) {
+      start = Math.max(0, Math.min(start, forcedRange.start));
+      end = Math.min(count, Math.max(end, forcedRange.end));
+    }
+    return {
+      startIndex: start,
+      endIndex: end,
+      segments: buildVirtualSegments(count, start, end, pinnedRef.current, offsetIndex.prefix),
+    };
+    // pinnedKey tracks logical pinnedIndices content to avoid rebuilding segments on identical arrays.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [virtualized, count, offsetIndex.prefix, windowState.start, windowState.end, forcedRange, pinnedKey]);
+
+  // Measure mounted rows ONLY when the mounted range, pinned items, or list length actually change
+  // (never on unrelated parent re-renders or in-buffer scroll frames).
   useLayoutEffect(() => {
     if (!virtualized) return;
     const listEl = listRef.current;
@@ -303,30 +419,7 @@ export function useVirtualList(
     if (changed) {
       setMeasureVersion((v) => v + 1);
     }
-  });
-
-  const { startIndex, endIndex, segments } = useMemo(() => {
-    if (!virtualized) {
-      return {
-        startIndex: 0,
-        endIndex: count,
-        segments: count > 0 ? [{ kind: 'items' as const, start: 0, end: count }] : [],
-      };
-    }
-    const rawStart = findStartIndex(offsetIndex.prefix, count, viewport.scrollTop);
-    const rawEnd = findEndIndex(offsetIndex.prefix, count, viewport.scrollTop + viewport.height);
-    let start = Math.max(0, rawStart - overscan);
-    let end = Math.min(count, rawEnd + overscan);
-    if (forcedRange) {
-      start = Math.max(0, Math.min(start, forcedRange.start));
-      end = Math.min(count, Math.max(end, forcedRange.end));
-    }
-    return {
-      startIndex: start,
-      endIndex: end,
-      segments: buildVirtualSegments(count, start, end, pinnedIndices, offsetIndex.prefix),
-    };
-  }, [virtualized, count, offsetIndex.prefix, viewport.scrollTop, viewport.height, overscan, forcedRange, pinnedIndices]);
+  }, [virtualized, count, startIndex, endIndex, pinnedKey, indexAttr, listRef]);
 
   const scrollToIndex = useCallback(
     (index: number, align: 'nearest' | 'center' | 'start' = 'nearest') => {
@@ -343,6 +436,7 @@ export function useVirtualList(
       const itemHeight = itemBottom - itemTop;
       const viewHeight = scroller.clientHeight;
       const listOffset = listOffsetInsideScroller(listEl, scroller);
+      listOffsetRef.current = listOffset;
       const currentTop = Math.max(0, scroller.scrollTop - listOffset);
 
       let nextRelTop = currentTop;
@@ -357,12 +451,27 @@ export function useVirtualList(
 
       if (Math.abs(nextRelTop - currentTop) >= 1) {
         scroller.scrollTop = listOffset + nextRelTop;
-        setViewport({ scrollTop: nextRelTop, height: viewHeight });
       }
-      setForcedRange({
+      const { rawStart, rawEnd } = computeRawVisibleRange(
+        nextRelTop,
+        viewHeight,
+        prefix,
+        count,
+        estimatedItemHeight,
+      );
+      const nextWindow: WindowState = {
+        start: Math.max(0, rawStart - overscan),
+        end: Math.min(count, rawEnd + overscan),
+        height: viewHeight,
+      };
+      windowStateRef.current = nextWindow;
+      setWindowState(nextWindow);
+      const forced = {
         start: Math.max(0, index - overscan),
         end: Math.min(count, index + overscan + 1),
-      });
+      };
+      forcedRangeRef.current = forced;
+      setForcedRange(forced);
     },
     [count, listRef, virtualized, offsetIndex, estimatedItemHeight, overscan],
   );

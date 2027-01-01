@@ -13,6 +13,25 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
 
 ### What got better
 
+* **Smooth Journal and outliner scrolling on NixOS / Linux WebKitGTK** (2027-01-01, measured live
+  on NixOS Wayland with `webkitgtk_4_1` 2.54.3 at `2560×1440` on Intel iGPU). Unlike Chromium /
+  WebView2's O(1) property trees, WebKitGTK synchronously traverses every descendant `RenderLayer`
+  inside an `overflow-y: auto` scroller (`RenderLayer::updateLayerPositionsAfterOverflowScroll`) on
+  each scroll tick; a 14-day Journal had 3,500+ per-day / per-block `position: relative/absolute`
+  and `opacity < 1` triggers, and `useVirtualList` ran two `getBoundingClientRect()` reads plus a
+  React re-render on every scroll pixel. Moving desktop `.journal-day`, `.block-list`,
+  `.block-body`, `.block-fold-btn`, `.block-actions-btn`, `.block-comment-badge`, and
+  `.inline-link-anchor` to static flex/block flow (keeping `position: relative` only on
+  `.block-body--editing`, `.block-outliner--dragging .block-list`, and mobile touch-target layouts,
+  and replacing fractional `opacity` on ghost/unresolved/id elements with `color-mix()`), adding
+  overscan hysteresis and cached scroller offsets to `useVirtualList`, memoizing
+  `JournalDaySection` in `JournalView`, and adding `decoding="async"` on embedded images cut real
+  GTK wheel-scroll `WebKitWebProcess` CPU by 79% (`1,410 ms` → `280–300 ms`, `rafP95` `26 ms` →
+  `17–18 ms`, frames > 20 ms `10` → `1` on 14×60 blocks) and reduced live desktop-app scroll step
+  median latency ~4× (`121.6 ms` → `31.3 ms` on 14×30 Journal, `121.5 ms` → `31.3 ms` on 14×80
+  Journal, `136.0 ms` → `33.8 ms` on a virtualized 420-block page; `WebKitWebProcess` CPU -35% to
+  -57%).
+
 * **Linux / Wayland high-refresh-rate WebKitGTK presentation** (2026-12-29, verified live against
   `libwebkit2gtk-4.1.so.0` 2.54.2 in headless unit tests; physical 360 Hz monitor confirmation
   tracked as a manual check). `src-tauri/src/webview_presentation.rs` dynamically resolves the
