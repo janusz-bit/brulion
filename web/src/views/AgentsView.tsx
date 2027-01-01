@@ -104,6 +104,7 @@ import {
   getOutgoingLine,
   getPromptDraft,
   isPromptInUse,
+  isPromptOnItsWay,
   movePromptDraft,
   updatePromptDraft,
   watchFieldDrafts,
@@ -115,6 +116,13 @@ import {
   usePromptDraft,
   type PromptToSend,
 } from '@/shell/useTypedDrafts';
+import {
+  findReusableEmptyThread,
+  isNotesAgentThread as isNotesThread,
+  isScratchAgentThread as isScratchThread,
+  newThreadStartKey,
+  type NewThreadKind,
+} from './agentsNewThread';
 import { ExtensionKeyedSlot, ExtensionWrapSlot } from '@/shell/ExtensionSlotHost';
 import { ExtensionSlot } from '@/shell/ShellContributionItems';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
@@ -539,13 +547,6 @@ export interface AgentsViewProps {
   initialScope?: AgentsScope;
 }
 
-function isScratchThread(thread: AgentThread): boolean {
-  return (
-    thread.mode !== 'notes' &&
-    (thread.envMode === 'scratch' || thread.project.trim().toLowerCase() === 'scratch')
-  );
-}
-
 /**
  * Applies a live ACP session event to `session`, including external approval resolutions
  * (`toolApprovalResolved`) emitted when a paired phone or the CLI answers a pending approval.
@@ -570,10 +571,6 @@ function applyAcpEvent(session: ThreadAcpSession, ev: AcpEventDto): ThreadAcpSes
     };
   }
   return withAcpEvent(session, ev);
-}
-
-function isNotesThread(thread: AgentThread): boolean {
-  return thread.mode === 'notes';
 }
 
 /**
@@ -679,6 +676,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   const mobileThreadsSheetRef = useRef<HTMLDivElement>(null);
   // Bumped when a thread has just been created: the composer takes the focus (see the effect).
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
+  // In-flight empty-thread creations keyed by (vault, kind, project) so rapid clicks coalesce.
+  const pendingThreadStartsRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const nativeTauri = isTauriRuntime();
   const acpAvailable = nativeTauri || isScriptedAcpHarnessActive();
   const composerControlsRef = useRef<HTMLDivElement>(null);
@@ -2081,11 +2080,89 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
   };
 
   /** A new thread with nothing said in it, which takes what stands in the start field. */
-  const startThread = async (params: Parameters<typeof sendAgentMessage>[0]) => {
-    await sendAgentMessage({
-      ...params,
-      onThread: takeStartFieldAlong(vaultPath, params.project ?? '', activeProjectFilter ?? ''),
+  const startThread = async (
+    kind: NewThreadKind,
+    params: Parameters<typeof sendAgentMessage>[0],
+  ) => {
+    const store = useAppStore.getState();
+    const currentVaultPath = store.vaultPath;
+    const currentProjectFilter = store.activeProjectFilter;
+    const targetProject = params.project ?? '';
+    const key = newThreadStartKey(currentVaultPath, kind, targetProject);
+    const inFlight = pendingThreadStartsRef.current.get(key);
+    if (inFlight) {
+      const createdId = await inFlight;
+      const latest = useAppStore.getState();
+      if (
+        createdId &&
+        latest.vaultPath === currentVaultPath &&
+        latest.activeThreadId !== createdId &&
+        latest.agentThreads.some((th) => th.id === createdId)
+      ) {
+        selectAgentThread(createdId);
+      }
+      return;
+    }
+
+    const reusable = findReusableEmptyThread({
+      threads: store.agentThreads,
+      activeThreadId: store.activeThreadId ?? activeThread?.id ?? null,
+      kind,
+      project: targetProject,
+      isThreadBusy: (threadId) => {
+        if (store.activeAiStream?.threadId === threadId) return true;
+        if (
+          threadAcpSession?.threadId === threadId &&
+          (threadAcpSession.status === 'working' ||
+            threadAcpSession.status === 'starting' ||
+            threadAcpSession.status === 'waiting_approval' ||
+            threadAcpSession.pendingApprovals.length > 0)
+        ) {
+          return true;
+        }
+        return isPromptOnItsWay({ of: 'thread', vaultPath: currentVaultPath, threadId });
+      },
+      hasUnsentDraft: (threadId) => {
+        const draft = getPromptDraft({ of: 'thread', vaultPath: currentVaultPath, threadId });
+        return draft.text.trim().length > 0 || draft.pictures.length > 0;
+      },
     });
+
+    if (reusable) {
+      if (store.activeThreadId !== reusable.id) {
+        selectAgentThread(reusable.id);
+      }
+      if (!activeThread) {
+        takeStartFieldAlong(currentVaultPath, targetProject, currentProjectFilter ?? '')(
+          reusable.id,
+        );
+      }
+      return;
+    }
+
+    let createdThreadId: string | null = null;
+    const takeStart = takeStartFieldAlong(
+      currentVaultPath,
+      targetProject,
+      currentProjectFilter ?? '',
+    );
+    const startPromise: Promise<string | null> = Promise.resolve(
+      sendAgentMessage({
+        ...params,
+        onThread: (threadId) => {
+          createdThreadId = threadId;
+          takeStart(threadId);
+        },
+      }),
+    )
+      .then(() => createdThreadId)
+      .finally(() => {
+        if (pendingThreadStartsRef.current.get(key) === startPromise) {
+          pendingThreadStartsRef.current.delete(key);
+        }
+      });
+    pendingThreadStartsRef.current.set(key, startPromise);
+    await startPromise;
   };
 
   const startNewThread = async () => {
@@ -2093,9 +2170,10 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setNewRemoteDraft(null);
     setDraftNotesAccess(true);
     setComposerModeOverride('notes');
-    await startThread({
+    const currentProjectFilter = useAppStore.getState().activeProjectFilter;
+    await startThread('notes', {
       message: '',
-      project: activeProjectFilter ?? t('agentsUnifiedSectionNotes'),
+      project: currentProjectFilter ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),
       ...(newThreadAgentId ? { agentId: newThreadAgentId } : {}),
       mode: 'notes',
@@ -2113,7 +2191,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setEnvMode('scratch');
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
-    await startThread({
+    await startThread('scratch', {
       message: '',
       project: 'scratch',
       ...(newThreadModel ? { model: newThreadModel } : {}),
@@ -2578,7 +2656,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     setEnvMode(nextEnvMode);
     setDraftNotesAccess(false);
     setComposerModeOverride('t3code');
-    await startThread({
+    await startThread('project', {
       message: '',
       project: chosenProject ?? t('agentsUnifiedSectionNotes'),
       ...(newThreadModel ? { model: newThreadModel } : {}),
@@ -4045,6 +4123,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     toggleDiffDock,
     startNewThread,
     startNewProjectThread,
+    startNewScratchThread,
     handleSelectThread,
     handleCancelActiveThreadTurn,
     orderedVisibleThreads,
@@ -4059,6 +4138,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
     toggleDiffDock,
     startNewThread,
     startNewProjectThread,
+    startNewScratchThread,
     handleSelectThread,
     handleCancelActiveThreadTurn,
     orderedVisibleThreads,
@@ -4092,7 +4172,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
       }
       if (mod && event.shiftKey && !event.altKey && lower === 'o') {
         event.preventDefault();
-        if (cur.breadcrumbScope === 'projects') {
+        if (cur.activeThread && isScratchThread(cur.activeThread)) {
+          void cur.startNewScratchThread();
+        } else if (cur.breadcrumbScope === 'projects') {
           void cur.startNewProjectThread();
         } else {
           void cur.startNewThread();
@@ -4252,7 +4334,12 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                 aria-label={t('agentsNewThreadBtn')}
                 title={t('agentsNewThreadBtn')}
                 onClick={() => {
-                  if (breadcrumbScope === 'projects' || (sidebarProjects.length > 0 && !activeThread)) {
+                  if (activeThread && isScratchThread(activeThread)) {
+                    void startNewScratchThread();
+                  } else if (
+                    breadcrumbScope === 'projects' ||
+                    (sidebarProjects.length > 0 && !activeThread)
+                  ) {
                     void startNewProjectThread();
                   } else {
                     void startNewThread();
@@ -4716,7 +4803,9 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                   }
                   onClick={() => {
                     if (activeTab !== 'chat') setActiveTab('chat');
-                    if (breadcrumbScope === 'projects') {
+                    if (activeThread && isScratchThread(activeThread)) {
+                      void startNewScratchThread();
+                    } else if (breadcrumbScope === 'projects') {
                       void startNewProjectThread();
                     } else {
                       void startNewThread();
