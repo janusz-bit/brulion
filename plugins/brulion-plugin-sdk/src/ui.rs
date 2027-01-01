@@ -308,6 +308,17 @@ pub fn pictures(items: Vec<Value>) -> Value {
     object([("type", "pictures".into()), ("items", Value::Array(items))])
 }
 
+/// Declarative `<BuiltIn />` placeholder rendered inside a `wrap` slot decorator.
+pub fn builtin_slot(slot: impl AsRef<str>, fallback: Option<&str>) -> Value {
+    let mut m = Map::new();
+    m.insert("type".into(), json!("builtinSlot"));
+    m.insert("slot".into(), json!(slot.as_ref()));
+    if let Some(f) = fallback {
+        m.insert("fallback".into(), json!(f));
+    }
+    Value::Object(m)
+}
+
 fn merge_type(kind: &str, spec: Value) -> Value {
     let mut m = match spec {
         Value::Object(map) => map,
@@ -564,5 +575,37 @@ mod tests {
         assert_eq!(toggle(json!({ "checked": true }))["type"], "toggle");
         assert_eq!(progress(json!({ "value": 0.75 }))["type"], "progress");
         assert_eq!(heatmap(json!({ "days": [] }))["type"], "heatmap");
+    }
+
+    #[test]
+    fn builtin_slot_emits_expected_shape_and_preserves_utf8() {
+        let plain = builtin_slot("page.footer", None);
+        assert_eq!(
+            plain,
+            json!({ "type": "builtinSlot", "slot": "page.footer" })
+        );
+        assert!(plain.get("fallback").is_none());
+
+        let with_fb = builtin_slot("page.footer", Some("Domyślna stopka ąćęłńóśźż"));
+        assert_eq!(
+            with_fb,
+            json!({
+                "type": "builtinSlot",
+                "slot": "page.footer",
+                "fallback": "Domyślna stopka ąćęłńóśźż"
+            })
+        );
+
+        let wrapped = column(vec![
+            card(vec![text("Dekorator ĄĆĘŁŃÓŚŹŻ")]),
+            builtin_slot("agents.toolCard", Some("Karta narzędzia żółć")),
+        ]);
+        let roundtrip: Value =
+            serde_json::from_str(&serde_json::to_string(&wrapped).expect("serialize"))
+                .expect("deserialize");
+        assert_eq!(roundtrip, wrapped);
+        assert_eq!(roundtrip["children"][1]["type"], "builtinSlot");
+        assert_eq!(roundtrip["children"][1]["slot"], "agents.toolCard");
+        assert_eq!(roundtrip["children"][1]["fallback"], "Karta narzędzia żółć");
     }
 }

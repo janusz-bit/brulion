@@ -423,6 +423,7 @@ export function createAgentsExtensionsHandlers(ctx: MockContext): Pick<MockHandl
         live: [],
         replaced: [],
         contributions: [],
+        decorators: [],
         themeVars: {},
         inputRules: [],
         tagStyles: [],

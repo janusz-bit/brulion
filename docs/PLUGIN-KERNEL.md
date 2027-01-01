@@ -1,6 +1,6 @@
 # Plugin Kernel (ABI v2) — Specification & Luau Retirement
 
-Status: **Proposed RFC (Stage 0)** — owner decisions settled on **2026-12-31** (`docs/DECISIONS.md`).
+Status: **Stages 1–3 implemented** (Stages 4–5 planned) — owner decisions settled on **2026-12-31** (`docs/DECISIONS.md`).
 
 This document specifies Brulion's unified, pure-WebAssembly **Plugin Kernel** inspired by the
 strongest extensibility mechanisms of [Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam)
@@ -234,15 +234,16 @@ Decision **1A** combines DSH's typed slot tree (`ctx.slots`) with Pi Roam's `<Bu
 
 To support Pi Roam-style decoration safely without exposing React component trees to plugins:
 
-* `ExtNodeDto` adds a single new node type: `{ "type": "builtinSlot", "slot": "<slot-id>", "fallback": "<optional-label>" }`.
-* When `ExtensionViewRenderer` encounters `builtinSlot` inside a `wrap` decorator, it renders the host's real wrapped React subtree (with cycle protection and a hard maximum wrap depth of `MAX_WRAP_DEPTH = 4`).
-* If a decorator traps, times out, or exceeds node limits, the kernel logs the error and falls back cleanly to rendering the unwrapped `<BuiltIn />` subtree so a faulty plugin can never blank out the user's editor or notes.
+* `ExtNodeDto` includes the declarative node `{ "type": "builtinSlot", "slot": "<slot-id>", "fallback": "<optional-label>" }` (constructed via `brulion_plugin_sdk::ui::builtin_slot`).
+* When `ExtensionViewRenderer` encounters `builtinSlot` inside a `wrap` decorator (`web/src/shell/ExtensionSlotHost.tsx`), it renders the host's real wrapped React subtree (with `(extension, view)` cycle protection and a hard maximum wrap depth of `MAX_WRAP_DEPTH = 4` enforced in both `rust/crates/brulion-app-shell/src/slot_resolver.rs` and `web/src/shell/slotResolver.ts`).
+* If a decorator traps, times out (`DECORATOR_RENDER_TIMEOUT_MS = 5000`), returns an error, or throws during React rendering, the host logs the error via `diagLogEvent` and falls back cleanly to rendering the unwrapped `<BuiltIn />` subtree so a faulty plugin can never blank out the user's editor or notes.
+* Protected views (`settings`, `extensions`) can never be wrapped or replaced by plugins, and Restricted Mode suppresses all non-built-in slot entries and decorators across all 5 cardinalities.
 
 ### CSS & Visual Isolation
 
-* Every rendered slot wrapper emits `data-slot="<slot-id>"` and every plugin subtree emits `data-plugin="<plugin-id>"` with `data-plugin-gen="<gen_id>"`.
-* Plugins cannot inject raw `<style>`, `<script>`, or arbitrary CSS `url(...)` values; visual customization goes strictly through allowlisted `--brulion-*` theme tokens (`rust/crates/brulion-extensions/src/appapi.rs`) and `DESIGN.md` component primitives (`Button`, `Badge`, `Menu`, `EmptyState`, etc.).
-* Existing slot caps (`SLOT_LIMITS` in `web/src/shell/ShellContributionItems.tsx`) and Restricted Mode filtering remain enforced across all 5 cardinalities.
+* Every rendered slot wrapper emits `data-slot="<slot-id>"` and every plugin subtree emits `data-plugin="<plugin-id>"` with `data-plugin-gen="<gen_id>"` (and `data-wrap-depth` on nested `wrap` decorators), scoped with `[data-plugin] { contain: layout style; isolation: isolate; }`.
+* Plugins cannot inject raw `<style>`, `<script>`, or arbitrary CSS `url(...)` values under CSP (`script-src 'self' 'wasm-unsafe-eval'`); visual customization goes strictly through allowlisted `--brulion-*` theme tokens (`rust/crates/brulion-extensions/src/appapi.rs`) and `DESIGN.md` component primitives (`Button`, `Badge`, `Menu`, `EmptyState`, etc.).
+* Per-plugin and total slot caps (`SLOT_LIMITS` in `web/src/shell/slotResolver.ts` and `contribution_limits()` in `rust/crates/brulion-extensions/src/appapi.rs`) and Restricted Mode filtering are enforced across all 5 cardinalities and all 7 Stage 3 slots (`page.header`, `page.footer` mounted unconditionally including at phone width `412×915`, `agents.composer.controls`, `agents.composer.below`, `agents.toolCard`, `note.blockRenderer`, `agents.mentionProvider`).
 
 ---
 
@@ -342,9 +343,9 @@ Stages land sequentially as small, independently verified PRs (tracked in `TODO.
 | Stage | Priority | Summary | Key Crates / Files |
 | --- | :---: | --- | --- |
 | **Stage 0** *(this doc)* | — | Specification RFC, settled decisions, and phased backlog. | `docs/PLUGIN-KERNEL.md`, `docs/DECISIONS.md`, `TODO.md`, `CLAUDE.md` |
-| **Stage 1** | **P2** | Unified Plugin Kernel & WASM ABI v2 parity (`PluginManifestV2`, full `brulion.app.*`, timers, `notify`, `requires`, `docs`), reversible `(plugin_id, gen_id)` effect graph with atomic rollback, `app load --wasm`, and `runtime.inspect` / `plugin.docs.*` (RPC/CLI/MCP). | `rust/crates/brulion-wasm-plugins/`, `rust/crates/brulion-app-shell/src/ext_overlay.rs`, `src-tauri/src/extensions_vm/`, `rust/crates/brulion-cli/src/commands/wasm.rs`, `plugins/brulion-plugin-sdk/`, `blood/packages/brulion_plugin_sdk/` |
-| **Stage 2** | **P2** | Complete Luau removal (`mlua` / `luau0-src`) after Stage 1 reaches 100% parity & desktop E2E tests migrate to WASM. Refactor language-neutral core out of `brulion-extensions`, delete `brulion-syntax/src/luau.rs`, remove `unsafe` `LC_NUMERIC=C` in `src-tauri/src/main.rs`, update docs/guides (`en`/`pl`/`de`) and `tst_extensions_manifest.py`. | `rust/Cargo.toml`, `rust/crates/brulion-extensions/`, `rust/crates/brulion-syntax/src/luau.rs`, `src-tauri/`, `src-wasm/`, `web/src/`, `tests/`, `docs/` |
-| **Stage 3** | **P2** | Typed UI slot tree (5 cardinalities: `single`, `list`, `keyed`, `chain`, `wrap` with `builtinSlot` `<BuiltIn />` decorator), `data-slot`/`data-plugin` boundaries, and new Page/Agents/Composer extension points inside CSP-safe `ExtNodeDto`. | `web/src/shell/ShellContributionItems.tsx`, `web/src/shell/ExtensionViewRenderer.tsx`, `web/src/views/{PageView,AgentsView}.tsx`, `rust/crates/brulion-app-shell/src/` |
+| **Stage 1** *(done)* | **P2** | Unified Plugin Kernel & WASM ABI v2 parity (`PluginManifestV2`, full `brulion.app.*`, timers, `notify`, `requires`, `docs`), reversible `(plugin_id, gen_id)` effect graph with atomic rollback, `app load --wasm`, and `runtime.inspect` / `plugin.docs.*` (RPC/CLI/MCP). | `rust/crates/brulion-wasm-plugins/`, `rust/crates/brulion-app-shell/src/ext_overlay.rs`, `src-tauri/src/extensions_vm/`, `rust/crates/brulion-cli/src/commands/wasm.rs`, `plugins/brulion-plugin-sdk/`, `blood/packages/brulion_plugin_sdk/` |
+| **Stage 2** *(done)* | **P2** | Complete Luau removal (`mlua` / `luau0-src`) after Stage 1 reaches 100% parity & desktop E2E tests migrate to WASM. Refactor language-neutral core out of `brulion-extensions`, delete `brulion-syntax/src/luau.rs`, remove `unsafe` `LC_NUMERIC=C` in `src-tauri/src/main.rs`, update docs/guides (`en`/`pl`/`de`) and `tst_extensions_manifest.py`. | `rust/Cargo.toml`, `rust/crates/brulion-extensions/`, `src-tauri/`, `src-wasm/`, `web/src/`, `tests/`, `docs/` |
+| **Stage 3** *(done)* | **P2** | Typed UI slot tree (5 cardinalities: `single`, `list`, `keyed`, `chain`, `wrap` with `builtinSlot` `<BuiltIn />` decorator), `data-slot`/`data-plugin`/`data-plugin-gen` boundaries, and new Page/Agents/Composer extension points inside CSP-safe `ExtNodeDto`. | `rust/crates/brulion-app-shell/src/slot_resolver.rs`, `web/src/shell/{slotResolver.ts,ExtensionSlotHost.tsx,ShellContributionItems.tsx,ExtensionViewRenderer.tsx}`, `web/src/views/{PageView,AgentsView,ChatRichCards}.tsx`, `tests/desktop/extension-slot-tree.test.mjs` |
 | **Stage 4** | **P2** | Capability Seams (`tools`, `prompt-sections`, `importer`/`exporter`, `webhook-trigger`), bounded `waterfall` middleware (`agent/pre-step`, `tools/pre-execute`, `tools/post-execute`, `agent/turn-stopping`), `switchedTools`, `Agent Presets`, and layered declarative plugin profiles. | `rust/crates/brulion-app-shell/src/`, `src-tauri/src/acp_agents/`, `rust/crates/brulion-cli/`, `web/src/views/ExtensionsView.tsx`, `docs/NOTEBOOK-SETTINGS.md` |
 | **Stage 5** | **P3** | Dual-track agent self-extension: `plugin new` (Blood/Rust scaffolds), ephemeral session WASM with UI approval & revert, durable `plugin apply` hot-compile (`blood build --target wasm32-unknown` + relink into `wasmi`), and optional desktop Blood Scratch / REPL via external `blood` toolchain. | `rust/crates/brulion-cli/src/commands/wasm.rs`, `src-tauri/src/extensions_vm/`, `src-tauri/src/ipc_server/`, `web/src/views/ExtensionsView.tsx`, `blood/wasm-plugins/` |
 

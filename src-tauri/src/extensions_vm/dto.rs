@@ -428,6 +428,16 @@ pub enum ExtNodeDto {
         text: String,
         icon: String,
     },
+    #[serde(rename_all = "camelCase")]
+    BuiltinSlot {
+        slot: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        fallback: String,
+    },
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 /// Result of `ext_vm_render_view`.
@@ -437,6 +447,8 @@ pub struct ExtViewResultDto {
     pub extension_id: String,
     pub view_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub generation: u64,
     pub root: ExtNodeDto,
     pub logs: Vec<String>,
     pub elapsed_ms: u64,

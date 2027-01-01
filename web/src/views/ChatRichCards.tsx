@@ -22,6 +22,7 @@ import {
   type AgentProposedChange,
   type AgentQuestionCard,
 } from '@/rpc';
+import { ExtensionKeyedSlot } from '@/shell/ExtensionSlotHost';
 import { useAppStore, type ActiveAiToolStep } from '@/store/appStore';
 
 export interface DiffLine {
@@ -339,13 +340,9 @@ export function ChatWorklog({
             ((step.finishedAtMs ?? Date.now()) - step.startedAtMs) / 1000,
           ).toFixed(1);
           const StepIcon = inferWorklogIcon(step.summary);
-          return (
-            <li
-              key={step.id}
-              className="chat-tool t3-worklog__row"
-              data-testid={`chat-tool-${idx}`}
-              data-status={step.status}
-            >
+          const entryKey = (step.toolName || step.summary || '').trim().toLowerCase();
+          const defaultRowContent = (
+            <>
               <span className="chat-tool__icon" aria-hidden="true">
                 {step.status === 'running' ? (
                   <Spinner size={12} />
@@ -357,6 +354,26 @@ export function ChatWorklog({
               </span>
               <span className="chat-tool__label">{step.summary}</span>
               <span className="chat-tool__time">{stepSec} s</span>
+            </>
+          );
+          return (
+            <li
+              key={step.id}
+              className="chat-tool t3-worklog__row"
+              data-testid={`chat-tool-${idx}`}
+              data-status={step.status}
+            >
+              <ExtensionKeyedSlot
+                slot="agents.toolCard"
+                entryKey={entryKey}
+                params={{
+                  tool: step.toolName || step.summary,
+                  kind: step.toolName,
+                  title: step.summary,
+                  status: step.status,
+                }}
+                fallback={defaultRowContent}
+              />
             </li>
           );
         })}

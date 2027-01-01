@@ -13,9 +13,10 @@ use brulion_dates::{
 };
 use brulion_extensions::appapi::{
     Contribution, InputRule, MAX_INPUT_RULES, MAX_INPUT_RULES_PER_EXTENSION, MAX_TAG_STYLES,
-    MAX_TAG_STYLES_PER_EXTENSION, MAX_VIEW_REPLACEMENTS, TagStyle, ThemeLayer, ViewReplacement,
-    app_operations, contribution_from, contribution_limits, contribution_slots, contribution_table,
-    input_rule_from, input_rule_table, is_contribution_slot, tag_style_from, tag_style_key,
+    MAX_TAG_STYLES_PER_EXTENSION, MAX_VIEW_REPLACEMENT_PARAMS, MAX_VIEW_REPLACEMENTS, TagStyle,
+    ThemeLayer, ViewReplacement, app_operations, contribution_from, contribution_limits,
+    contribution_slots, contribution_table, input_rule_from, input_rule_table,
+    is_contribution_slot, is_decorator_slot, is_protected_slot, tag_style_from, tag_style_key,
     tag_style_table, theme_layer_from, view_replacement_from, view_replacement_table,
 };
 use brulion_extensions::blockedit::plain_words;
@@ -44,14 +45,17 @@ pub(crate) enum HostOutcome {
 }
 
 /// Declarative slot decorator registered by a plugin (`app.decorate` or ABI v2 manifest).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AppDecorator {
     pub extension: String,
     pub id: String,
     pub slot: String,
     pub cardinality: String,
     pub priority: i32,
+    pub order: Option<i32>,
+    pub entry_key: String,
     pub view: String,
+    pub params: JsonValue,
 }
 
 /// Snapshot of one plugin's registrations inside [`AppState`] for atomic staging/rollback.
@@ -1781,6 +1785,16 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
                 _ => return HostOutcome::Err("brulion.app.decorate: missing `slot`".into()),
             };
+            if is_protected_slot(&slot) {
+                return HostOutcome::Err(format!(
+                    "brulion.app.decorate: cannot decorate protected slot \"{slot}\""
+                ));
+            }
+            if !is_decorator_slot(&slot) {
+                return HostOutcome::Err(format!(
+                    "brulion.app.decorate: unknown decorator slot \"{slot}\""
+                ));
+            }
             let view = match req_str(args, "view", "app.decorate") {
                 Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
                 _ => return HostOutcome::Err("brulion.app.decorate: missing `view`".into()),
@@ -1796,11 +1810,42 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                     "brulion.app.decorate: unknown cardinality \"{cardinality}\""
                 ));
             }
+            let entry_key = opt_str(args, "entryKey")
+                .or_else(|| opt_str(args, "key"))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if cardinality == "keyed" && entry_key.is_empty() {
+                return HostOutcome::Err(
+                    "brulion.app.decorate: keyed decorator requires non-empty `entryKey`".into(),
+                );
+            }
             let priority = args
                 .get("priority")
                 .and_then(JsonValue::as_i64)
                 .unwrap_or(0)
                 .clamp(-10_000, 10_000) as i32;
+            let order = args
+                .get("order")
+                .and_then(JsonValue::as_i64)
+                .map(|n| n.clamp(-10_000, 10_000) as i32);
+            let params = match args.get("params") {
+                None | Some(JsonValue::Null) => JsonValue::Null,
+                Some(JsonValue::Object(map)) => {
+                    let val = JsonValue::Object(map.clone());
+                    if val.to_string().len() > MAX_VIEW_REPLACEMENT_PARAMS {
+                        return HostOutcome::Err(format!(
+                            "brulion.app.decorate: `params` is at most {MAX_VIEW_REPLACEMENT_PARAMS} bytes as JSON"
+                        ));
+                    }
+                    val
+                }
+                Some(_) => {
+                    return HostOutcome::Err(
+                        "brulion.app.decorate: `params` must be a JSON object".into(),
+                    );
+                }
+            };
             const MAX_DECORATORS_PER_EXT: usize = 32;
             const MAX_DECORATORS_TOTAL: usize = 128;
             let dec = AppDecorator {
@@ -1809,7 +1854,10 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 slot,
                 cardinality: cardinality.to_string(),
                 priority,
+                order,
+                entry_key,
                 view,
+                params,
             };
             let existing = ctx
                 .app
@@ -1851,14 +1899,23 @@ fn dispatch_app_call(ctx: &mut DispatchCtx<'_>, op: &str, args: &JsonValue) -> H
                 .decorators_in(slot)
                 .into_iter()
                 .map(|d| {
-                    json!({
-                        "extension": d.extension,
-                        "id": d.id,
-                        "slot": d.slot,
-                        "cardinality": d.cardinality,
-                        "priority": d.priority,
-                        "view": d.view,
-                    })
+                    let mut obj = serde_json::Map::new();
+                    obj.insert("extension".into(), json!(d.extension));
+                    obj.insert("id".into(), json!(d.id));
+                    obj.insert("slot".into(), json!(d.slot));
+                    obj.insert("cardinality".into(), json!(d.cardinality));
+                    obj.insert("priority".into(), json!(d.priority));
+                    if let Some(order) = d.order {
+                        obj.insert("order".into(), json!(order));
+                    }
+                    if !d.entry_key.is_empty() {
+                        obj.insert("entryKey".into(), json!(d.entry_key));
+                    }
+                    obj.insert("view".into(), json!(d.view));
+                    if !d.params.is_null() {
+                        obj.insert("params".into(), d.params);
+                    }
+                    JsonValue::Object(obj)
                 })
                 .collect();
             HostOutcome::Ok(JsonValue::Array(items))

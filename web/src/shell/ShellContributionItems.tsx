@@ -13,11 +13,14 @@ import {
 import { useI18n } from '@/i18n/useI18n';
 import type { ExtensionContributionDto, ExtensionSummary, TreeFolder } from '@/rpc';
 import { canonicalExtensionId } from '@/shell/destinations';
+import { DEFAULT_SLOT_LIMIT, SLOT_LIMITS } from '@/shell/slotResolver';
 import { useAppStore, type ContributionContext } from '@/store/appStore';
 
+export { SLOT_LIMITS };
+
 /**
- * All 11 documented UI contribution slots (`docs/EXTENSIONS.md` + `mobileBar` alias for
- * `keyboardToolbar`) rendered through one unified `<ExtensionSlot>` component.
+ * All 15 documented UI contribution slots (11 from `docs/EXTENSIONS.md` + `mobileBar` alias +
+ * 4 Stage 3 Plugin Kernel slots) rendered through one unified `<ExtensionSlot>` component.
  */
 export type ContributionSlot =
   | 'sidebar'
@@ -31,7 +34,11 @@ export type ContributionSlot =
   | 'bottomNav'
   | 'keyboardToolbar'
   | 'mobileBar'
-  | 'share';
+  | 'share'
+  | 'page.header'
+  | 'page.footer'
+  | 'agents.composer.controls'
+  | 'agents.composer.below';
 
 function matchesSlot(itemSlot: string, targetSlot: ContributionSlot): boolean {
   if (itemSlot === targetSlot) return true;
@@ -42,6 +49,10 @@ function matchesSlot(itemSlot: string, targetSlot: ContributionSlot): boolean {
     return true;
   }
   return false;
+}
+
+function itemGeneration(item: ExtensionContributionDto): string {
+  return String(typeof item.generation === 'number' && Number.isFinite(item.generation) ? item.generation : 0);
 }
 
 /**
@@ -67,20 +78,6 @@ function slotIcon(name: string, size: number) {
 function railSlotIcon(name: string, size: number) {
   return <ContributionIcon name={name} size={size} />;
 }
-
-/**
- * How many items a place shows (docs/EXTENSIONS.md "Items of the UI"): of one extension and of
- * all together. Each extension has at most 16 in a slot and all 64, except where there is less
- * room: the bottom navigation takes 2 of all extensions, the keyboard's toolbar and the share
- * dialogs 4 of one extension and 8 in all.
- */
-export const SLOT_LIMITS: Record<string, { perExtension: number; total: number }> = {
-  bottomNav: { perExtension: 2, total: 2 },
-  keyboardToolbar: { perExtension: 4, total: 8 },
-  mobileBar: { perExtension: 4, total: 8 },
-  share: { perExtension: 4, total: 8 },
-};
-const DEFAULT_SLOT_LIMIT = { perExtension: 16, total: 64 };
 
 /** The top bar's buttons of extensions; the others are in its "More…" menu. */
 const TOOLBAR_BUTTONS = 4;
@@ -257,9 +254,15 @@ export function ExtensionSlot({
       ? 6
       : slot === 'mobileBar' || slot === 'keyboardToolbar'
         ? 12
-        : slot === 'statusbar' || slot === 'toolbar'
-          ? 4
-          : 5;
+        : slot === 'page.header' || slot === 'page.footer'
+          ? 12
+          : slot === 'agents.composer.controls'
+            ? 6
+            : slot === 'agents.composer.below'
+              ? 4
+              : slot === 'statusbar' || slot === 'toolbar'
+                ? 4
+                : 5;
   const visible = expanded ? items : items.slice(0, limit);
   const hasMore = !expanded && items.length > limit;
 
@@ -277,6 +280,73 @@ export function ExtensionSlot({
     onAfterRun?.();
   };
 
+  if (
+    slot === 'page.header' ||
+    slot === 'page.footer' ||
+    slot === 'agents.composer.controls' ||
+    slot === 'agents.composer.below'
+  ) {
+    const slotClass =
+      slot === 'page.header'
+        ? 'ext-slot--page-header'
+        : slot === 'page.footer'
+          ? 'ext-slot--page-footer'
+          : slot === 'agents.composer.controls'
+            ? 'ext-slot--composer-controls'
+            : 'ext-slot--composer-below';
+    const variant = slot === 'agents.composer.below' ? 'secondary' : 'ghost';
+    return (
+      <div
+        className={`ext-slot-list ${slotClass}`}
+        role="group"
+        aria-label={t('extSlotMenuGroup')}
+        data-slot={slot}
+        data-testid={`ext-contrib-${slot}`}
+      >
+        {visible.map((item) => {
+          const key = contributionKey(item);
+          const isBusy = busyKey === key;
+          const tip = item.title || item.label;
+          return (
+            <Tooltip key={key} label={tip}>
+              <Button
+                type="button"
+                variant={variant}
+                size="sm"
+                aria-busy={isBusy}
+                aria-label={t('extSlotItemAria', {
+                  title: item.label,
+                  name: item.extensionTitle,
+                })}
+                onClick={() => void runItem(item)}
+                data-slot={slot}
+                data-plugin={item.extension}
+                data-plugin-gen={itemGeneration(item)}
+                data-testid={`ext-contrib-${slot}-${item.id}`}
+                icon={isBusy ? <Spinner size={13} /> : slotIcon(item.icon, 14)}
+              >
+                {item.label}
+              </Button>
+            </Tooltip>
+          );
+        })}
+        {hasMore ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t('extSlotMore')}
+            onClick={() => setExpanded(true)}
+            data-testid={`ext-contrib-${slot}-more`}
+            icon={<MoreHorizontal size={14} aria-hidden="true" />}
+          >
+            {t('extSlotMore')}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
   if (slot === 'mobileBar' || slot === 'keyboardToolbar') {
     // The keyboard's toolbar: an icon each, the label its name and tooltip; a press keeps the
     // caret in the block being edited.
@@ -287,6 +357,7 @@ export function ExtensionSlot({
           className="mobile-keyboard-bar__ext"
           role="group"
           aria-label={t('extSlotMenuGroup')}
+          data-slot={slot}
           data-testid={`ext-contrib-${slot}`}
         >
           {items.map((item) => {
@@ -304,6 +375,9 @@ export function ExtensionSlot({
                   })}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => void runItem(item)}
+                  data-slot={slot}
+                  data-plugin={item.extension}
+                  data-plugin-gen={itemGeneration(item)}
                   data-testid={`ext-contrib-${slot}-${item.id}`}
                 >
                   {isBusy ? <Spinner size={16} /> : slotIcon(item.icon, 18)}
@@ -322,7 +396,11 @@ export function ExtensionSlot({
     const shown = items.slice(0, TOOLBAR_BUTTONS);
     const rest = items.slice(TOOLBAR_BUTTONS);
     return (
-      <div className="m9b-contrib-inline m9b-contrib-inline--toolbar" data-testid="ext-contrib-toolbar">
+      <div
+        className="m9b-contrib-inline m9b-contrib-inline--toolbar"
+        data-slot={slot}
+        data-testid="ext-contrib-toolbar"
+      >
         {shown.map((item) => {
           const key = contributionKey(item);
           const isBusy = busyKey === key;
@@ -334,6 +412,9 @@ export function ExtensionSlot({
               title={item.title || item.label}
               aria-label={t('extSlotItemAria', { title: item.label, name: item.extensionTitle })}
               onClick={() => void runItem(item)}
+              data-slot={slot}
+              data-plugin={item.extension}
+              data-plugin-gen={itemGeneration(item)}
               data-testid={`ext-contrib-toolbar-${item.id}`}
               icon={isBusy ? <Spinner size={14} /> : slotIcon(item.icon, 15)}
             />
@@ -374,6 +455,7 @@ export function ExtensionSlot({
     return (
       <div
         className={`m9b-contrib-inline m9b-contrib-inline--${slot}`}
+        data-slot={slot}
         data-testid={`ext-contrib-${slot}`}
       >
         {visible.map((item) => {
@@ -391,6 +473,9 @@ export function ExtensionSlot({
                 name: item.extensionTitle,
               })}
               onClick={() => void runItem(item)}
+              data-slot={slot}
+              data-plugin={item.extension}
+              data-plugin-gen={itemGeneration(item)}
               data-testid={`ext-contrib-${slot}-${item.id}`}
             >
               {isBusy ? <Spinner size={12} /> : slotIcon(item.icon, 13)}
@@ -411,7 +496,7 @@ export function ExtensionSlot({
     slot === 'slash'
   ) {
     return (
-      <div data-testid={`ext-contrib-${slot}`}>
+      <div data-slot={slot} data-testid={`ext-contrib-${slot}`}>
         <div className="m9b-contrib-divider" aria-hidden="true" />
         {visible.map((item) => {
           const key = `${item.extension}:${item.id}`;
@@ -424,6 +509,9 @@ export function ExtensionSlot({
               className="m9b-contrib"
               aria-busy={isBusy}
               onClick={() => void runItem(item)}
+              data-slot={slot}
+              data-plugin={item.extension}
+              data-plugin-gen={itemGeneration(item)}
               data-testid={`ext-contrib-${slot}-${item.id}`}
             >
               {isBusy ? <Spinner size={14} /> : slotIcon(item.icon, 15)}
@@ -452,6 +540,7 @@ export function ExtensionSlot({
     return (
       <div
         className="m9b-contrib-section m9b-contrib-section--rail"
+        data-slot={slot}
         data-testid={`ext-contrib-${slot}`}
       >
         <div className="m9b-contrib-section__divider" aria-hidden="true" />
@@ -478,6 +567,9 @@ export function ExtensionSlot({
                   onRailItemPointerEnter?.(tipId, item.label, e.currentTarget)
                 }
                 onPointerLeave={() => onRailItemPointerLeave?.(tipId)}
+                data-slot={slot}
+                data-plugin={item.extension}
+                data-plugin-gen={itemGeneration(item)}
                 data-testid={`ext-contrib-${slot}-${item.id}`}
               >
                 <span className="shell-rail__icon">
@@ -508,7 +600,7 @@ export function ExtensionSlot({
 
   // `sidebar` / `bottomNav` slot (standalone outside desktop rail)
   return (
-    <div className="m9b-contrib-section" data-testid={`ext-contrib-${slot}`}>
+    <div className="m9b-contrib-section" data-slot={slot} data-testid={`ext-contrib-${slot}`}>
       {!collapsed ? (
         <div className="m9b-contrib-section__title">{t('extSlotSidebarTitle')}</div>
       ) : null}
@@ -524,6 +616,9 @@ export function ExtensionSlot({
             aria-label={t('extSlotItemAria', { title: item.label, name: item.extensionTitle })}
             aria-busy={isBusy}
             onClick={() => void runItem(item)}
+            data-slot={slot}
+            data-plugin={item.extension}
+            data-plugin-gen={itemGeneration(item)}
             data-testid={`ext-contrib-${slot}-${item.id}`}
           >
             {isBusy ? <Spinner size={16} /> : slotIcon(item.icon, 17)}

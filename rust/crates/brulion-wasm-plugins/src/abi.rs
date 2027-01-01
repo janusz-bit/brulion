@@ -115,7 +115,7 @@ pub struct PluginManifest {
     pub docs: Option<ManifestDocs>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestDecorator {
     pub id: String,
@@ -124,7 +124,13 @@ pub struct ManifestDecorator {
     pub cardinality: String,
     #[serde(default)]
     pub priority: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i32>,
+    #[serde(default, alias = "key", skip_serializing_if = "String::is_empty")]
+    pub entry_key: String,
     pub view: String,
+    #[serde(default, skip_serializing_if = "JsonValue::is_null")]
+    pub params: JsonValue,
 }
 
 fn default_wrap_cardinality() -> String {
@@ -428,9 +434,22 @@ pub fn validate_manifest_v2(
     }
 
     for dec in &manifest.decorators {
-        if dec.id.trim().is_empty() || dec.slot.trim().is_empty() || dec.view.trim().is_empty() {
+        let slot = dec.slot.trim();
+        if dec.id.trim().is_empty() || slot.is_empty() || dec.view.trim().is_empty() {
             return Err(format!(
                 "plugin `{plugin_id}` decorator must specify non-empty `id`, `slot`, and `view`"
+            ));
+        }
+        if brulion_extensions::appapi::is_protected_slot(slot) {
+            return Err(format!(
+                "plugin `{plugin_id}` decorator `{}` cannot target protected slot `{slot}`",
+                dec.id
+            ));
+        }
+        if !brulion_extensions::appapi::is_decorator_slot(slot) {
+            return Err(format!(
+                "plugin `{plugin_id}` decorator `{}` targets unknown slot `{slot}`",
+                dec.id
             ));
         }
         if dec.cardinality != "wrap"
@@ -442,6 +461,12 @@ pub fn validate_manifest_v2(
             return Err(format!(
                 "plugin `{plugin_id}` decorator `{}` has unknown cardinality `{}`",
                 dec.id, dec.cardinality
+            ));
+        }
+        if dec.cardinality == "keyed" && dec.entry_key.trim().is_empty() {
+            return Err(format!(
+                "plugin `{plugin_id}` keyed decorator `{}` must specify non-empty `entryKey`",
+                dec.id
             ));
         }
     }
@@ -710,5 +735,72 @@ pub fn json_to_variant_map(v: &JsonValue) -> Result<VariantMap, String> {
             Ok(out)
         }
         _ => Err("expected a JSON object".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_decorator_deserializes_key_alias_entry_key_order_and_params() {
+        let dec: ManifestDecorator = serde_json::from_value(serde_json::json!({
+            "id": "card-1",
+            "slot": "agents.toolCard",
+            "cardinality": "keyed",
+            "priority": 15,
+            "order": 3,
+            "key": "zażółć",
+            "view": "render_card",
+            "params": { "etykieta": "gęślą jaźń ąćęłńóśźż" }
+        }))
+        .unwrap();
+        assert_eq!(dec.entry_key, "zażółć");
+        assert_eq!(dec.order, Some(3));
+        assert_eq!(dec.params["etykieta"], "gęślą jaźń ąćęłńóśźż");
+
+        let mut manifest = PluginManifest {
+            abi_version: Some(ABI_VERSION_V2),
+            decorators: vec![dec],
+            ..PluginManifest::default()
+        };
+        assert!(validate_manifest_v2("demo", &manifest, &[]).is_ok());
+
+        // Keyed decorator without entryKey fails closed
+        manifest.decorators[0].entry_key.clear();
+        let err = validate_manifest_v2("demo", &manifest, &[]).unwrap_err();
+        assert!(err.contains("entryKey"), "unexpected err: {err}");
+
+        // Protected slots settings / extensions fail closed
+        for protected in ["settings", "extensions"] {
+            let m = PluginManifest {
+                abi_version: Some(ABI_VERSION_V2),
+                decorators: vec![ManifestDecorator {
+                    id: "bad".into(),
+                    slot: protected.into(),
+                    cardinality: "wrap".into(),
+                    view: "v".into(),
+                    ..ManifestDecorator::default()
+                }],
+                ..PluginManifest::default()
+            };
+            let err = validate_manifest_v2("demo", &m, &[]).unwrap_err();
+            assert!(err.contains("protected slot"), "unexpected err: {err}");
+        }
+
+        // Unknown slot fails closed
+        let m = PluginManifest {
+            abi_version: Some(ABI_VERSION_V2),
+            decorators: vec![ManifestDecorator {
+                id: "bad".into(),
+                slot: "not.a.slot".into(),
+                cardinality: "wrap".into(),
+                view: "v".into(),
+                ..ManifestDecorator::default()
+            }],
+            ..PluginManifest::default()
+        };
+        let err = validate_manifest_v2("demo", &m, &[]).unwrap_err();
+        assert!(err.contains("unknown slot"), "unexpected err: {err}");
     }
 }

@@ -198,6 +198,7 @@ impl VmSession {
                     extension_id: shown.to_owned(),
                     view_id: requested_view.unwrap_or_default().to_owned(),
                     title: shown.to_owned(),
+                    generation: 0,
                     root: ExtNodeDto::Alert {
                         title: shown.to_owned(),
                         text: denied.message.clone(),
@@ -211,12 +212,14 @@ impl VmSession {
             }
         };
         let ext_id = run_id.as_str();
+        let generation = self.wasm_engine.generation_of(ext_id).unwrap_or(0);
         let all_views = self.all_views();
         let Some(view_id) = resolve_view_id(ext_id, requested_view, &all_views) else {
             return ExtViewResultDto {
                 extension_id: ext_id.to_owned(),
                 view_id: requested_view.unwrap_or_default().to_owned(),
                 title: ext_id.to_owned(),
+                generation,
                 root: ExtNodeDto::Empty {
                     title: ext_id.to_owned(),
                     text: format!("Extension \"{ext_id}\" has no registered view."),
@@ -270,6 +273,7 @@ impl VmSession {
                 extension_id: ext_id.to_owned(),
                 view_id,
                 title: ext_id.to_owned(),
+                generation,
                 root: ExtNodeDto::Alert {
                     title: ext_id.to_owned(),
                     text: err_msg.clone(),
@@ -295,6 +299,7 @@ impl VmSession {
             extension_id: ext_id.to_owned(),
             view_id: view_id.clone(),
             title,
+            generation,
             root,
             logs,
             elapsed_ms: elapsed_ms_since(started),
@@ -780,6 +785,7 @@ impl VmSession {
                 extension_id: ext_id.to_owned(),
                 view_id: view_id.to_owned(),
                 title: self.extension_display_title(ext_id),
+                generation: self.wasm_engine.generation_of(ext_id).unwrap_or(0),
                 root: ExtNodeDto::Stack {
                     children: Vec::new(),
                 },

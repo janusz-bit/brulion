@@ -534,6 +534,10 @@ pub(super) fn convert_single_line(content: &LineContent) -> ExtNodeDto {
                 })
             }),
         },
+        LineContent::BuiltinSlot(b) => ExtNodeDto::BuiltinSlot {
+            slot: b.slot.clone(),
+            fallback: b.fallback.clone(),
+        },
         LineContent::TableHead(_)
         | LineContent::TableRow(_)
         | LineContent::HeatmapHead(_)
@@ -892,5 +896,64 @@ pub(super) fn extract_action_feedback(result: &CallResult) -> ActionFeedback {
         toast: None,
         toast_tone: None,
         open_page: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extensions_vm::dto::ExtViewResultDto;
+
+    #[test]
+    fn builtin_slot_converts_and_serializes_with_polish_utf8_and_optional_fallback() {
+        let lines = vec![
+            Line {
+                content: LineContent::BuiltinSlot(viewtree::BuiltinSlot {
+                    slot: "page.footer".into(),
+                    fallback: "Stopka ąćęłńóśźż".into(),
+                }),
+                card: CardPart::None,
+            },
+            Line {
+                content: LineContent::BuiltinSlot(viewtree::BuiltinSlot {
+                    slot: "page.header".into(),
+                    fallback: String::new(),
+                }),
+                card: CardPart::None,
+            },
+        ];
+        let ast = view_lines_to_ast(&lines);
+        let json = serde_json::to_value(&ast).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "stack",
+                "children": [
+                    {
+                        "type": "builtinSlot",
+                        "slot": "page.footer",
+                        "fallback": "Stopka ąćęłńóśźż"
+                    },
+                    {
+                        "type": "builtinSlot",
+                        "slot": "page.header"
+                    }
+                ]
+            })
+        );
+
+        let view = ExtViewResultDto {
+            extension_id: "demo".into(),
+            view_id: "wrap".into(),
+            title: "Demo".into(),
+            generation: 4,
+            root: ast,
+            logs: Vec::new(),
+            elapsed_ms: 1,
+            timer: None,
+            error: None,
+        };
+        let view_json = serde_json::to_value(&view).unwrap();
+        assert_eq!(view_json["generation"], 4);
     }
 }

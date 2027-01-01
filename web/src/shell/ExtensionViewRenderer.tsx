@@ -22,16 +22,37 @@ import {
   type ExtTimerDto,
 } from '@/rpc';
 import { useAppStore } from '@/store/appStore';
-import { ViewErrorBoundary } from './ErrorBoundary';
+import { ErrorBoundary, ViewErrorBoundary } from './ErrorBoundary';
 import { InlineMarkdown } from './InlineMarkdown';
+import { MAX_WRAP_DEPTH } from './slotResolver';
 import { isPrivateHost, parseWebPictureUrl } from './webPictures';
 
+export interface ExtBuiltinSlotNode {
+  type: 'builtinSlot';
+  slot: string;
+  fallback?: string;
+}
+
+export type RenderableExtNode = ExtNodeDto | ExtBuiltinSlotNode;
+
 export interface ExtensionViewRendererProps {
-  node: ExtNodeDto;
+  node: RenderableExtNode;
   activeViewId?: string;
   vaultPath?: string;
   disabled?: boolean;
   activeTimer?: ExtTimerDto;
+  /** Plugin ID for DOM isolation boundary (`data-plugin`). */
+  pluginId?: string;
+  /** Plugin runtime generation for hot-reload tracking (`data-plugin-gen`). */
+  pluginGen?: number;
+  /** Slot identifier when rendered inside a declarative plugin slot (`data-slot`). */
+  slotId?: string;
+  /** Renders the wrapped built-in subtree when the plugin tree contains a `builtinSlot` node. */
+  renderBuiltinSlot?: (slot: string, fallback: string) => ReactNode;
+  /** Current wrap nesting depth (`<= MAX_WRAP_DEPTH`). */
+  wrapDepth?: number;
+  /** Fallback React subtree rendered instead of an error panel if rendering throws. */
+  fallbackOnError?: ReactNode;
   onAction: (
     actionId: string,
     payload?: Record<string, unknown>,
@@ -94,7 +115,7 @@ function buttonVariantFor(
   return 'secondary';
 }
 
-const KNOWN_NODE_TYPES = new Set<ExtNodeDto['type']>([
+const KNOWN_NODE_TYPES = new Set<RenderableExtNode['type']>([
   'stack',
   'card',
   'row',
@@ -130,6 +151,7 @@ const KNOWN_NODE_TYPES = new Set<ExtNodeDto['type']>([
   'alert',
   'divider',
   'empty',
+  'builtinSlot',
 ]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -144,7 +166,7 @@ function asString(value: unknown, fallback = ''): string {
  * Defensively normalizes incoming extension view nodes so legacy `"kind"` / `"action"`
  * sandbox shapes or unknown plugin nodes render cleanly instead of producing a blank pane.
  */
-function normalizeExtNode(raw: unknown): ExtNodeDto | null {
+function normalizeExtNode(raw: unknown): RenderableExtNode | null {
   if (!isPlainRecord(raw)) return null;
 
   const rawType = asString(raw.type).trim() || asString(raw.kind).trim();
@@ -160,8 +182,18 @@ function normalizeExtNode(raw: unknown): ExtNodeDto | null {
   if (
     typeof raw.type === 'string' &&
     raw.type === mappedType &&
-    KNOWN_NODE_TYPES.has(raw.type as ExtNodeDto['type'])
+    KNOWN_NODE_TYPES.has(raw.type as RenderableExtNode['type'])
   ) {
+    if (raw.type === 'builtinSlot') {
+      const slot = asString(raw.slot).trim();
+      if (!slot) return null;
+      const fallback = asString(raw.fallback).trim();
+      return {
+        type: 'builtinSlot',
+        slot,
+        ...(fallback ? { fallback } : {}),
+      };
+    }
     if (
       raw.type === 'button' &&
       typeof raw.actionId !== 'string' &&
@@ -179,7 +211,7 @@ function normalizeExtNode(raw: unknown): ExtNodeDto | null {
         key: asString(raw.key),
       };
     }
-    return raw as unknown as ExtNodeDto;
+    return raw as unknown as RenderableExtNode;
   }
 
   switch (mappedType) {
@@ -279,9 +311,19 @@ function normalizeExtNode(raw: unknown): ExtNodeDto | null {
         text: asString(raw.text),
         icon: asString(raw.icon),
       };
+    case 'builtinSlot': {
+      const slot = asString(raw.slot).trim();
+      if (!slot) return null;
+      const fallback = asString(raw.fallback).trim();
+      return {
+        type: 'builtinSlot',
+        slot,
+        ...(fallback ? { fallback } : {}),
+      };
+    }
     default: {
-      if (KNOWN_NODE_TYPES.has(mappedType as ExtNodeDto['type'])) {
-        return { ...raw, type: mappedType } as unknown as ExtNodeDto;
+      if (KNOWN_NODE_TYPES.has(mappedType as RenderableExtNode['type'])) {
+        return { ...raw, type: mappedType } as unknown as RenderableExtNode;
       }
       if (Array.isArray(raw.children) && raw.children.length > 0) {
         return {
@@ -623,6 +665,18 @@ function ExtPicturesNode({
  * view's header, with "Reload" and the built-in view, stays), and the next tree is tried anew.
  */
 export function ExtensionViewRenderer(props: ExtensionViewRendererProps) {
+  if (props.fallbackOnError !== undefined) {
+    return (
+      <ErrorBoundary
+        scope="extension-view"
+        name={props.slotId ? `${props.slotId}:${props.pluginId ?? ''}` : props.activeViewId}
+        resetKey={props.node}
+        fallback={() => props.fallbackOnError}
+      >
+        <ExtensionViewTree {...props} />
+      </ErrorBoundary>
+    );
+  }
   return (
     <ViewErrorBoundary scope="extension-view" name={props.activeViewId} resetKey={props.node}>
       <ExtensionViewTree {...props} />
@@ -636,6 +690,11 @@ function ExtensionViewTree({
   vaultPath = '',
   disabled = false,
   activeTimer,
+  pluginId,
+  pluginGen,
+  slotId,
+  renderBuiltinSlot,
+  wrapDepth = 0,
   onAction,
   onOpenView,
   onRunCommand,
@@ -726,7 +785,7 @@ function ExtensionViewTree({
     );
   };
 
-  const renderNode = (rawNode: ExtNodeDto, pathKey: string): ReactNode => {
+  const renderNode = (rawNode: RenderableExtNode, pathKey: string): ReactNode => {
     const current = normalizeExtNode(rawNode);
     if (!current) return null;
     switch (current.type) {
@@ -1453,12 +1512,46 @@ function ExtensionViewTree({
             message={current.title ? `${current.title} — ${current.text}` : current.text}
           />
         );
+
+      case 'builtinSlot': {
+        const canRenderSlot = Boolean(renderBuiltinSlot) && wrapDepth < MAX_WRAP_DEPTH;
+        if (canRenderSlot && renderBuiltinSlot) {
+          return (
+            <div
+              key={pathKey}
+              className="ext-builtin-slot"
+              data-builtin-slot={current.slot}
+              data-testid={`ext-builtin-slot-${current.slot}`}
+            >
+              {renderBuiltinSlot(current.slot, current.fallback ?? '')}
+            </div>
+          );
+        }
+        return (
+          <div
+            key={pathKey}
+            className="ext-builtin-slot ext-builtin-slot--unavailable"
+            data-builtin-slot={current.slot}
+            data-testid={`ext-builtin-slot-${current.slot}`}
+          >
+            <span className="ext-text ext-text--muted">
+              {current.fallback || t('extBuiltinSlotUnavailable', { slot: current.slot })}
+            </span>
+          </div>
+        );
+      }
     }
   };
 
   const rendered = renderNode(node, 'root');
   return (
-    <div className="ext-view-renderer" data-testid="extension-view-renderer">
+    <div
+      className="ext-view-renderer"
+      data-testid="extension-view-renderer"
+      data-plugin={pluginId || undefined}
+      data-plugin-gen={pluginId ? String(pluginGen ?? 0) : undefined}
+      data-slot={slotId || undefined}
+    >
       {rendered ?? <EmptyState message={t('extensionsLiveEmptyNoViews')} />}
     </div>
   );

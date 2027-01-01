@@ -42,6 +42,8 @@ import { MobileKeyboardBar } from './MobileKeyboardBar';
 import { NotificationCenterPopover } from './NotificationCenterPopover';
 import { OverlayErrorBoundary } from './OverlayErrorBoundary';
 import { PageTree } from './PageTree';
+import { ExtensionWrapSlot } from './ExtensionSlotHost';
+import { isProtectedSlot } from './slotResolver';
 import { QuickSwitcher } from './QuickSwitcher';
 import { Rail } from './Rail';
 import { StatusBar } from './StatusBar';
@@ -1173,43 +1175,55 @@ export function AppShell() {
       );
     }
 
+    const wrapIfAllowed = (node: ReactNode) =>
+      isProtectedSlot(activeDestination) || activeDestination === 'extension' ? (
+        node
+      ) : (
+        <ExtensionWrapSlot
+          slot={activeDestination}
+          params={{ destination: activeDestination, compact: isMobileChrome }}
+        >
+          {node}
+        </ExtensionWrapSlot>
+      );
+
     switch (activeDestination) {
       case 'journal':
-        return <JournalView compact={isMobileChrome} focusMode={focusMode} />;
+        return wrapIfAllowed(<JournalView compact={isMobileChrome} focusMode={focusMode} />);
       case 'page':
-        return <PageView compact={isMobileChrome} focusMode={focusMode} />;
+        return wrapIfAllowed(<PageView compact={isMobileChrome} focusMode={focusMode} />);
       case 'tasks':
-        return <TasksView />;
+        return wrapIfAllowed(<TasksView />);
       case 'calendar':
-        return <CalendarView />;
+        return wrapIfAllowed(<CalendarView />);
       case 'flashcards':
-        return <FlashcardsView />;
+        return wrapIfAllowed(<FlashcardsView />);
       case 'habits':
-        return <HabitsView />;
+        return wrapIfAllowed(<HabitsView />);
       case 'gym':
-        return <GymView />;
+        return wrapIfAllowed(<GymView />);
       case 'canvas':
-        return <CanvasView />;
+        return wrapIfAllowed(<CanvasView />);
       case 'bases':
-        return <BasesView />;
+        return wrapIfAllowed(<BasesView />);
       case 'pdf':
-        return <PdfTabView />;
+        return wrapIfAllowed(<PdfTabView />);
       case 'webViewer':
-        return <WebViewerView />;
+        return wrapIfAllowed(<WebViewerView />);
       case 'search':
-        return <SearchView />;
+        return wrapIfAllowed(<SearchView />);
       case 'attachments':
-        return <AttachmentsView />;
+        return wrapIfAllowed(<AttachmentsView />);
       case 'allPages':
-        return <AllPagesView />;
+        return wrapIfAllowed(<AllPagesView />);
       case 'tags':
-        return <TagsView />;
+        return wrapIfAllowed(<TagsView />);
       case 'graph':
-        return <GraphView />;
+        return wrapIfAllowed(<GraphView />);
       case 'agents':
-        return <AgentsView compact={isMobileChrome} />;
+        return wrapIfAllowed(<AgentsView compact={isMobileChrome} />);
       case 'projects':
-        return <ProjectsView />;
+        return wrapIfAllowed(<ProjectsView />);
       case 'extensions':
         return <ExtensionsView />;
       case 'extension':

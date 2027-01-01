@@ -59,6 +59,7 @@ pub(super) fn luau_contribution_to_dto(
     ExtensionContributionDto {
         extension: ext_id.to_owned(),
         extension_title: ext_title.to_owned(),
+        generation: 0,
         id: c.id.clone(),
         slot: c.slot.clone(),
         label: c.label.clone(),

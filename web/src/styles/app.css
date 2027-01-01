@@ -7651,6 +7651,70 @@ input[type='checkbox'].b-switch:focus-visible {
   white-space: pre-wrap;
 }
 
+/* Plugin Kernel Stage 3: CSP-safe CSS isolation & declarative slot layout */
+[data-plugin] {
+  contain: layout style;
+  isolation: isolate;
+}
+
+.ext-slot-boundary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ext-slot-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ext-slot--page-header {
+  margin-top: var(--brulion-space-2);
+}
+
+.ext-slot--page-footer {
+  margin-top: var(--brulion-space-3);
+}
+
+.ext-slot--composer-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brulion-space-1);
+}
+
+.ext-slot--composer-below {
+  margin-top: var(--brulion-space-2);
+}
+
+.ext-builtin-slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brulion-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ext-builtin-slot--unavailable {
+  display: block;
+  padding: var(--brulion-space-2) var(--brulion-space-3);
+  border-radius: var(--brulion-radius-sm);
+  background: var(--brulion-bg-sunken);
+  color: var(--brulion-fg-muted);
+  font-size: var(--brulion-text-label);
+}
+
+:root[data-mobile-shell='true'] .ext-slot-list .b-btn {
+  min-height: var(--brulion-touch-target);
+}
+
 /* Declarative Extension View Renderer */
 .ext-view-renderer {
   display: flex;

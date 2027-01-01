@@ -180,6 +180,7 @@ export function InlineExtensionViewBlock({
             extensionId: res.extensionId,
             viewId: res.viewId,
             title: res.title,
+            generation: res.generation ?? 0,
             error: res.error ?? undefined,
             root: res.root as unknown as ExtNodeDto,
             logs: res.logs,
@@ -267,6 +268,7 @@ export function InlineExtensionViewBlock({
             extensionId: res.extensionId,
             viewId: res.viewId,
             title: res.title,
+            generation: res.generation ?? 0,
             error: res.error ?? undefined,
             root: res.root as unknown as ExtNodeDto,
             logs: res.logs,
@@ -378,13 +380,24 @@ export function InlineExtensionViewBlock({
     );
   }
 
+  const pluginGen = viewResult.generation ?? 0;
+
   return (
-    <div className="inline-ext-view" data-testid="inline-ext-view-rendered">
+    <div
+      className="inline-ext-view"
+      data-testid="inline-ext-view-rendered"
+      data-plugin={ext.id}
+      data-plugin-gen={String(pluginGen)}
+      data-slot="note.blockRenderer"
+    >
       <ExtensionViewRenderer
         node={viewResult.root}
         activeViewId={currentViewId || spec.viewId}
         vaultPath={vaultPath}
         disabled={busy}
+        pluginId={ext.id}
+        pluginGen={pluginGen}
+        slotId="note.blockRenderer"
         onAction={(actionId, payload, formState) => void handleAction(actionId, payload, formState)}
         onOpenView={(nextViewId, nextParams) => {
           setCurrentViewId(nextViewId);

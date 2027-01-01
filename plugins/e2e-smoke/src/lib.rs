@@ -77,6 +77,64 @@ impl Plugin for E2eSmokePlugin {
                 {
                     "slot": "slash",
                     "item": { "id": "smoke-slash", "label": "Wstawka żółwia", "insert": "Wstawione przez żółwia" }
+                },
+                {
+                    "slot": "page.header",
+                    "item": { "id": "smoke-page-header", "label": "Nagłówek żółwia", "icon": "sparkles", "command": "slot-decorators-inspect" }
+                },
+                {
+                    "slot": "page.footer",
+                    "item": { "id": "smoke-page-footer-item", "label": "Stopka żółwia", "icon": "flag", "command": "slot-trap-on" }
+                },
+                {
+                    "slot": "agents.composer.controls",
+                    "item": { "id": "smoke-composer-ctrl", "label": "Akcja żółwia", "icon": "sparkles", "command": "slot-write" }
+                },
+                {
+                    "slot": "agents.composer.below",
+                    "item": { "id": "smoke-composer-below", "label": "Podpowiedź żółwia", "icon": "info", "command": "slot-write" }
+                }
+            ],
+            "decorators": [
+                {
+                    "id": "smoke-footer-wrap",
+                    "slot": "page.footer",
+                    "cardinality": "wrap",
+                    "priority": 10,
+                    "view": "footer-wrap"
+                },
+                {
+                    "id": "smoke-tool-card",
+                    "slot": "agents.toolCard",
+                    "cardinality": "keyed",
+                    "priority": 10,
+                    "entryKey": "read",
+                    "view": "tool-card"
+                },
+                {
+                    "id": "smoke-block-renderer",
+                    "slot": "note.blockRenderer",
+                    "cardinality": "keyed",
+                    "priority": 10,
+                    "entryKey": "smoke-card",
+                    "view": "block-renderer"
+                },
+                {
+                    "id": "smoke-mention-provider",
+                    "slot": "agents.mentionProvider",
+                    "cardinality": "keyed",
+                    "priority": 10,
+                    "entryKey": "smoke",
+                    "view": "mention-provider",
+                    "params": {
+                        "items": [
+                            {
+                                "label": "Żółw dymny (ąćęłńóśźż)",
+                                "insert": "@smoke:żółw",
+                                "detail": "Wtyczka e2e-smoke"
+                            }
+                        ]
+                    }
                 }
             ],
             "inputRules": [
@@ -118,6 +176,9 @@ impl Plugin for E2eSmokePlugin {
                 { "name": "slot-karta", "label": "Karta żółwia", "palette": true },
                 { "name": "slot-drzewo", "label": "Drzewo żółwia", "palette": true },
                 { "name": "slot-skrot", "label": "Skrót żółwia", "palette": true, "key": "Ctrl+Alt+Shift+K" },
+                { "name": "slot-trap-on", "label": "Włącz pułapkę stopki", "palette": false },
+                { "name": "slot-trap-off", "label": "Wyłącz pułapkę stopki", "palette": false },
+                { "name": "slot-decorators-inspect", "label": "Sprawdź dekoratory", "palette": false },
                 { "name": "ukryte", "label": "Ukryte polecenie", "palette": false }
             ],
             "views": [
@@ -126,7 +187,12 @@ impl Plugin for E2eSmokePlugin {
                     "label": "Widok dymny",
                     "icon": "sparkles",
                     "actions": ["zapisz", "write-action", "increment"]
-                }
+                },
+                { "name": "footer-wrap" },
+                { "name": "footer-trap" },
+                { "name": "tool-card" },
+                { "name": "block-renderer" },
+                { "name": "mention-provider" }
             ],
             "docs": {
                 "readme": "# Dymny WASM\n\nWtyczka testowa ABI v2 z polskimi znakami (ąćęłńóśźż).\n\n## Komendy\n\n- `smoke`\n- `ask-flow`\n- `app-ops`\n- `app-inspect`\n- `slot-write`\n",
@@ -259,8 +325,60 @@ impl Plugin for E2eSmokePlugin {
             ("command", "slot-karta", _) => run_slot_record("karta", &req.params),
             ("command", "slot-drzewo", _) => run_slot_record("drzewo", &req.params),
             ("command", "slot-skrot", _) => run_slot_record("skrot", &req.params),
+            ("command", "slot-trap-on", _) => {
+                let existing = brulion::app::decorators(Some("page.footer"))?;
+                let has_trap = existing
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|d| d.get("id").and_then(Value::as_str) == Some("smoke-footer-trap"));
+                if has_trap {
+                    let removed = brulion::app::remove("decorate", "smoke-footer-trap")?;
+                    brulion::app::toast("Pułapka stopki wyłączona", Some("info"))?;
+                    return Ok(json!({ "removed": removed }));
+                }
+                brulion::app::decorate(
+                    "smoke-footer-trap",
+                    "page.footer",
+                    "footer-trap",
+                    "wrap",
+                    50,
+                )?;
+                let decs = brulion::app::decorators(Some("page.footer"))?;
+                let count = decs.as_array().map_or(0, Vec::len);
+                brulion::write("DekoratoryTrap", &format!("footer_decorators={count}\n"))?;
+                brulion::app::toast("Pułapka stopki włączona", Some("warning"))?;
+                Ok(decs)
+            }
+            ("command", "slot-trap-off", _) => {
+                let removed = brulion::app::remove("decorate", "smoke-footer-trap")?;
+                brulion::app::toast("Pułapka stopki wyłączona", Some("info"))?;
+                Ok(json!({ "removed": removed }))
+            }
+            ("command", "slot-decorators-inspect", _) => {
+                let decs = brulion::app::decorators(None)?;
+                let ids: Vec<&str> = decs
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|d| d.get("id").and_then(Value::as_str))
+                    .collect();
+                brulion::write("Dekoratory", &format!("ids={}\n", ids.join(",")))?;
+                brulion::app::toast("Dekoratory zapisane", Some("success"))?;
+                Ok(decs)
+            }
             ("command", "ukryte", _) => Ok(json!({ "hidden": true })),
             ("view", "dymny", _) => Ok(render_dymny(self.clicks, &req.params)),
+            ("view", "footer-wrap", _) => Ok(render_footer_wrap(&req.params)),
+            ("view", "footer-trap", _) => {
+                if req.params.get("hardTrap") == Some(&json!(true)) {
+                    panic!("zamierzony trap WASM dekoratora stopki ąćęłńóśźż");
+                }
+                Err("zamierzony błąd dekoratora stopki ąćęłńóśźż".into())
+            }
+            ("view", "tool-card", _) => Ok(render_tool_card(&req.params)),
+            ("view", "block-renderer", _) => Ok(render_block_renderer(&req.params)),
+            ("view", "mention-provider", _) => Ok(render_mention_provider(&req.params)),
             ("action", "dymny", "zapisz") => {
                 let tag = req.params.get("tag").and_then(Value::as_str).unwrap_or("");
                 brulion::write("Akcja", &format!("ok:{tag}\n"))?;
@@ -790,6 +908,86 @@ fn render_dymny(clicks: i64, params: &Value) -> Value {
     ])
 }
 
+fn render_footer_wrap(params: &Value) -> Value {
+    let page = params
+        .get("title")
+        .or_else(|| params.get("page"))
+        .or_else(|| params.get("pageId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Strona");
+    ui::column(vec![
+        ui::card(vec![ui::text(format!(
+            "Podsumowanie stopki ąćęłńóśźż · {page}"
+        ))]),
+        ui::builtin_slot("page.footer", Some("Domyślna stopka ąćęłńóśźż")),
+    ])
+}
+
+fn render_tool_card(params: &Value) -> Value {
+    let title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Narzędzie");
+    let kind = params
+        .get("kind")
+        .or_else(|| params.get("entryKey"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("read");
+    let status = params
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("done");
+    ui::column(vec![
+        ui::card(vec![
+            ui::heading(format!("Karta narzędzia ąćęłńóśźż: {title}")),
+            ui::text(format!("kind={kind};status={status}")),
+        ]),
+        ui::builtin_slot("agents.toolCard", Some("Domyślna karta narzędzia")),
+    ])
+}
+
+fn render_block_renderer(params: &Value) -> Value {
+    let lang = params
+        .get("lang")
+        .or_else(|| params.get("entryKey"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("smoke-card");
+    let body = params
+        .get("body")
+        .or_else(|| params.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    ui::card(vec![
+        ui::heading(format!("Karta bloku ąćęłńóśźż ({lang})")),
+        ui::text(format!("Treść: {body}")),
+    ])
+}
+
+fn render_mention_provider(params: &Value) -> Value {
+    let query = params
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let label = if query.is_empty() {
+        "Żółw dymny (ąćęłńóśźż)".to_owned()
+    } else {
+        format!("Żółw dymny (ąćęłńóśźż) · {query}")
+    };
+    ui::column(vec![ui::button(
+        label,
+        "zapisz",
+        json!({ "insert": "@smoke:żółw" }),
+        None,
+    )])
+}
+
 brulion_plugin_sdk::export_plugin_v2!(E2eSmokePlugin);
 
 #[cfg(test)]
@@ -807,7 +1005,8 @@ mod tests {
         assert_eq!(m["inputRules"][0]["replace"], "żółw");
         assert_eq!(m["tagStyles"][0]["tag"], "pilne");
         assert_eq!(m["replaceViews"].as_array().unwrap().len(), 8);
-        assert!(m["contributions"].as_array().unwrap().len() >= 9);
+        assert!(m["contributions"].as_array().unwrap().len() >= 13);
+        assert_eq!(m["decorators"].as_array().unwrap().len(), 4);
         assert!(m["docs"]["readme"].as_str().unwrap().contains("ąćęłńóśźż"));
         assert!(
             m["commands"]
@@ -816,6 +1015,33 @@ mod tests {
                 .iter()
                 .any(|c| c["name"] == "ukryte" && c["palette"] == false)
         );
+        // Stage 3 helper commands must stay `palette: false` so palette match budgets stay intact.
+        for hidden_cmd in ["slot-trap-on", "slot-trap-off", "slot-decorators-inspect"] {
+            assert!(
+                m["commands"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["name"] == hidden_cmd && c["palette"] == false),
+                "expected palette:false command {hidden_cmd}"
+            );
+        }
+        // Stage 3 decorator views must omit palette labels.
+        for dec_view in [
+            "footer-wrap",
+            "footer-trap",
+            "tool-card",
+            "block-renderer",
+            "mention-provider",
+        ] {
+            let entry = m["views"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["name"] == dec_view)
+                .expect("decorator view declared");
+            assert!(entry.get("label").is_none());
+        }
     }
 
     #[test]
@@ -874,5 +1100,77 @@ mod tests {
                 "missing node type {node_type} in render_dymny"
             );
         }
+    }
+
+    #[test]
+    fn stage3_decorator_views_render_builtin_slot_and_polish_utf8() {
+        let mut p = E2eSmokePlugin::default();
+
+        let footer = p
+            .call(CallRequest {
+                kind: "view".into(),
+                name: "footer-wrap".into(),
+                action: String::new(),
+                params: json!({ "title": "Żółw", "slot": "page.footer" }),
+            })
+            .expect("footer-wrap renders");
+        assert_eq!(footer["children"][1]["type"], "builtinSlot");
+        assert_eq!(footer["children"][1]["slot"], "page.footer");
+        assert!(
+            footer
+                .to_string()
+                .contains("Podsumowanie stopki ąćęłńóśźż · Żółw")
+        );
+
+        let trap_err = p
+            .call(CallRequest {
+                kind: "view".into(),
+                name: "footer-trap".into(),
+                action: String::new(),
+                params: json!({}),
+            })
+            .expect_err("footer-trap must fail");
+        assert!(trap_err.contains("ąćęłńóśźż"));
+
+        let tool_card = p
+            .call(CallRequest {
+                kind: "view".into(),
+                name: "tool-card".into(),
+                action: String::new(),
+                params: json!({ "title": "Read Dom.md", "kind": "read", "status": "completed" }),
+            })
+            .expect("tool-card renders");
+        assert_eq!(tool_card["children"][1]["type"], "builtinSlot");
+        assert!(
+            tool_card
+                .to_string()
+                .contains("Karta narzędzia ąćęłńóśźż: Read Dom.md")
+        );
+        assert!(tool_card.to_string().contains("kind=read;status=completed"));
+
+        let block = p
+            .call(CallRequest {
+                kind: "view".into(),
+                name: "block-renderer".into(),
+                action: String::new(),
+                params: json!({ "lang": "smoke-card", "body": "Zażółć gęślą jaźń" }),
+            })
+            .expect("block-renderer renders");
+        assert!(
+            block
+                .to_string()
+                .contains("Karta bloku ąćęłńóśźż (smoke-card)")
+        );
+        assert!(block.to_string().contains("Treść: Zażółć gęślą jaźń"));
+
+        let mention = p
+            .call(CallRequest {
+                kind: "view".into(),
+                name: "mention-provider".into(),
+                action: String::new(),
+                params: json!({ "query": "smoke" }),
+            })
+            .expect("mention-provider renders");
+        assert!(mention.to_string().contains("@smoke:żółw"));
     }
 }

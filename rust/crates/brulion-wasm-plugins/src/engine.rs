@@ -2051,13 +2051,22 @@ fn apply_manifest_app_declarations(
         }
     }
     for d in &manifest.decorators {
-        let args = serde_json::json!({
-            "id": d.id,
-            "slot": d.slot,
-            "cardinality": d.cardinality,
-            "priority": d.priority,
-            "view": d.view,
-        });
+        let mut obj = serde_json::Map::new();
+        obj.insert("id".into(), serde_json::json!(d.id));
+        obj.insert("slot".into(), serde_json::json!(d.slot));
+        obj.insert("cardinality".into(), serde_json::json!(d.cardinality));
+        obj.insert("priority".into(), serde_json::json!(d.priority));
+        obj.insert("view".into(), serde_json::json!(d.view));
+        if let Some(order) = d.order {
+            obj.insert("order".into(), serde_json::json!(order));
+        }
+        if !d.entry_key.trim().is_empty() {
+            obj.insert("entryKey".into(), serde_json::json!(d.entry_key));
+        }
+        if !d.params.is_null() {
+            obj.insert("params".into(), d.params.clone());
+        }
+        let args = serde_json::Value::Object(obj);
         match dispatch_host_call(&mut dctx, "app.decorate", &args) {
             HostOutcome::Ok(_) => {}
             HostOutcome::Err(e) => return Err(e),

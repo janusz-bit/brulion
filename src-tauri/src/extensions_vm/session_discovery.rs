@@ -4,9 +4,9 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
 use brulion_app_shell::{
-    ExtensionAppOverlayDto, ExtensionDestinationDto, ExtensionInputRuleDto, ExtensionTagStyleDto,
-    ExtensionViewReplacementDto, PluginEffectDto, RuntimePluginInspectDto, one_line_label,
-    palette_commands,
+    ExtensionAppOverlayDto, ExtensionDecoratorDto, ExtensionDestinationDto, ExtensionInputRuleDto,
+    ExtensionTagStyleDto, ExtensionViewReplacementDto, PluginEffectDto, RuntimePluginInspectDto,
+    is_protected_slot, one_line_label, palette_commands, parse_slot_cardinality,
 };
 use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::pageextension::{
@@ -830,8 +830,32 @@ impl VmSession {
                 continue;
             }
             let title = ext_title(&c.extension);
-            out.contributions
-                .push(luau_contribution_to_dto(&c.extension, &title, &c));
+            let mut dto = luau_contribution_to_dto(&c.extension, &title, &c);
+            dto.generation = self.wasm_engine.generation_of(&c.extension).unwrap_or(0);
+            out.contributions.push(dto);
+        }
+        for dec in self.wasm_engine.decorators("") {
+            if !overlay_wasm_ids.contains(&dec.extension) || is_protected_slot(&dec.slot) {
+                continue;
+            }
+            let title = ext_title(&dec.extension);
+            let generation = self.wasm_engine.generation_of(&dec.extension).unwrap_or(0);
+            out.decorators.push(ExtensionDecoratorDto {
+                extension: dec.extension.clone(),
+                extension_title: one_line_label(&title, &dec.extension),
+                generation,
+                id: dec.id,
+                slot: dec.slot,
+                cardinality: parse_slot_cardinality(&dec.cardinality),
+                priority: dec.priority,
+                order: dec.order,
+                entry_key: dec.entry_key,
+                view: dec.view,
+                params: match dec.params {
+                    serde_json::Value::Object(map) => map,
+                    _ => serde_json::Map::new(),
+                },
+            });
         }
         for theme_info in self.wasm_engine.themes() {
             if !overlay_wasm_ids.contains(&theme_info.extension) {

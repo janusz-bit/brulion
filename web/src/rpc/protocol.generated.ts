@@ -1963,6 +1963,7 @@ export interface ExtensionAppOverlayDto {
    */
   commands: ExtensionPaletteCommandDto[];
   contributions: ExtensionContributionDto[];
+  decorators?: ExtensionDecoratorDto[];
   destinations: ExtensionDestinationDto[];
   inputRules: ExtensionInputRuleDto[];
   /**
@@ -2063,11 +2064,12 @@ export interface ExtensionContributionDto {
   actionKind?: string;
   extension: string;
   extensionTitle: string;
+  generation?: number;
   icon: string;
   id: string;
   label: string;
   order?: number;
-  /** Documented slots from `docs/EXTENSIONS.md`: `"sidebar" | "toolbar" | "statusbar" | "pageMenu" | "blockMenu" | "slash" | "tabMenu" | "folderMenu" | "bottomNav" | "keyboardToolbar" | "share"` (plus legacy `"mobileBar"` alias). */
+  /** Documented slots from `docs/EXTENSIONS.md`: `"sidebar" | "toolbar" | "statusbar" | "pageMenu" | "blockMenu" | "slash" | "tabMenu" | "folderMenu" | "bottomNav" | "keyboardToolbar" | "share" | "page.header" | "page.footer" | "agents.composer.controls" | "agents.composer.below"` (plus legacy `"mobileBar"` alias). */
   slot: string;
   target?: string;
   title: string;
@@ -2081,6 +2083,21 @@ export interface ExtensionContributionsParams {
 export interface ExtensionContributionsResult {
   items: ExtensionContributionDto[];
   revision: number;
+}
+
+/** Declarative UI slot decorator registered by a plugin (`brulion.app.decorate` or ABI v2 manifest). */
+export interface ExtensionDecoratorDto {
+  cardinality: SlotCardinality;
+  entryKey?: string;
+  extension: string;
+  extensionTitle: string;
+  generation: number;
+  id: string;
+  order?: number;
+  params?: Record<string, unknown>;
+  priority: number;
+  slot: string;
+  view: string;
 }
 
 export interface ExtensionDestinationDto {
@@ -2180,6 +2197,7 @@ export interface ExtensionSandboxRenderViewResult {
   durationMs: number;
   error?: string;
   extensionId: string;
+  generation?: number;
   logs: string[];
   message?: string;
   ok: boolean;
@@ -4723,6 +4741,9 @@ export type ShellEvent =
       message: string;
       tone?: ToastTone;
     };
+
+/** Cardinality governing how multiple plugin registrations for the same UI slot resolve. */
+export type SlotCardinality = 'single' | 'list' | 'keyed' | 'chain' | 'wrap';
 
 export interface SnippetsDeleteParams {
   name: string;

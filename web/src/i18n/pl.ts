@@ -6728,6 +6728,7 @@ export const pl = {
     "{count} komórki zmieniły się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.",
   baseGridCellsConflictMany:
     "{count} komórek zmieniło się w pliku — nie nadpisano. Twoje wartości nie zostały zapisane.",
+  extBuiltinSlotUnavailable: "Wbudowany slot „{slot}” jest tutaj niedostępny.",
 } as const;
 
 export type TranslationKey = keyof typeof pl;

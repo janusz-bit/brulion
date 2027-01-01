@@ -282,12 +282,14 @@ export type ExtNodeDto =
   | { type: 'list'; items: string[] }
   | { type: 'alert'; title: string; text: string; tone: string }
   | { type: 'divider' }
-  | { type: 'empty'; title: string; text: string; icon: string };
+  | { type: 'empty'; title: string; text: string; icon: string }
+  | { type: 'builtinSlot'; slot: string; fallback?: string };
 
 export interface ExtViewResultDto {
   extensionId: string;
   viewId: string;
   title: string;
+  generation?: number;
   root: ExtNodeDto;
   logs: string[];
   elapsedMs: number;
@@ -429,6 +431,9 @@ function normalizeExtViewResult(
     extensionId: typeof raw?.extensionId === 'string' ? raw.extensionId : fallbackExtId,
     viewId: typeof raw?.viewId === 'string' ? raw.viewId : fallbackViewId,
     title: typeof raw?.title === 'string' ? raw.title : fallbackExtId,
+    ...(typeof raw?.generation === 'number' && Number.isFinite(raw.generation)
+      ? { generation: raw.generation }
+      : {}),
     root,
     logs: Array.isArray(raw?.logs) ? raw.logs.filter((l): l is string => typeof l === 'string') : [],
     elapsedMs: typeof raw?.elapsedMs === 'number' ? raw.elapsedMs : 0,

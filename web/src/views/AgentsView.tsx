@@ -115,6 +115,8 @@ import {
   usePromptDraft,
   type PromptToSend,
 } from '@/shell/useTypedDrafts';
+import { ExtensionKeyedSlot, ExtensionWrapSlot } from '@/shell/ExtensionSlotHost';
+import { ExtensionSlot } from '@/shell/ShellContributionItems';
 import { useFileMentions } from '@/views/m10a/code/useFileMentions';
 import { useAppStore } from '@/store/appStore';
 import { createAnswerOrder } from '@/utils/latestWins';
@@ -3535,6 +3537,7 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                     <X size={11} aria-hidden="true" />
                   </button>
                 ) : null}
+                <ExtensionSlot slot="agents.composer.controls" />
               </div>
               <div className="t3-composer__primary">
                 {canDictate ? (
@@ -3612,6 +3615,16 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
               </div>
             </div>
           </div>
+
+          <ExtensionWrapSlot
+            slot="agents.composer.below"
+            params={{
+              mode: activeComposerMode,
+              projectId: mentionProjectId,
+            }}
+          >
+            <ExtensionSlot slot="agents.composer.below" />
+          </ExtensionWrapSlot>
 
           <div
             className="t3-branch-toolbar"
@@ -5289,9 +5302,8 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                       const hasBody = Boolean(
                         parsedDiff || tool.output || (tool.paths && tool.paths.length > 0),
                       );
-                      return (
+                      const defaultCard = (
                         <details
-                          key={toolKey}
                           className={`acp-tool-call ${completed ? 'acp-tool-call--done' : failed ? 'acp-tool-call--failed' : 'acp-tool-call--running'}`}
                           data-testid={`acp-tool-call-${idx}`}
                           data-status={tool.status || tool.kind || t('agentsToolCallKindFallback')}
@@ -5392,6 +5404,22 @@ export function AgentsView({ compact = false, initialScope = 'notes' }: AgentsVi
                             </div>
                           ) : null}
                         </details>
+                      );
+                      return (
+                        <ExtensionKeyedSlot
+                          key={toolKey}
+                          slot="agents.toolCard"
+                          entryKey={(tool.kind || tool.title || '').trim().toLowerCase()}
+                          params={{
+                            tool: tool.title,
+                            kind: tool.kind ?? '',
+                            title: tool.title,
+                            status: tool.status ?? '',
+                            output: tool.output ?? '',
+                            paths: tool.paths ?? [],
+                          }}
+                          fallback={defaultCard}
+                        />
                       );
                     };
 

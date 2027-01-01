@@ -427,4 +427,51 @@ describe('extensions’ items of the UI', () => {
       expect(activations()).toHaveLength(0);
     });
   });
+
+  describe('Stage 3 declarative list slots & DOM isolation attributes', () => {
+    it.each([
+      ['page.header', 4, 12],
+      ['page.footer', 4, 12],
+      ['agents.composer.controls', 2, 6],
+      ['agents.composer.below', 2, 4],
+    ] as const)(
+      'renders %s with data-slot/data-plugin/data-plugin-gen, enforces (%d/%d) caps, and respects Restricted Mode',
+      async (slot, perExtCap, totalCap) => {
+        const extensions = [
+          { id: 'page:A.md', name: 'A', description: '', enabled: true, builtIn: false, trusted: true, commands: [] },
+          { id: 'page:B.md', name: 'B', description: '', enabled: true, builtIn: false, trusted: true, commands: [] },
+          { id: 'page:C.md', name: 'C', description: '', enabled: true, builtIn: false, trusted: true, commands: [] },
+          { id: 'page:D.md', name: 'D', description: '', enabled: true, builtIn: false, trusted: true, commands: [] },
+        ];
+        const flood = ['A', 'B', 'C', 'D'].flatMap((extName) =>
+          Array.from({ length: perExtCap + 2 }, (_, idx) =>
+            item(slot, `${extName}-${idx}`, { extension: `page:${extName}.md` }),
+          ),
+        );
+        const picked = selectSlotItems(flood, slot, { extensions, restrictedMode: false });
+        expect(picked).toHaveLength(totalCap);
+        expect(picked.filter((i) => i.extension === 'page:A.md')).toHaveLength(perExtCap);
+        expect(selectSlotItems(flood, slot, { extensions, restrictedMode: true })).toHaveLength(0);
+
+        await boot([
+          item(slot, 'act1', {
+            label: 'Akcja żółw',
+            ...({ generation: 9 } as Partial<ExtensionContributionDto>),
+          }),
+        ]);
+        const { unmount } = render(<ExtensionSlot slot={slot} pagePath="Notatka.md" />);
+        const container = screen.getByTestId(`ext-contrib-${slot}`);
+        expect(container).toHaveAttribute('data-slot', slot);
+        const btn = screen.getByTestId(`ext-contrib-${slot}-act1`);
+        expect(btn).toHaveAttribute('data-slot', slot);
+        expect(btn).toHaveAttribute('data-plugin', 'page:Ext.md');
+        expect(btn).toHaveAttribute('data-plugin-gen', '9');
+
+        fireEvent.click(btn);
+        await waitFor(() => expect(activations()).toHaveLength(1));
+        expect(activations()[0]).toMatchObject({ slot, id: 'act1', pagePath: 'Notatka.md' });
+        unmount();
+      },
+    );
+  });
 });
