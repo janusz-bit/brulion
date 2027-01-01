@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "locale": "de",
-  "keyCount": 6410,
+  "keyCount": 6411,
   "messages": {
     "a11yCopyCode": "Code kopieren",
     "a11yDiagramZoomIn": "Diagramm vergrößern",
@@ -2135,6 +2135,7 @@
     "extBadgeRuntimeNativeHint": "Plugins laufen in der sandboxed WebAssembly-Engine der App.",
     "extBadgeRuntimeWasm": "WASM-Sandbox im Browser",
     "extBadgeRuntimeWasmHint": "Erweiterungen laufen in einer WebAssembly-Sandbox in diesem Browser-Tab.",
+    "extBuiltinSlotUnavailable": "Integrierter Bereich „{slot}“ ist hier nicht verfügbar.",
     "extCommandFailed": "Der Befehl von „{name}“ konnte nicht ausgeführt werden",
     "extCommandNotOffered": "Keine Erweiterung bietet {id} gerade an. Der eingeschränkte Modus blendet Befehle von Notizbuch-Erweiterungen ebenfalls aus.",
     "extCommandWorking": "„{name}“ arbeitet noch…",
