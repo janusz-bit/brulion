@@ -3005,37 +3005,39 @@ mod tests {
         assert!(!base.tag_styles.is_empty(), "tag_styles");
 
         // Simulate a stale/overlapping host_overlay carrying the exact same disk wasm entries.
-        let mut dup = ExtensionAppOverlayDto::default();
-        dup.commands = base
-            .commands
-            .iter()
-            .filter(|c| c.extension == ext_id)
-            .cloned()
-            .collect();
-        dup.destinations = base
-            .destinations
-            .iter()
-            .filter(|d| d.extension == ext_id)
-            .cloned()
-            .collect();
-        dup.contributions = base
-            .contributions
-            .iter()
-            .filter(|c| c.extension == ext_id)
-            .cloned()
-            .collect();
-        dup.input_rules = base
-            .input_rules
-            .iter()
-            .filter(|r| r.extension == ext_id)
-            .cloned()
-            .collect();
-        dup.tag_styles = base
-            .tag_styles
-            .iter()
-            .filter(|s| s.extension == ext_id)
-            .cloned()
-            .collect();
+        let mut dup = ExtensionAppOverlayDto {
+            commands: base
+                .commands
+                .iter()
+                .filter(|c| c.extension == ext_id)
+                .cloned()
+                .collect(),
+            destinations: base
+                .destinations
+                .iter()
+                .filter(|d| d.extension == ext_id)
+                .cloned()
+                .collect(),
+            contributions: base
+                .contributions
+                .iter()
+                .filter(|c| c.extension == ext_id)
+                .cloned()
+                .collect(),
+            input_rules: base
+                .input_rules
+                .iter()
+                .filter(|r| r.extension == ext_id)
+                .cloned()
+                .collect(),
+            tag_styles: base
+                .tag_styles
+                .iter()
+                .filter(|s| s.extension == ext_id)
+                .cloned()
+                .collect(),
+            ..ExtensionAppOverlayDto::default()
+        };
         // Also add one unique command to ensure genuine new host_overlay entries are kept.
         dup.commands.push(ExtensionPaletteCommandDto {
             extension: ext_id.clone(),
