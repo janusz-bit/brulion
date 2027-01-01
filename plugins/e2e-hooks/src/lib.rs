@@ -49,7 +49,7 @@ impl Plugin for E2eHooksPlugin {
                 { "name": "start-timer", "label": "Uruchom timer (WASM)", "palette": false },
                 { "name": "start-long", "label": "Uruchom długi minutnik", "palette": true },
                 { "name": "start-short", "label": "Uruchom krótki minutnik", "palette": true },
-                { "name": "start-1s", "label": "Minutnik 1s", "palette": false },
+                { "name": "start-1s", "label": "Minutnik 1s", "palette": true },
                 { "name": "start-3s", "label": "Minutnik 3s", "palette": false },
                 { "name": "stop-timer", "label": "Zatrzymaj minutnik", "palette": true },
                 { "name": "send-notify", "label": "Wyślij powiadomienie", "palette": true },
@@ -610,6 +610,15 @@ mod tests {
         ] {
             assert!(hooks.contains(&ev), "missing hook {ev}");
         }
+        let commands = m["commands"].as_array().unwrap();
+        let palette_of = |name: &str| {
+            commands
+                .iter()
+                .find(|c| c["name"] == name)
+                .and_then(|c| c["palette"].as_bool())
+        };
+        assert_eq!(palette_of("start-1s"), Some(true));
+        assert_eq!(palette_of("ukryte"), Some(false));
     }
 
     #[test]
