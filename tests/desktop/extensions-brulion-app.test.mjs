@@ -29,6 +29,10 @@ const FIXTURE_WASM = path.resolve(
   import.meta.dirname,
   '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm',
 );
+const FIXTURE_HOOKS_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm',
+);
 const EXT_PAGE = 'Plugins/Sterowanie aplikacją.md';
 const EXT_ID = `wasm:${EXT_PAGE}`;
 const NO_PERM_PAGE = 'Plugins/Bez uprawnień app.md';
@@ -45,7 +49,7 @@ Test wszystkich operacji brulion.app w uruchomionej aplikacji (WASM ABI v2).
 
 const NO_PERM_NOTE = `---
 tags: [plugin, wasm]
-wasm: e2e_smoke.wasm
+wasm: e2e_hooks.wasm
 permissions: [write]
 ---
 
@@ -93,6 +97,7 @@ test('brulion.app state, commands, settings, get, set, open, navigate, run, back
   const pluginsDir = path.join(vault, 'Plugins');
   fs.mkdirSync(pluginsDir, { recursive: true });
   fs.copyFileSync(FIXTURE_WASM, path.join(pluginsDir, 'e2e_smoke.wasm'));
+  fs.copyFileSync(FIXTURE_HOOKS_WASM, path.join(pluginsDir, 'e2e_hooks.wasm'));
   fs.writeFileSync(path.join(vault, ...EXT_PAGE.split('/')), EXT_NOTE);
   fs.writeFileSync(path.join(vault, ...NO_PERM_PAGE.split('/')), NO_PERM_NOTE);
 
@@ -107,7 +112,10 @@ test('brulion.app state, commands, settings, get, set, open, navigate, run, back
   await until(
     async () => {
       const { commands } = await app.control.call('commands');
-      return commands.some((c) => c.id === `ext.${EXT_ID}.app-inspect`) ? true : null;
+      return commands.some((c) => c.id === `ext.${EXT_ID}.app-inspect`) &&
+        commands.some((c) => c.id === `ext.${NO_PERM_ID}.app-try-set`)
+        ? true
+        : null;
     },
     'brulion.app test plugin commands are registered',
     30_000,

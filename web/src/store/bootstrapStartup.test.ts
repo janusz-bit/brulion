@@ -65,6 +65,8 @@ function gatedTransport(held: readonly string[]) {
     calls,
     stopHolding: (method: string) => holding.delete(method),
     release: (method?: string) => {
+      if (method) holding.delete(method);
+      else holding.clear();
       for (const [name, list] of gates) {
         if (method && name !== method) continue;
         gates.delete(name);

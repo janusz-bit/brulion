@@ -56,7 +56,8 @@ impl Plugin for E2eHooksPlugin {
                 { "name": "notify-burst", "label": "Seria powiadomień", "palette": false },
                 { "name": "asks-twice", "label": "Pytaj dwa razy", "palette": false },
                 { "name": "write-now", "label": "Zapisz od razu", "palette": false },
-                { "name": "read-ask-write", "label": "Czytaj, pytaj, zapisz", "palette": false }
+                { "name": "read-ask-write", "label": "Czytaj, pytaj, zapisz", "palette": false },
+                { "name": "app-try-set", "label": "Próba bez uprawnień app", "palette": true }
             ],
             "views": [
                 {
@@ -110,6 +111,10 @@ impl Plugin for E2eHooksPlugin {
                 Ok(json!({ "message": greeting, "tone": "success" }))
             }
             ("command", "ukryte", _) => Ok(json!({ "hidden": true })),
+            ("command", "app-try-set", _) => {
+                brulion::app::set("theme", json!("light"))?;
+                Ok(json!({ "ok": true }))
+            }
             ("command", "zapytaj", _) => {
                 let (answer, _reply) = brulion::ai(json!({
                     "prompt": "Powiedz coś po polsku"
@@ -380,8 +385,8 @@ impl Plugin for E2eHooksPlugin {
                             "Written by the extension; changes here are replaced.\n\n",
                         );
                         for name in projects {
-                            let open = brulion::blocks(json!({ "page": name, "task": " " }))
-                                .map(|b| b.len())
+                            let open = brulion::blocks(json!({ "page": name }))
+                                .map(|blocks| count_open_tasks(&blocks))
                                 .unwrap_or(0);
                             body.push_str(&format!("- [[{name}]] — open tasks: {open}\n"));
                         }
@@ -559,6 +564,20 @@ fn handle_ai_mode_hook(ai_mode: &str, event: &str, params: &Value) -> Result<(),
     Ok(())
 }
 
+fn count_open_tasks(blocks: &[Value]) -> usize {
+    blocks
+        .iter()
+        .map(|block| {
+            let self_open = usize::from(block.get("task").and_then(Value::as_str) == Some(" "));
+            let children_open = block
+                .get("children")
+                .and_then(Value::as_array)
+                .map_or(0, |children| count_open_tasks(children));
+            self_open + children_open
+        })
+        .sum()
+}
+
 fn cmd_args(params: &Value) -> &Value {
     params
         .get("args")
@@ -591,5 +610,23 @@ mod tests {
         ] {
             assert!(hooks.contains(&ev), "missing hook {ev}");
         }
+    }
+
+    #[test]
+    fn count_open_tasks_counts_only_unchecked_tasks_recursively() {
+        let blocks = vec![
+            json!({ "text": "tags: [project]", "children": [] }),
+            json!({
+                "text": "Zażółcić żagiel",
+                "task": " ",
+                "children": [
+                    { "text": "Done child", "task": "x", "children": [] },
+                    { "text": "Open child", "task": " ", "children": [] }
+                ]
+            }),
+            json!({ "text": "Done root", "task": "x", "children": [] }),
+            json!({ "text": "Kupić wiosło", "task": " " }),
+        ];
+        assert_eq!(count_open_tasks(&blocks), 3);
     }
 }

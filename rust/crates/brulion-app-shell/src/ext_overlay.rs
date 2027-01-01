@@ -1800,6 +1800,7 @@ impl ExtensionRuntimeState {
             }
         };
 
+        let now_local = clock.now_local();
         let mut host_vault = Vault::new(
             vault.root_path(),
             "",
@@ -1819,6 +1820,7 @@ impl ExtensionRuntimeState {
             Rc::new(RefCell::new(host_vault)),
             Rc::new(RefCell::new(host_index)),
             HostOptions {
+                now: Some(Rc::new(move || now_local)),
                 language: lang_code.to_string(),
                 ui_language: lang_code.to_string(),
                 dry_run: true,
