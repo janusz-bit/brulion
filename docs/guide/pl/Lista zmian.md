@@ -7,6 +7,13 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.60.0 — 1 stycznia 2027
+
+**Czysty Plugin Kernel WASM (ABI v2), usunięcie Luau i płynność przewijania**
+- **Czysty Plugin Kernel WASM (ABI v2) i usunięcie Luau** — Zunifikowano wszystkie wbudowane i użytkownika wtyczki WebAssembly na czysto rustowym `wasmi` ABI v2 z odwracalnymi grafami efektów `(plugin_id, gen_id)` i atomowym wycofywaniem, pełnym parytetem `brulion.app.*`, `runtime.inspect` oraz `plugin.docs.{list,read}`; całkowicie wycofano Luau (`mlua` / `luau0-src`) i przywrócono `#![forbid(unsafe_code)]` w `src-tauri/src/main.rs`.
+- **Typowane sloty UI, szwy agentów i samorozszerzanie** — Dodano 5 kardynalności slotów UI (`single`, `list`, `keyed`, `chain`, `wrap`), deklaratywne dekoratory `builtinSlot` `<BuiltIn />` (`MAX_WRAP_DEPTH = 4`, ochrona przed cyklami, powrót do `<BuiltIn />` przy błędzie), bezpieczne pod CSP granice CSS `data-slot`/`data-plugin` oraz 7 nowych slotów w widokach strony i Agentów; dodano 5 szwów możliwości (capability seams), ograniczone middleware `waterfall` (`tools/pre-execute` zamykane bezpiecznie w razie błędu), 4-zakresowe `switchedTools`, `Agent Presets` oraz 4-warstwowe deklaratywne profile; dodano `brulion-cli plugin new|check|test|apply|export`, czysto rustowy relinker sekcji 2 bez WASI, nieomijalną akceptację w interfejsie dla uprzywilejowanych efemerycznych wtyczek WASM oraz opcjonalny desktopowy Blood Scratch / REPL.
+- **Archiwizacja offline i płynność przewijania WebKitGTK** — Dodano opcjonalną archiwizację linków i wpisów do notatnika offline, usunięto opóźnienia przewijania `RenderLayer` w Linuksie/WebKitGTK w Dzienniku i konspekcie dzięki wirtualizacji bez odczytów układu (`useVirtualList`) i memoizacji sekcji dni, a także zaktualizowano `zbus` pod zgłoszenie `RUSTSEC-2026-0752`.
+
 ## 0.59.0 — 31 grudnia 2026
 
 **Pliki na komputerze, bogate osadzenia, wtyczki WASM i płynność**

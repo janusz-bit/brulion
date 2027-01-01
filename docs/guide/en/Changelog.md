@@ -7,6 +7,13 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.60.0 — January 1, 2027
+
+**Pure-WASM Plugin Kernel (ABI v2), Luau retirement & scroll smoothness**
+- **Pure-WASM Plugin Kernel (ABI v2) & Luau retirement** — Unified all built-in and user plugins on pure-Rust `wasmi` ABI v2 with reversible `(plugin_id, gen_id)` effect graphs and atomic rollback, full `brulion.app.*` parity, `runtime.inspect`, and `plugin.docs.{list,read}`; completely retired Luau (`mlua` / `luau0-src`) and restored `#![forbid(unsafe_code)]` in `src-tauri/src/main.rs`.
+- **Typed UI slots, agent seams & self-extension** — Added 5 UI slot cardinalities (`single`, `list`, `keyed`, `chain`, `wrap`), declarative `builtinSlot` `<BuiltIn />` decorators (`MAX_WRAP_DEPTH = 4`, cycle guard, trap fallback), CSP-safe `data-slot`/`data-plugin` CSS boundaries, and 7 new Page/Agents slots; added 5 capability seams, bounded `waterfall` middleware (fail-closed `tools/pre-execute`), 4-scope `switchedTools`, `Agent Presets`, and 4-layer declarative profiles; added `brulion-cli plugin new|check|test|apply|export`, pure-Rust Section-2 zero-WASI relinking, non-bypassable UI approval for privileged ephemeral WASM plugins, and optional desktop Blood Scratch / REPL.
+- **Offline archiving & WebKitGTK scroll performance** — Added opt-in offline link and post archiving, eliminated Linux/WebKitGTK `RenderLayer` scroll lag in Journal and outliner with zero-layout-read virtual scrolling (`useVirtualList`) and memoized day sections, and upgraded `zbus` for `RUSTSEC-2026-0752`.
+
 ## 0.59.0 — December 31, 2026
 
 **Desktop Files, rich embeds, WASM plugins & smoothness**
