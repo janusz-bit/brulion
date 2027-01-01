@@ -7,6 +7,13 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.60.0 — 1. Januar 2027
+
+**Reiner WASM-Plugin-Kernel (ABI v2), Entfernung von Luau & flüssiges Scrollen**
+- **Reiner WASM-Plugin-Kernel (ABI v2) & Entfernung von Luau** — Alle eingebauten und benutzerdefinierten WebAssembly-Plugins wurden auf reinem Rust-`wasmi` ABI v2 vereinheitlicht, inklusive umkehrbarer `(plugin_id, gen_id)`-Effektgraphen mit atomarem Rollback, voller `brulion.app.*`-Parität, `runtime.inspect` und `plugin.docs.{list,read}`; Luau (`mlua` / `luau0-src`) wurde vollständig entfernt und `#![forbid(unsafe_code)]` in `src-tauri/src/main.rs` wiederhergestellt.
+- **Typisierte UI-Slots, Agenten-Schnittstellen & Selbsterweiterung** — 5 UI-Slot-Kardinalitäten (`single`, `list`, `keyed`, `chain`, `wrap`), deklarative `builtinSlot`-`<BuiltIn />`-Dekoratoren (`MAX_WRAP_DEPTH = 4`, Zyklusschutz, Fallback bei Fehlern), CSP-sichere `data-slot`/`data-plugin`-CSS-Grenzen sowie 7 neue Seiten-/Agenten-Slots ergänzt; 5 Capability-Seams, begrenztes `waterfall`-Middleware-Modell (Fail-Closed bei `tools/pre-execute`), 4-stufige `switchedTools`, `Agent Presets` und 4-schichtige deklarative Profile hinzugefügt; `brulion-cli plugin new|check|test|apply|export`, reines Rust-Section-2-Relinking ohne WASI, nicht umgehbare UI-Freigabe für privilegierte flüchtige WASM-Plugins sowie optionales Desktop-Blood-Scratch / REPL ergänzt.
+- **Offline-Archivierung & WebKitGTK-Scroll-Performance** — Optionale Offline-Archivierung von Links und Beiträgen ins Notizbuch hinzugefügt, `RenderLayer`-Scroll-Verzögerungen unter Linux/WebKitGTK in Journal und Gliederung durch layoutlesefreies virtuelles Scrollen (`useVirtualList`) und memoisierte Tagesabschnitte beseitigt sowie `zbus` für `RUSTSEC-2026-0752` aktualisiert.
+
 ## 0.59.0 — 31. Dezember 2026
 
 **Desktop-Dateien, Rich-Embeds, WASM-Plugins & Laufruhe**
