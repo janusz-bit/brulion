@@ -23,6 +23,7 @@ const pty = vi.hoisted(() => ({
   inFlight: 0,
   maxInFlight: 0,
   spawned: 0,
+  spawnOutcome: 'ok' as 'ok' | 'unavailable' | { reject: unknown },
   initialSnapshot: null as PtyScreenSnapshotDto | null,
   listeners: new Set<(snap: PtyScreenSnapshotDto) => void>(),
 }));
@@ -39,6 +40,24 @@ vi.mock('@/rpc', async (importOriginal) => {
     ...actual,
     codePtySpawn: vi.fn(async (): Promise<PtySessionInfoDto> => {
       pty.spawned += 1;
+      if (typeof pty.spawnOutcome === 'object') {
+        throw pty.spawnOutcome.reject;
+      }
+      if (pty.spawnOutcome === 'unavailable') {
+        return {
+          sessionId: '',
+          projectId: 'proj',
+          title: 'Terminal',
+          cwd: '',
+          shell: '',
+          cols: 100,
+          rows: 28,
+          running: false,
+          exitCode: null,
+          usesPty: false,
+          altScreen: false,
+        } as PtySessionInfoDto;
+      }
       return {
         sessionId: `pty-${pty.spawned}`,
         projectId: 'proj',
@@ -126,6 +145,7 @@ beforeEach(() => {
   pty.inFlight = 0;
   pty.maxInFlight = 0;
   pty.spawned = 0;
+  pty.spawnOutcome = 'ok';
   pty.initialSnapshot = null;
   pty.listeners.clear();
 });
@@ -423,5 +443,27 @@ describe('EnhancedCodeTerminalPanel cursor, focus, auto-scroll, and strip labels
     expect(maxBtn).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(maxBtn);
     expect(maxBtn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows the real Tauri string rejection error without the misleading desktop-app banner', async () => {
+    pty.spawnOutcome = {
+      reject: 'ENOENT: project folder does not exist (C:/Users/Janusz/Desktop/nixos)',
+    };
+    render(<EnhancedCodeTerminalPanel ws={workspace()} />);
+
+    const alert = await screen.findByTestId('code-terminal-error');
+    expect(alert.textContent).toContain(
+      'ENOENT: project folder does not exist (C:/Users/Janusz/Desktop/nixos)',
+    );
+    expect(screen.queryByTestId('code-terminal-pty-banner')).toBeNull();
+  });
+
+  it('shows only the info banner when interactive PTY is unavailable in the browser', async () => {
+    pty.spawnOutcome = 'unavailable';
+    render(<EnhancedCodeTerminalPanel ws={workspace()} />);
+
+    const banner = await screen.findByTestId('code-terminal-pty-banner');
+    expect(banner.textContent).not.toContain('PTY unavailable');
+    expect(screen.queryByTestId('code-terminal-error')).toBeNull();
   });
 });

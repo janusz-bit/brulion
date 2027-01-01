@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, TryLockError, mpsc};
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::code_mode::{CodeModeRuntime, CodeOkDto};
+use crate::paths::{normalize_root_str, strip_windows_verbatim_prefix};
 
 pub const EVENT_TERMINAL_OUTPUT: &str = "brulion://terminal-output";
 
@@ -1015,7 +1016,7 @@ impl PtyTerminalRuntime {
     pub fn spawn_session(
         &self,
         project_id: &str,
-        cwd: &PathBuf,
+        cwd: &Path,
         shell_override: Option<&str>,
         initial_command: Option<&str>,
         cols: Option<u16>,
@@ -1040,7 +1041,7 @@ impl PtyTerminalRuntime {
     fn spawn_session_inner(
         &self,
         project_id: &str,
-        cwd: &PathBuf,
+        cwd: &Path,
         shell_override: Option<&str>,
         initial_command: Option<&str>,
         cols: Option<u16>,
@@ -1083,6 +1084,7 @@ impl PtyTerminalRuntime {
             .filter(|(k, v)| !is_appimage_variable(&format!("{k}={v}")))
             .collect();
 
+        let cwd = strip_windows_verbatim_prefix(cwd.to_path_buf());
         let (mut child, uses_pty) = {
             #[cfg(unix)]
             if allow_pty && let Some(py) = Self::probe_python3() {
@@ -1096,7 +1098,7 @@ impl PtyTerminalRuntime {
                 for arg in &launch.arguments {
                     cmd.arg(arg);
                 }
-                cmd.current_dir(cwd)
+                cmd.current_dir(&cwd)
                     .env_clear()
                     .envs(filtered_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
                     .env("TERM", "xterm-256color")
@@ -1111,19 +1113,32 @@ impl PtyTerminalRuntime {
                         let c = Self::spawn_pipe_fallback(
                             &shell,
                             &launch.arguments,
-                            cwd,
+                            &launch.native_arguments,
+                            &cwd,
                             &filtered_env,
                         )?;
                         (c, false)
                     }
                 }
             } else {
-                let c = Self::spawn_pipe_fallback(&shell, &launch.arguments, cwd, &filtered_env)?;
+                let c = Self::spawn_pipe_fallback(
+                    &shell,
+                    &launch.arguments,
+                    &launch.native_arguments,
+                    &cwd,
+                    &filtered_env,
+                )?;
                 (c, false)
             }
             #[cfg(not(unix))]
             {
-                let c = Self::spawn_pipe_fallback(&shell, &launch.arguments, cwd, &filtered_env)?;
+                let c = Self::spawn_pipe_fallback(
+                    &shell,
+                    &launch.arguments,
+                    &launch.native_arguments,
+                    &cwd,
+                    &filtered_env,
+                )?;
                 (c, false)
             }
         };
@@ -1149,7 +1164,7 @@ impl PtyTerminalRuntime {
                         .to_owned()
                 }
             });
-        let cwd_str = cwd.to_string_lossy().to_string();
+        let cwd_str = normalize_root_str(&cwd.to_string_lossy());
 
         let mut term = Terminal::new(i32::from(cols), i32::from(rows), PTY_SCROLLBACK_LIMIT);
         if !uses_pty {
@@ -1305,7 +1320,8 @@ impl PtyTerminalRuntime {
     fn spawn_pipe_fallback(
         shell: &str,
         args: &[String],
-        cwd: &PathBuf,
+        native_arguments: &str,
+        cwd: &Path,
         filtered_env: &[(String, String)],
     ) -> Result<Child, String> {
         let mut cmd = Command::new(shell);
@@ -1315,6 +1331,13 @@ impl PtyTerminalRuntime {
                 cmd.arg(arg);
             }
         }
+        #[cfg(windows)]
+        if !native_arguments.is_empty() {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(native_arguments);
+        }
+        #[cfg(not(windows))]
+        let _ = native_arguments;
         cmd.current_dir(cwd)
             .env_clear()
             .envs(filtered_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
@@ -1584,7 +1607,7 @@ mod tests {
         let info = rt
             .spawn_session(
                 "proj-test",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 None,
                 Some("printf '\\033[32mBRULION_PTY_HELLO\\033[0m\\n'"),
                 Some(80),
@@ -1675,7 +1698,7 @@ mod tests {
         let info = rt
             .spawn_session(
                 "proj-flush",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 Some("/bin/sh"),
                 Some(
                     "printf 'FIRST_CHUNK\\n'; sleep 0.005; printf 'TRAILING_PROMPT_OK'; sleep 0.4",
@@ -1722,7 +1745,7 @@ mod tests {
         let info = rt
             .spawn_session(
                 "proj-ctty",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 Some("/bin/sh"),
                 Some("if (exec </dev/tty) 2>/dev/null; then echo CTTY_ATTACHED_OK; else echo NO_CTTY; fi"),
                 Some(80),
@@ -1840,7 +1863,7 @@ mod tests {
         let info = rt
             .spawn_session(
                 "proj-stall",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 Some("/bin/sh"),
                 Some("exec 1>&- 2>&-; printf ok > closed.txt; sleep 5"),
                 Some(80),
@@ -1880,7 +1903,7 @@ mod tests {
         let info = rt
             .spawn_session(
                 "proj-order",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 Some("/bin/sh"),
                 Some("IFS= read -r line; printf '%s' \"$line\" > typed.txt; sleep 2"),
                 Some(80),
@@ -1909,7 +1932,7 @@ mod tests {
         let info = rt
             .spawn_session(
                 "proj-full",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 Some("/bin/sh"),
                 // (Raw mode: the terminal keeps all input for a reader instead of dropping a
                 // line's excess, so its buffer fills, then the bridge's, then the pipe's.)
@@ -1951,7 +1974,7 @@ mod tests {
         let info = rt
             .spawn_session_inner(
                 "proj-pipe-enter",
-                &dir.path().to_path_buf(),
+                dir.path(),
                 Some("/bin/sh"),
                 Some(
                     "IFS= read -r l1; IFS= read -r l2; IFS= read -r l3; printf '%s|%s|%s' \"$l1\" \"$l2\" \"$l3\" > piped.txt; sleep 2",
@@ -2013,7 +2036,7 @@ mod tests {
     ) -> PtySessionInfoDto {
         rt.spawn_session_inner(
             "proj-exit",
-            &dir.to_path_buf(),
+            dir,
             Some("/bin/sh"),
             Some(command),
             Some(80),
@@ -2385,7 +2408,7 @@ mod tests {
             let info = rt
                 .spawn_session_inner(
                     "proj-rapid-drain",
-                    &dir.path().to_path_buf(),
+                    dir.path(),
                     Some("/bin/sh"),
                     Some(&format!(
                         "printf '%s\\n' '{stdout_msg}'; printf '%s\\n' '{stderr_msg}' >&2; exit 7"

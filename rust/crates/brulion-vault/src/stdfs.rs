@@ -151,7 +151,16 @@ impl VaultFs for StdFs {
         let p = fs::canonicalize(path).ok()?;
         let s = p.to_str()?.replace('\\', "/");
         // (Windows' verbatim prefix, as Qt never shows it.)
-        Some(s.strip_prefix("//?/").map(str::to_string).unwrap_or(s))
+        if let Some(rest) = s.strip_prefix("//?/") {
+            if let Some(unc) = rest
+                .strip_prefix("UNC/")
+                .or_else(|| rest.strip_prefix("unc/"))
+            {
+                return Some(format!("//{unc}"));
+            }
+            return Some(rest.to_string());
+        }
+        Some(s)
     }
 
     fn read_dir(&self, path: &str) -> Result<Vec<String>, String> {

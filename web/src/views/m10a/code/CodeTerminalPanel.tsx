@@ -69,6 +69,20 @@ function usePtyInputQueue() {
   );
 }
 
+function extractSpawnErrorDetail(err: unknown): string {
+  if (err instanceof Error) return err.message.trim();
+  if (typeof err === 'string') return err.trim();
+  if (
+    err &&
+    typeof err === 'object' &&
+    'message' in err &&
+    typeof (err as { message: unknown }).message === 'string'
+  ) {
+    return (err as { message: string }).message.trim();
+  }
+  return String(err ?? '').trim();
+}
+
 export interface EnhancedTerminalProps {
   ws: CodeWorkspace;
   onOpenFile?: (path: string, line?: number) => void;
@@ -278,7 +292,13 @@ export function EnhancedCodeTerminalPanel({
           title,
         });
         if (!info || !info.sessionId) {
-          throw new Error('PTY unavailable');
+          setPtyAvailable(false);
+          setTabs((prev) =>
+            prev.map((tb) =>
+              tb.id === localId ? { ...tb, state: 'exited', error: undefined } : tb,
+            ),
+          );
+          return;
         }
         setPtyAvailable(true);
         const snap = await codePtySnapshot(info.sessionId).catch(() => null);
@@ -297,6 +317,7 @@ export function EnhancedCodeTerminalPanel({
           ),
         );
       } catch (err) {
+        const detail = extractSpawnErrorDetail(err);
         setPtyAvailable(false);
         setTabs((prev) =>
           prev.map((tb) =>
@@ -304,7 +325,7 @@ export function EnhancedCodeTerminalPanel({
               ? {
                   ...tb,
                   state: 'failed',
-                  error: err instanceof Error ? err.message : t('codeModeTermStartFailed', { error: '' }),
+                  error: t('codeModeTermStartFailed', { error: detail || String(err) }),
                 }
               : tb,
           ),
@@ -320,6 +341,7 @@ export function EnhancedCodeTerminalPanel({
     if (spawnedProjectRef.current === activeProject.id) return;
     closeAllOpenPtys();
     spawnedProjectRef.current = activeProject.id;
+    setPtyAvailable(true);
     setTabs([]);
     setSplit('none');
     setSplitTabId('');
@@ -508,6 +530,15 @@ export function EnhancedCodeTerminalPanel({
         rows: 28,
         title: tb.name,
       });
+      if (!info || !info.sessionId) {
+        setPtyAvailable(false);
+        setTabs((prev) =>
+          prev.map((item) =>
+            item.id === tb.id ? { ...item, state: 'exited', error: undefined } : item,
+          ),
+        );
+        return;
+      }
       const snap = await codePtySnapshot(info.sessionId).catch(() => null);
       setPtyAvailable(true);
       setTabs((prev) =>
@@ -525,6 +556,7 @@ export function EnhancedCodeTerminalPanel({
         ),
       );
     } catch (err) {
+      const detail = extractSpawnErrorDetail(err);
       setPtyAvailable(false);
       setTabs((prev) =>
         prev.map((item) =>
@@ -532,10 +564,7 @@ export function EnhancedCodeTerminalPanel({
             ? {
                 ...item,
                 state: 'failed',
-                error:
-                  err instanceof Error
-                    ? err.message
-                    : t('codeModeTermStartFailed', { error: String(err) }),
+                error: t('codeModeTermStartFailed', { error: detail || String(err) }),
               }
             : item,
         ),
@@ -1108,13 +1137,6 @@ export function EnhancedCodeTerminalPanel({
 
       {!ptyAvailable ? (
         <>
-          <div className="m10a-banner" data-testid="code-terminal-pty-banner">
-            <SquareTerminal size={14} aria-hidden="true" />
-            <span>
-              {t('codeModeTermPtyUnavailable')}
-              {activeTab?.error ? ` — ${activeTab.error}` : ''}
-            </span>
-          </div>
           {activeTab?.error ? (
             <div
               className="m10a-banner m10a-banner--danger"
@@ -1123,7 +1145,12 @@ export function EnhancedCodeTerminalPanel({
             >
               <span>{activeTab.error}</span>
             </div>
-          ) : null}
+          ) : (
+            <div className="m10a-banner" data-testid="code-terminal-pty-banner">
+              <SquareTerminal size={14} aria-hidden="true" />
+              <span>{t('codeModeTermPtyUnavailable')}</span>
+            </div>
+          )}
 
           <div
             ref={fallbackLogRef}

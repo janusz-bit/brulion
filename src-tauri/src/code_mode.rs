@@ -46,8 +46,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::paths::{
-    MAX_CODE_PROJECTS, PersistedCodeModeState, PersistedCodeProject, load_code_mode_state,
-    normalize_root_str, save_code_mode_state,
+    MAX_CODE_PROJECTS, PersistedCodeModeState, PersistedCodeProject, canonical_path_eq_or_inside,
+    canonical_path_strictly_inside, canonical_strip_prefix, canonicalize_clean,
+    load_code_mode_state, normalize_root_str, sanitize_windows_corrupted_verbatim_input,
+    save_code_mode_state,
 };
 
 /// Maximum bytes read when previewing diffs or untracked files (256 KiB).
@@ -545,11 +547,12 @@ fn canonicalize_existing_dir(raw: &str) -> Result<PathBuf, String> {
     if trimmed.contains('\0') {
         return Err("EINVAL: project path contains a NUL byte".to_owned());
     }
-    let path = Path::new(trimmed);
-    let canonical = fs::canonicalize(path)
-        .map_err(|e| format!("ENOENT: project folder does not exist ({trimmed}): {e}"))?;
+    let sanitized = sanitize_windows_corrupted_verbatim_input(trimmed);
+    let path = Path::new(sanitized.as_ref());
+    let canonical = canonicalize_clean(path)
+        .map_err(|e| format!("ENOENT: project folder does not exist ({sanitized}): {e}"))?;
     if !canonical.is_dir() {
-        return Err(format!("ENOTDIR: path is not a directory: {trimmed}"));
+        return Err(format!("ENOTDIR: path is not a directory: {sanitized}"));
     }
     Ok(canonical)
 }
@@ -586,7 +589,7 @@ fn resolve_contained_file_path(
     }
     let canonical_target =
         fs::canonicalize(&joined).map_err(|e| format!("ENOENT: cannot access {clean}: {e}"))?;
-    if !canonical_target.starts_with(canonical_root) || canonical_target == canonical_root {
+    if !canonical_path_strictly_inside(&canonical_target, canonical_root) {
         return Err(format!("EACCES: path escapes project root: {clean}"));
     }
     Ok((clean, canonical_target))
@@ -1347,7 +1350,7 @@ fn remove_untracked_inside_root(canonical_root: &Path, clean_rel: &str) -> Resul
     };
     let canonical_parent =
         fs::canonicalize(parent).map_err(|e| format!("ENOENT: cannot access {clean_rel}: {e}"))?;
-    if !canonical_parent.starts_with(canonical_root) {
+    if !canonical_path_eq_or_inside(&canonical_parent, canonical_root) {
         return Err(format!("EACCES: path escapes project root: {clean_rel}"));
     }
     let meta = fs::symlink_metadata(&joined)
@@ -1932,7 +1935,7 @@ pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) 
     if named.is_empty() {
         return out;
     }
-    let Ok(canonical_root) = fs::canonicalize(folder) else {
+    let Ok(canonical_root) = canonicalize_clean(folder) else {
         return out;
     };
     let mut index = None;
@@ -1946,11 +1949,8 @@ pub(crate) fn mentioned_project_files(folder: &Path, message: &str, max: usize) 
         if !target.is_file() || out.contains(&relative) {
             continue;
         }
-        let Some(real) = target
-            .strip_prefix(&canonical_root)
-            .ok()
-            .and_then(Path::to_str)
-            .map(|p| p.replace('\\', "/"))
+        let Some(real) = canonical_strip_prefix(&target, &canonical_root)
+            .and_then(|p| p.to_str().map(|s| s.replace('\\', "/")))
         else {
             continue;
         };
@@ -3378,5 +3378,53 @@ mod tests {
         assert!(path_has_skipped_dir("rust/target/debug/app"));
         assert!(!path_has_skipped_dir("src/node_modules"));
         assert!(!path_has_skipped_dir("src/żółć/main.rs"));
+    }
+
+    #[test]
+    fn code_mode_state_heals_legacy_windows_verbatim_project_path() {
+        let base = tempfile::tempdir().unwrap();
+        let state_file = base.path().join("shell-state.json");
+        fs::write(
+            &state_file,
+            r#"{
+                "codeProjects": [
+                    {
+                        "id": "proj_nixos",
+                        "name": "nixos",
+                        "rootPath": "/?/C:/Users/Janusz/Desktop/nixos",
+                        "addedAt": "2026-12-20 12:00"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let state = CodeModeState::with_state_path(Some(state_file));
+        let projects = state.projects_snapshot();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].root_path, "C:/Users/Janusz/Desktop/nixos");
+
+        // Direct calls with a corrupted Windows verbatim path also sanitize before canonicalize
+        let err = canonicalize_existing_dir("/?/C:/Users/Janusz/Desktop/definitely-missing-nixos")
+            .unwrap_err();
+        assert!(
+            err.contains("(C:/Users/Janusz/Desktop/definitely-missing-nixos)"),
+            "expected sanitized path in error, got: {err}"
+        );
+        assert!(
+            !err.contains("/?/C:"),
+            "corrupted /?/C: prefix leaked into error: {err}"
+        );
+
+        // Newly added projects never persist a verbatim prefix
+        let dir = base.path().join("repo");
+        fs::create_dir_all(&dir).unwrap();
+        let mut live = CodeModeState::with_state_path(None);
+        let added = live
+            .add_project(&dir.to_string_lossy(), Some("nixos"))
+            .unwrap();
+        assert!(!added.root_path.starts_with("/?/"));
+        assert!(!added.root_path.starts_with("//?/"));
+        assert!(!added.root_path.starts_with(r"\\?\"));
     }
 }
