@@ -63,8 +63,12 @@ impl VmSession {
         self.reactions
             .wrote(&steps, depth, replaced, &self.index.borrow());
 
-        let mut hooks: Vec<Hook> = self.engine.hooks("").into_iter().map(Hook::luau).collect();
-        hooks.extend(self.wasm_engine.hooks("").into_iter().map(Hook::wasm));
+        let mut hooks: Vec<Hook> = self
+            .wasm_engine
+            .hooks("")
+            .into_iter()
+            .map(Hook::wasm)
+            .collect();
         for extension in self.feed.take_switched_on() {
             // (A page in place of a built-in one runs, and was stopped, under that one's id.)
             let running =
@@ -625,15 +629,12 @@ impl VmSession {
             let mut writes = self.reaction_writes.borrow_mut();
             (writes.counting, writes.made) = (true, false);
         }
-        let result = match hook.luau {
-            Some(id) => self.engine.run_hook(id, &event),
-            None => self
-                .wasm_engine
-                .run_hook(&hook.extension, &hook.event, &event),
-        };
+        let result = self
+            .wasm_engine
+            .run_hook(&hook.extension, &hook.event, &event);
         let call = OpenCall {
             extension: hook.extension.clone(),
-            is_wasm: hook.luau.is_none(),
+            is_wasm: true,
             origin: CallOrigin::Reaction {
                 hook,
                 depth,
@@ -671,7 +672,7 @@ impl VmSession {
             } else {
                 &result.error
             };
-            // (The text is the script's and may quote a note: the console has it, a file has not.)
+            // (The text is the plugin's and may quote a note: the console has it, a file has not.)
             log::warn!(
                 "extension {id}, reaction to \"{}\": {}",
                 hook.event,
@@ -686,9 +687,6 @@ impl VmSession {
             return;
         }
         if self.reactions.ended(hook, result.ok()) {
-            if let Some(number) = hook.luau {
-                self.engine.remove_hook(number);
-            }
             let line = taken_off(&self.extension_display_title(id), &hook.event);
             log::warn!("extension {id}: {line}");
             self.console_line("error", &line, id);

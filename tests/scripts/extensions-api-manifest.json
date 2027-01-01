@@ -1,18 +1,22 @@
 {
   "schemaVersion": 1,
-  "description": "Machine-checked inventory of every function, brulion.app operation, brulion.on event, UI slot, and replaceable view defined by the Rust extension engine, paired with either the running-app test that covers it or the honest gap and its TODO.md item.",
+  "description": "Machine-checked inventory of every WASM Plugin Kernel host op, ui.* builder, brulion.app operation, hook event, UI slot, and replaceable view, paired with either the running-app test that covers it or an honest gap.",
   "functions": [
     {
       "name": "brulion.addDays",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.addDays"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::add_days("
     },
     {
       "name": "brulion.addMonths",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.addMonths"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::add_months("
     },
     {
       "name": "brulion.ai",
@@ -24,83 +28,121 @@
       "name": "brulion.aiModel",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.aiModel"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::ai_model("
     },
     {
       "name": "brulion.app.contribute",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.contribute",
+      "match": "e2e_smoke.wasm",
       "partialGap": {
         "todo": "untracked",
         "reason": "In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
-      }
+      },
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::contribute("
     },
     {
       "name": "brulion.app.contributions",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.contributions"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "call_host(\"app.contributions\""
+    },
+    {
+      "name": "brulion.app.decorate",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "Implemented in host_dispatch.rs; awaits Stage 3 typed slot-tree decorator UI renderer."
+    },
+    {
+      "name": "brulion.app.decorators",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "Implemented in host_dispatch.rs; awaits Stage 3 typed slot-tree decorator UI renderer."
     },
     {
       "name": "brulion.app.inputRule",
       "status": "tested",
       "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
-      "match": "brulion.app.inputRule("
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"inputRules\":"
     },
     {
       "name": "brulion.app.inputRules",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.inputRules"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "call_host(\"app.inputRules\""
     },
     {
       "name": "brulion.app.remove",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.remove"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::remove("
     },
     {
       "name": "brulion.app.replaceView",
       "status": "tested",
       "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
-      "match": "brulion.app.replaceView("
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"app.replaceView\""
     },
     {
       "name": "brulion.app.replacedViews",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.replacedViews"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "call_host(\"app.replacedViews\""
     },
     {
       "name": "brulion.app.tagStyle",
       "status": "tested",
       "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
-      "match": "brulion.app.tagStyle("
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"tagStyles\":"
     },
     {
       "name": "brulion.app.tagStyles",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.tagStyles"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "call_host(\"app.tagStyles\""
     },
     {
       "name": "brulion.app.theme",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.app.theme"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"theme\":"
     },
     {
       "name": "brulion.appendToJournal",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.appendToJournal"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::append_to_journal("
     },
     {
       "name": "brulion.appendToPage",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.appendToPage"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::append_to_page("
     },
     {
       "name": "brulion.ask",
@@ -118,13 +160,15 @@
       "name": "brulion.blocks",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.blocks"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::blocks("
     },
     {
       "name": "brulion.checkExtension",
-      "status": "tested",
-      "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.checkExtension"
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "Not yet invoked by the e2e_smoke.wasm desktop E2E fixture (exercised by plugins/asystent unit paths only)."
     },
     {
       "name": "brulion.choose",
@@ -133,32 +177,28 @@
       "match": "brulion.choose"
     },
     {
-      "name": "brulion.command",
-      "status": "tested",
-      "test": "tests/desktop/extension-ui-slots.test.mjs",
-      "match": "brulion.command",
-      "partialGap": {
-        "todo": "untracked",
-        "reason": "Suggested `key` shortcuts and `brulion-app-shell` `CommandContext` (`ctx.block`, `ctx.selection`, `ctx.path`, `ctx.folder`, `ctx.shared`) landed in #1281; desktop/Android `ext_vm_run_command` still forwards `ctx.page` only, and `chat = true` partners are not implemented."
-      }
-    },
-    {
       "name": "brulion.data",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.data"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::data("
     },
     {
       "name": "brulion.daysBetween",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.daysBetween"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::days_between("
     },
     {
       "name": "brulion.fold",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.fold"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::fold("
     },
     {
       "name": "brulion.form",
@@ -170,199 +210,241 @@
       "name": "brulion.formatNumber",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.formatNumber"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::format_number("
     },
     {
       "name": "brulion.formatRecurrence",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.formatRecurrence"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::format_recurrence("
     },
     {
       "name": "brulion.fromUtc",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.fromUtc"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::from_utc("
     },
     {
       "name": "brulion.insertBlock",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.insertBlock"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::insert_block("
     },
     {
       "name": "brulion.insertLine",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.insertLine"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::insert_line("
     },
     {
       "name": "brulion.lang",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.lang"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::lang("
     },
     {
       "name": "brulion.lines",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.lines"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::lines("
     },
     {
       "name": "brulion.links",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.links"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::links("
     },
     {
       "name": "brulion.log",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.log"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::log("
     },
     {
       "name": "brulion.lower",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.lower"
-    },
-    {
-      "name": "brulion.macro",
-      "status": "gap",
-      "todo": "untracked",
-      "reason": "Inline macro evaluation (extMacroCache.ts + InlineMacroChip, WASM built-ins/approved plugins, fake stub removed) shipped in #1329 and is tested in Rust (rust/crates/brulion-app-shell/tests/extensions_in_note.rs) and Vitest (web/src/shell/extensionsInNote.test.tsx), without a dedicated tests/desktop/*.test.mjs test yet."
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::lower("
     },
     {
       "name": "brulion.monthName",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.monthName"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::month_name("
     },
     {
       "name": "brulion.notify",
       "status": "tested",
       "test": "tests/desktop/extension-timers-notify.test.mjs",
-      "match": "brulion.notify("
+      "match": "send-notify",
+      "fixture": "plugins/e2e-hooks/src/lib.rs",
+      "fixtureMatch": "brulion::notify("
     },
     {
       "name": "brulion.now",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.now"
-    },
-    {
-      "name": "brulion.on",
-      "status": "tested",
-      "test": "tests/desktop/extension-reactions.test.mjs",
-      "match": "brulion.on(event"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::now("
     },
     {
       "name": "brulion.page",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.page"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::page("
     },
     {
       "name": "brulion.pages",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.pages"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::pages("
     },
     {
       "name": "brulion.parseRecurrence",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.parseRecurrence"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::parse_recurrence("
     },
     {
       "name": "brulion.parseWeekdays",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.parseWeekdays"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::parse_weekdays("
     },
     {
       "name": "brulion.plain",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.plain"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::plain("
     },
     {
       "name": "brulion.query",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.query"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::query("
     },
     {
       "name": "brulion.read",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.read"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::read("
     },
     {
       "name": "brulion.removeBlock",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.removeBlock"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::remove_block("
     },
     {
       "name": "brulion.removeLine",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.removeLine"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::remove_line("
     },
     {
       "name": "brulion.replaceBlock",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.replaceBlock"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::replace_block("
     },
     {
       "name": "brulion.replaceLine",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.replaceLine"
-    },
-    {
-      "name": "brulion.require",
-      "status": "tested",
-      "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.require"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::replace_line("
     },
     {
       "name": "brulion.revision",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.revision"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::revision("
     },
     {
       "name": "brulion.search",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.search"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::search("
     },
     {
       "name": "brulion.setProperties",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.setProperties"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::set_properties("
     },
     {
       "name": "brulion.setProperty",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.setProperty"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::set_property("
     },
     {
       "name": "brulion.setSetting",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.setSetting"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::set_setting("
     },
     {
       "name": "brulion.setTask",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.setTask"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::set_task("
     },
     {
       "name": "brulion.setting",
@@ -374,13 +456,17 @@
       "name": "brulion.settings",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.settings"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"settings\""
     },
     {
       "name": "brulion.sorted",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.sorted"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::sorted("
     },
     {
       "name": "brulion.status",
@@ -392,25 +478,39 @@
       "name": "brulion.stopTimer",
       "status": "tested",
       "test": "tests/desktop/extension-timers-notify.test.mjs",
-      "match": "brulion.stopTimer()"
+      "match": "start-long",
+      "fixture": "plugins/e2e-hooks/src/lib.rs",
+      "fixtureMatch": "brulion::stop_timer("
     },
     {
       "name": "brulion.timer",
       "status": "tested",
       "test": "tests/desktop/extension-timers-notify.test.mjs",
-      "match": "brulion.timer(30"
+      "match": "start-long",
+      "fixture": "plugins/e2e-hooks/src/lib.rs",
+      "fixtureMatch": "brulion::timer("
+    },
+    {
+      "name": "brulion.timer.list",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "No dedicated desktop E2E assertion yet."
     },
     {
       "name": "brulion.toUtc",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.toUtc"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::to_utc("
     },
     {
       "name": "brulion.today",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.today"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::today("
     },
     {
       "name": "brulion.ui.button",
@@ -461,6 +561,12 @@
       "match": "['brulion.ui.empty',"
     },
     {
+      "name": "brulion.ui.grid",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "No dedicated desktop E2E assertion yet."
+    },
+    {
       "name": "brulion.ui.header",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
@@ -507,6 +613,12 @@
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
       "match": "['brulion.ui.month',"
+    },
+    {
+      "name": "brulion.ui.mutedText",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "No dedicated desktop E2E assertion yet."
     },
     {
       "name": "brulion.ui.open",
@@ -569,6 +681,12 @@
       "match": "['brulion.ui.stepper',"
     },
     {
+      "name": "brulion.ui.styledText",
+      "status": "gap",
+      "todo": "untracked",
+      "reason": "No dedicated desktop E2E assertion yet."
+    },
+    {
       "name": "brulion.ui.table",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
@@ -587,10 +705,10 @@
       "match": "['brulion.ui.text',"
     },
     {
-      "name": "brulion.ui.timer",
+      "name": "brulion.ui.timerBanner",
       "status": "gap",
       "todo": "untracked",
-      "reason": "CallCapture::reset_call leak and global ShellTimerBanner countdown/stop/expiry were fixed in #1242/#1247; brulion.ui.timer itself renders inside the Extensions view preview without a dedicated desktop E2E test."
+      "reason": "No dedicated desktop E2E assertion yet."
     },
     {
       "name": "brulion.ui.toggle",
@@ -602,53 +720,41 @@
       "name": "brulion.uiLang",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.uiLang"
-    },
-    {
-      "name": "brulion.variable",
-      "status": "gap",
-      "todo": "untracked",
-      "reason": "Template variable expansion ({{extension/variable}} in expand_template_text) shipped in #1329 and is tested in Rust (rust/crates/brulion-app-shell/tests/extensions_in_note.rs) and Vitest (web/src/shell/extensionsInNote.test.tsx), without a dedicated tests/desktop/*.test.mjs test yet."
-    },
-    {
-      "name": "brulion.view",
-      "status": "tested",
-      "test": "tests/desktop/notebook-extensions.test.mjs",
-      "match": "brulion.view",
-      "partialGap": {
-        "todo": "untracked",
-        "reason": "Fenced ```view blocks (InlineExtensionViewBlock.tsx) and Inspector panel views (InspectorExtensionPanels.tsx, e.g. nawyki/dzien) shipped in #1329 and are tested in Rust (rust/crates/brulion-app-shell/tests/extensions_in_note.rs) and Vitest (web/src/shell/extensionsInNote.test.tsx), without a dedicated tests/desktop/*.test.mjs test yet."
-      }
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::ui_lang("
     },
     {
       "name": "brulion.weekStart",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.weekStart"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::week_start("
     },
     {
       "name": "brulion.weekday",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.weekday"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::weekday("
     },
     {
       "name": "brulion.weekdayName",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.weekdayName"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::weekday_name("
     },
     {
       "name": "brulion.write",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "brulion.write"
-    },
-    {
-      "name": "print",
-      "status": "tested",
-      "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "print(\"smoke"
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::write("
     }
   ],
   "appOperations": [
@@ -656,37 +762,49 @@
       "name": "state",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.state"
+      "match": "app-inspect",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::state("
     },
     {
       "name": "commands",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.commands"
+      "match": "app-inspect",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::commands("
     },
     {
       "name": "settings",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.settings"
+      "match": "app-inspect",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::settings("
     },
     {
       "name": "get",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.get"
+      "match": "app-inspect",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::get("
     },
     {
       "name": "set",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.set"
+      "match": "app-set-theme-week",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::set("
     },
     {
       "name": "navigate",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.navigate"
+      "match": "app-go-calendar",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::navigate("
     },
     {
       "name": "open",
@@ -698,19 +816,25 @@
       "name": "back",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.back"
+      "match": "app-go-back",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::back("
     },
     {
       "name": "run",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.run"
+      "match": "app-run-tasks",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::run("
     },
     {
       "name": "toast",
       "status": "tested",
       "test": "tests/desktop/extensions-brulion-app.test.mjs",
-      "match": "brulion.app.toast"
+      "match": "app-show-toast",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "brulion::app::toast("
     }
   ],
   "events": [
@@ -768,7 +892,9 @@
       "name": "toolbar",
       "status": "tested",
       "test": "tests/desktop/extension-ui-slots.test.mjs",
-      "match": "ext-contrib-toolbar-s-pasek"
+      "match": "ext-contrib-toolbar-smoke-toolbar",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"slot\": \"toolbar\""
     },
     {
       "name": "statusbar",
@@ -848,49 +974,65 @@
       "name": "journals",
       "status": "tested",
       "test": "tests/desktop/extension-input-rules-tag-styles-replace.test.mjs",
-      "match": "replaceView(\"journals\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"builtin\": \"journals\""
     },
     {
       "name": "tasks",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"tasks\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"tasks\""
     },
     {
       "name": "calendar",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"calendar\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"calendar\""
     },
     {
       "name": "habits",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"habits\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"habits\""
     },
     {
       "name": "graph",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"graph\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"graph\""
     },
     {
       "name": "allPages",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"allPages\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"allPages\""
     },
     {
       "name": "tags",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"tags\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"tags\""
     },
     {
       "name": "search",
       "status": "tested",
       "test": "tests/desktop/extensions-api-smoke.test.mjs",
-      "match": "replaceView(\"search\""
+      "match": "e2e_smoke.wasm",
+      "fixture": "plugins/e2e-smoke/src/lib.rs",
+      "fixtureMatch": "\"search\""
     }
   ]
 }

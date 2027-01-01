@@ -14,7 +14,7 @@ pub(crate) enum Lexer {
     Ini,
     Markdown,
     Diff,
-    Luau,
+    Blood,
     Gitignore,
     Css,
 }
@@ -496,8 +496,8 @@ fn table_languages(out: &mut Vec<LanguageSpec>) {
     s.type_definers = words("type interface union enum input scalar");
     out.push(s);
     let mut s = LanguageSpec::default();
-    s.lexer = Lexer::Luau;
-    s.names = vec!["lua", "luau"];
+    s.lexer = Lexer::Blood;
+    s.names = vec!["blood", "bl"];
     out.push(s);
     let mut s = LanguageSpec::default();
     s.lexer = Lexer::Css;

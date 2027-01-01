@@ -16,7 +16,7 @@ import { MAX_WEB_WORKERS, resolveWasmAppWorkers } from './wasm-app-config.mjs';
  */
 export const BROWSER_UNSUPPORTED_DESTINATIONS = Object.freeze({
   projects: 'Requires desktop/paired host git & worktree runtime (AgentsView ACP turns run via scripted harness)',
-  extension: 'Requires an approved custom Luau extension page runtime (desktop/Android Tauri)',
+  extension: 'Requires an approved custom WASM plugin page runtime (desktop/Android Tauri)',
   webViewer: 'Requires native Tauri WebView embedding (CORS/X-Frame-Options block arbitrary sites in browser)',
 });
 
@@ -45,8 +45,8 @@ export const BROWSER_UNSUPPORTED_OVERLAYS = Object.freeze({
   'ai-report': 'Requires an AI response message (deferred to Phase F3)',
   'writing-dialog': 'Requires AI writing preset execution (deferred to Phase F3)',
   macro: 'Requires user-defined extension macro (deferred to native/extension tests)',
-  'extension-approval': 'Requires Luau extension requesting capability',
-  'extension-question': 'Requires Luau extension calling brulion.ui prompt',
+  'extension-approval': 'Requires WASM plugin requesting capability',
+  'extension-question': 'Requires WASM plugin calling ui prompt',
   'extension-settings': 'Requires extension settings action inside ExtensionsView',
   'unsaved-source': 'Requires write failure while leaving edited Source mode',
 });

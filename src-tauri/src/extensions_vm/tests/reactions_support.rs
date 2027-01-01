@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 use brulion_extensions::events::Origin;
 use brulion_extensions::{Variant, VariantMap};
-use tempfile::tempdir;
 
 use crate::extension_timers::{
     EndedExtensionTimer, ExtNotificationEventDto, ExtTimersEventDto, TimerArmRequest,
@@ -19,9 +18,8 @@ use super::super::app_bridge::{AppHostBridge, DeviceSettingOutcome, PendingAppAc
 use super::super::calls::ReactionRound;
 use super::super::dto::ExtConsoleLineDto;
 use super::super::session::{SharedVmState, VmNotebook, VmSession};
-use super::approve;
 
-// ---- reactions (`brulion.on`, docs/EXTENSIONS.md "Hooks") -----------------------------------
+// ---- reactions (WASM ABI v2, docs/EXTENSIONS.md "Hooks") -------------------------------------
 
 /// The text of the console that begins with `begins` in every language, with `args`: which one is
 /// set is the whole process's, and other tests set it.
@@ -42,24 +40,6 @@ pub(super) fn in_every_language(begins: &str, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Writes what each event says of itself to the console, one line for each: `key=value; …`.
-pub(super) const LISTENER: &str = r#"
-local function told(e)
-local keys = {}
-for key in e do table.insert(keys, key) end
-table.sort(keys)
-for i, key in keys do
-    local value = e[key]
-    keys[i] = key .. "=" .. (if type(value) == "table" then table.concat(value, "+") else tostring(value))
-end
-return table.concat(keys, "; ")
-end
-for _, event in { "save", "change", "task", "journal", "open", "day", "timer", "route" } do
-brulion.on(event, function(e) return event .. ": " .. told(e) end)
-end
-brulion.command("start", function() brulion.timer(1, { label = "Sesja żółwia" }) end)
-"#;
-
 #[derive(Default)]
 pub(super) struct RecordedBridgeState {
     pub(super) locked: bool,
@@ -67,6 +47,7 @@ pub(super) struct RecordedBridgeState {
     pub(super) available: bool,
     pub(super) delivered_os: bool,
     pub(super) native_exact_alarms: bool,
+    pub(super) theme: String,
     pub(super) delivered_notifications: Vec<ExtNotificationEventDto>,
     pub(super) timer_updates: Vec<ExtTimersEventDto>,
     pub(super) armed_alarms: Vec<TimerArmRequest>,
@@ -83,6 +64,7 @@ impl TestAppHostBridge {
             notifications_enabled: true,
             available: true,
             delivered_os: true,
+            theme: "dark".to_owned(),
             ..RecordedBridgeState::default()
         })))
     }
@@ -105,16 +87,25 @@ impl AppHostBridge for TestAppHostBridge {
         Ok(Vec::new())
     }
 
-    fn app_get_device_setting(&self, _key: &str) -> Result<Option<Variant>, String> {
-        Ok(None)
+    fn app_get_device_setting(&self, key: &str) -> Result<Option<Variant>, String> {
+        if key == "theme" {
+            Ok(Some(Variant::String(self.state().theme.clone())))
+        } else {
+            Ok(None)
+        }
     }
 
     fn app_set_device_setting(
         &self,
-        _key: &str,
-        _value: &Variant,
+        key: &str,
+        value: &Variant,
     ) -> Result<DeviceSettingOutcome, String> {
-        Ok(DeviceSettingOutcome::NotFound)
+        if key == "theme" {
+            self.state().theme = value.to_qstring();
+            Ok(DeviceSettingOutcome::Applied)
+        } else {
+            Ok(DeviceSettingOutcome::NotFound)
+        }
     }
 
     fn apply_app_actions(&self, _actions: Vec<PendingAppAction>) -> Result<(), String> {
@@ -189,28 +180,6 @@ pub(super) struct Notebook {
 }
 
 impl Notebook {
-    /// `pages`: the name, the permissions and the code of each.
-    pub(super) fn new(pages: &[(&str, &str, &str)]) -> Self {
-        let dir = tempdir().expect("temp vault");
-        for (name, permissions, code) in pages {
-            let rel = format!("{name}.md");
-            fs::write(
-                dir.path().join(&rel),
-                format!(
-                    "---\ntags: [extension]\npermissions: [{permissions}]\n---\n\n\
-                     ```luau\n{code}\n```\n"
-                ),
-            )
-            .expect("write the page");
-            approve(dir.path(), &rel);
-        }
-        let on = pages
-            .iter()
-            .map(|(name, _, _)| (format!("page:{name}.md"), true))
-            .collect();
-        Self::opened(dir, on)
-    }
-
     pub(super) fn opened(dir: tempfile::TempDir, on: EnabledMap) -> Self {
         Self::opened_with_bridge(dir, on, TestAppHostBridge::new())
     }
@@ -299,8 +268,12 @@ impl Notebook {
         told.lines
     }
 
-    /// … of these, their texts.
+    /// … of these, their texts (ignoring reaction return-value `"result"` lines).
     pub(super) fn heard(&mut self) -> Vec<String> {
-        self.console().into_iter().map(|line| line.text).collect()
+        self.console()
+            .into_iter()
+            .filter(|line| line.kind != "result")
+            .map(|line| line.text)
+            .collect()
     }
 }

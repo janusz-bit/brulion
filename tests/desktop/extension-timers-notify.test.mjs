@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// End-to-end desktop test for persistent extension timers (`brulion.timer` / `brulion.stopTimer`),
+// End-to-end desktop test for persistent plugin timers (`brulion.timer` / `brulion.stopTimer`),
 // the global `ShellTimerBanner` countdown/stop across views, timer reaction writes to disk, and
 // real `brulion.notify` delivery (foreground toast + notification center) with Polish diacritics.
 import assert from 'node:assert/strict';
@@ -11,45 +11,23 @@ import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
-const EXT_PAGE = 'Rozszerzenia/Minutnik i powiadomienia.md';
-const EXT_ID = `page:${EXT_PAGE}`;
+const FIXTURE_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm',
+);
+const EXT_PAGE = 'Plugins/Minutnik i powiadomienia.md';
+const EXT_ID = `wasm:${EXT_PAGE}`;
 const TIMER_LOG = 'Minutnik-log.md';
 const NOTIFY_LOG = 'Notify-log.md';
 const TARGET_NOTE = 'Łódź.md';
 
-const EXT_SOURCE = `---
-tags: [extension]
+const EXT_NOTE = `---
+tags: [plugin, wasm]
+wasm: e2e_hooks.wasm
 permissions: [write]
 ---
 
-Test minutnika i powiadomień rozszerzeń w uruchomionej aplikacji.
-
-\`\`\`luau
-brulion.on("timer", function(e)
-    brulion.appendToPage("Minutnik-log", "- " .. e.label .. " (" .. tostring(e.seconds) .. "s, late=" .. tostring(e.late) .. ")")
-end)
-
-brulion.command("start-long", function()
-    brulion.timer(30, { label = "Herbata żółwia", message = "Gotowa ąćęłńóśźż" })
-    return "Start 30s"
-end, { label = "Uruchom długi minutnik" })
-
-brulion.command("stop-timer", function()
-    brulion.stopTimer()
-    return "Zatrzymano"
-end, { label = "Zatrzymaj minutnik" })
-
-brulion.command("start-short", function()
-    brulion.timer(2, { label = "Sesja ąćęłńóśźż", message = "Czas na przerwę żółć" })
-    return "Start 2s"
-end, { label = "Uruchom krótki minutnik" })
-
-brulion.command("notify-page", function()
-    local ok, why = brulion.notify("Treść powiadomienia ąćęłńóśźż", { title = "Temat żółć", page = "Łódź" })
-    brulion.appendToPage("Notify-log", "- ok=" .. tostring(ok) .. " why=" .. tostring(why))
-    return if ok then "Wysłano" else "Odmowa: " .. tostring(why)
-end, { label = "Wyślij powiadomienie" })
-\`\`\`
+Test minutnika i powiadomień wtyczek WASM w uruchomionej aplikacji.
 `;
 
 async function toastWith(app, text, ms = 15_000) {
@@ -63,9 +41,10 @@ async function toastWith(app, text, ms = 15_000) {
 test('extension timer banner counts down across views, stops cleanly, completes to disk, and brulion.notify delivers', async () => {
   const app = await session.app();
   const vault = await app.vault();
-  const extFile = path.join(vault, EXT_PAGE);
-  fs.mkdirSync(path.dirname(extFile), { recursive: true });
-  fs.writeFileSync(extFile, EXT_SOURCE);
+  const pluginsDir = path.join(vault, 'Plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.copyFileSync(FIXTURE_WASM, path.join(pluginsDir, 'e2e_hooks.wasm'));
+  fs.writeFileSync(path.join(vault, EXT_PAGE), EXT_NOTE);
   fs.writeFileSync(path.join(vault, TARGET_NOTE), '# Łódź\n\n- Notatka docelowa ąćęłńóśźż\n');
 
   await app.control.call('navigate', { route: 'extensions' });
@@ -123,7 +102,7 @@ test('extension timer banner counts down across views, stops cleanly, completes 
 
   // 3. `brulion.notify` genuinely delivers, records in notification center, and on headless
   // Linux (no OS notification daemon) displays a foreground toast with Polish diacritics.
-  await app.control.call('command', { id: `ext.${EXT_ID}.notify-page` });
+  await app.control.call('command', { id: `ext.${EXT_ID}.send-notify` });
   await until(
     async () => (await app.read(NOTIFY_LOG)).includes('- ok=true why=nil'),
     'notify ok=true written to Notify-log.md',

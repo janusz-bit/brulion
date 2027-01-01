@@ -522,8 +522,8 @@ describe('M11: WASM Sandbox Extension Live View rendering and actions', () => {
       expect(within(livePanel).getByRole('button', { name: 'Asystent' })).toBeInTheDocument();
     });
 
-    // Luau Console target selector omits disabled extensions.
-    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola Luau' }));
+    // Plugin Console target selector omits disabled extensions.
+    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola wtyczek' }));
     const consolePanel = await within(view).findByTestId('luau-console-panel');
     const selectOptions = Array.from(
       consolePanel.querySelectorAll<HTMLOptionElement>('select option'),

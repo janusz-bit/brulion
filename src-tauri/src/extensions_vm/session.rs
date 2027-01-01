@@ -14,9 +14,7 @@ use brulion_extensions::appapi::{
 };
 use brulion_extensions::notebookhost::{NotebookHost, Options as HostOptions, SeenPages};
 use brulion_extensions::reactions::{Reactions, Step};
-use brulion_extensions::{
-    Engine, Extension, Host, TimerSpec, Variant, VariantExt, VariantMap, vtext,
-};
+use brulion_extensions::{Extension, Host, TimerSpec, Variant, VariantExt, VariantMap, vtext};
 use brulion_index::resolve::NameTable;
 use brulion_index::{SharedPath, VaultIndex};
 use brulion_notebook::dialect_config;
@@ -46,11 +44,11 @@ use super::dto::{
     ExtConsoleHistoryDto, ExtConsoleLineDto, ExtTimerDto, ExtViewResultDto, LiveExtensionInfoDto,
     LiveExtensionSnapshot,
 };
-use super::policy::{index_vault_files, module_gate, source_fingerprint};
+use super::policy::{index_vault_files, module_gate};
 use super::{
-    CONSOLE_EXT_ID, DEFAULT_VM_LIMITS, EnabledMap, MAX_CONSOLE_RING, MAX_REACTION_ASKS,
-    MAX_REACTION_GROWTH, MAX_REACTION_WRITES, NOTIFY_SEQ, REACTION_WRITES_TIME, STOPPED_KEY,
-    ViewParamsCache, is_builtin_id,
+    CONSOLE_EXT_ID, EnabledMap, MAX_CONSOLE_RING, MAX_REACTION_ASKS, MAX_REACTION_GROWTH,
+    MAX_REACTION_WRITES, NOTIFY_SEQ, REACTION_WRITES_TIME, STOPPED_KEY, ViewParamsCache,
+    is_builtin_id,
 };
 
 // ---------------------------------------------------------------------------
@@ -111,20 +109,8 @@ impl LoadedExtensionMeta {
     }
 }
 
-/// What tells one version of live code from another: its source and what it may do.
-pub(super) fn live_key(source: &str, permissions: &[String]) -> String {
-    let mut permissions: Vec<&str> = permissions.iter().map(String::as_str).collect();
-    permissions.sort_unstable();
-    format!(
-        "live:{}:{}",
-        source_fingerprint(source),
-        permissions.join(",")
-    )
-}
-
 /// Code ready to be loaded into one of the two engines.
 pub(super) enum ExtCode {
-    Luau(Box<Extension>),
     /// Verified WASM binary (embedded or companion bytes already checked against device approval).
     Wasm(Box<WasmPlugin>),
     /// A built-in as shipped: its compiled WASM plugin when this build has one, else its Luau.
@@ -409,7 +395,6 @@ pub(super) struct VmSession {
     pub(super) locale: String,
     pub(super) vault: Rc<RefCell<Vault>>,
     pub(super) index: Rc<RefCell<VaultIndex>>,
-    pub(super) engine: Engine,
     pub(super) wasm_engine: WasmEngine,
     pub(super) capture: Rc<RefCell<CallCapture>>,
     pub(super) console_log: Arc<Mutex<ConsoleLogBuffer>>,
@@ -857,10 +842,10 @@ impl VmSession {
                                     .map(|s| s.key)
                                     .chain(notebook_settings().iter().map(|s| s.key));
                                 match nearest_name(&key, candidates) {
-                                    Some(near) => Err(format!(
+                                    Some(near) if near != key => Err(format!(
                                         "unknown setting “{key}” (did you mean “{near}”?)"
                                     )),
-                                    None => Err(format!("unknown setting “{key}”")),
+                                    _ => Err(format!("unknown setting “{key}”")),
                                 }
                             }
                         }
@@ -901,10 +886,10 @@ impl VmSession {
                                     .map(|s| s.key)
                                     .chain(notebook_settings().iter().map(|s| s.key));
                                 match nearest_name(&key, candidates) {
-                                    Some(near) => Err(format!(
+                                    Some(near) if near != key => Err(format!(
                                         "unknown setting “{key}” (did you mean “{near}”?)"
                                     )),
-                                    None => Err(format!("unknown setting “{key}”")),
+                                    _ => Err(format!("unknown setting “{key}”")),
                                 }
                             }
                         }
@@ -1063,8 +1048,6 @@ impl VmSession {
 
         let seen = Rc::clone(&host_raw.seen);
         let host: Rc<RefCell<dyn Host>> = Rc::new(RefCell::new(host_raw));
-        let engine = Engine::new();
-        engine.start(Rc::clone(&host), DEFAULT_VM_LIMITS)?;
         let wasm_engine = WasmEngine::new();
         wasm_engine.start(host, WasmLimits::default())?;
 
@@ -1074,7 +1057,6 @@ impl VmSession {
             locale: lang,
             vault,
             index,
-            engine,
             wasm_engine,
             capture,
             console_log,
@@ -1106,11 +1088,6 @@ impl VmSession {
             feed,
             host_bridge: Arc::clone(&host_bridge),
         };
-        // Hidden sandboxed environment for the Interactive Luau Console.
-        let console_ext = Extension::new(CONSOLE_EXT_ID, "")
-            .permissions(["write", "app"])
-            .named("console");
-        let _ = session.engine.load(&console_ext);
         session.refresh_extensions(true);
         session.sync_live_registry();
         session.settle(1);

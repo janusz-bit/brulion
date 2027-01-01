@@ -20,10 +20,7 @@ use crate::ext_registry::{
     builtin_extension_title, canonical_extension_id, is_extension_enabled_for_vault,
     set_extension_enabled_state,
 };
-use crate::extensions_m9b::{
-    ExtensionApproval, SavedSource, approvals_can_be_written, record_device_approval,
-    verify_extension_approval,
-};
+use crate::extensions_m9b::{ExtensionApproval, verify_extension_approval};
 use crate::gym::log_gym_set;
 use crate::methods::rpc_method;
 use crate::protocol::{
@@ -32,8 +29,8 @@ use crate::protocol::{
     ShellEvent, ToastTone, UiLanguage, VaultChangeReason,
 };
 use crate::settings_parity_m7::{
-    builtin_override_rel_path, get_extension_source, list_customized_builtins,
-    restore_builtin_extension, save_extension_source,
+    get_extension_source, list_customized_builtins, restore_builtin_extension,
+    save_extension_source,
 };
 use crate::store_file::with_newest;
 use crate::views::{build_extensions_list, builtin_commands};
@@ -995,37 +992,10 @@ impl AppShell {
                     parse_params::<rpc_method::ExtensionsSaveSource>(method, params)?;
                 let fs = Arc::clone(&self.fs);
                 let lang = self.settings.language;
-                // Saved here is approved here: not saved when that cannot be written down.
-                if let Some(open) = &self.open
-                    && builtin_override_rel_path(p.id.trim()).is_some()
-                {
-                    approvals_can_be_written(fs.as_ref(), open.vault.root_path(), lang)?;
-                }
                 let res = {
                     let vault = self.open.as_mut().map(|o| &mut o.vault);
                     save_extension_source(fs.as_ref(), vault, &p, lang)?
                 };
-                if res.built_in
-                    && let Some(rel) = res.file_path.as_deref()
-                    && let Some(root) = self.open.as_ref().map(|o| o.vault.root_path().to_owned())
-                {
-                    let now_ms = self.clock.now_utc_ms();
-                    let index = self.open.as_ref().map(|o| &o.index);
-                    with_newest(|| {
-                        record_device_approval(
-                            fs.as_ref(),
-                            &root,
-                            SavedSource {
-                                rel_path: rel,
-                                id: &res.id,
-                                source: &res.source,
-                            },
-                            index,
-                            now_ms,
-                            lang,
-                        )
-                    })?;
-                }
                 if let Some(open) = self.open.as_mut() {
                     open.sync_events();
                 }

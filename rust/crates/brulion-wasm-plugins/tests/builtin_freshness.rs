@@ -116,7 +116,7 @@ fn builtin_wasm_blobs_match_source_sha256_manifest() {
         "{MANIFEST_REL_PATH} does not match canonical output; regenerate with `./scripts/build-wasm-plugins.sh`"
     );
 
-    // Sanity check that key inputs and all 5 .wasm outputs are covered.
+    // Sanity check that key inputs and all 7 .wasm outputs are covered.
     assert!(actual.contains_key("plugins/Cargo.toml"));
     assert!(actual.contains_key("plugins/Cargo.lock"));
     assert!(actual.contains_key("plugins/rust-toolchain.toml"));
@@ -126,6 +126,8 @@ fn builtin_wasm_blobs_match_source_sha256_manifest() {
     assert!(actual.contains_key("plugins/asystent/src/lib.rs"));
     assert!(actual.contains_key("plugins/brulion-plugin-sdk/src/lib.rs"));
     assert!(actual.contains_key("plugins/example-hello/src/lib.rs"));
+    assert!(actual.contains_key("plugins/e2e-smoke/src/lib.rs"));
+    assert!(actual.contains_key("plugins/e2e-hooks/src/lib.rs"));
     for &wasm_rel in BUILTIN_WASM_OUTPUTS {
         assert!(
             actual.contains_key(wasm_rel),

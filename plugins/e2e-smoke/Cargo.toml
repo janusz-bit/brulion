@@ -1,0 +1,16 @@
+[package]
+name = "e2e-smoke"
+description = "ABI v2 end-to-end test WASM plugin exercising Brulion host APIs, UI slots, input rules, tag styles, view replacements, theme, and suspend/resume dialogs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+brulion-plugin-sdk.workspace = true
+
+[lints]
+workspace = true

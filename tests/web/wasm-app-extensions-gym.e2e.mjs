@@ -120,8 +120,8 @@ test('disabling extensions removes them from every navigation menu, blocks RPCs,
   await expect(livePanel.getByRole('button', { name: 'Fiszki', exact: true })).toHaveCount(0);
   await expect(livePanel.getByRole('button', { name: /Asystent/ })).toBeVisible();
 
-  // Luau Console omits disabled extensions from target selector.
-  const consoleTab = extView.getByRole('tab', { name: 'Konsola Luau', exact: true });
+  // Plugin console omits disabled plugins from target selector.
+  const consoleTab = extView.getByRole('tab', { name: 'Konsola wtyczek', exact: true });
   await scrollCenter(consoleTab);
   await consoleTab.click();
   const consoleSelectValues = await extView

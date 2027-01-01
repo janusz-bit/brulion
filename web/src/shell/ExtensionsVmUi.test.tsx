@@ -96,7 +96,7 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
     expect(within(view).getByTestId('ext-runtime-badge')).toHaveAttribute('data-runtime', 'wasm');
     expect(within(view).getByText('Siłownia')).toBeInTheDocument();
 
-    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola Luau' }));
+    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola wtyczek' }));
     const editor = await within(view).findByTestId('luau-console-editor');
     expect(editor).not.toBeDisabled();
   });
@@ -469,8 +469,8 @@ describe('Wave 10: Live Luau Extensions VM, Gym Log, ViewRenderer & Console UI',
       );
     });
 
-    // Switch to Luau Console tab and evaluate a snippet via Ctrl+Enter
-    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola Luau' }));
+    // Switch to Plugin Console tab and evaluate a snippet via Ctrl+Enter
+    fireEvent.click(within(view).getByRole('tab', { name: 'Konsola wtyczek' }));
     const consolePanel = await within(view).findByTestId('luau-console-panel');
     const editor = within(consolePanel).getByTestId('luau-console-editor');
     fireEvent.change(editor, { target: { value: 'print(brulion.today())\nreturn #brulion.pages()' } });

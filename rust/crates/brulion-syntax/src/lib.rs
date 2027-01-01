@@ -1,11 +1,10 @@
-//! Syntax colours for code in notes — the port of the C++ core module `syntax`
-//! (`src/core/syntax`). It holds the Luau lexer ([`luau`]).
+//! Syntax colours for code in notes — pure-Rust Blood lexer ([`blood`]).
 
 #![forbid(unsafe_code)]
 
-pub mod luau;
+pub mod blood;
 
-pub use luau::{
-    LuauSpan, LuauState, LuauStateKind, LuauToken, MAX_PACKED_LEVEL, is_luau_language, lex_luau,
-    lex_luau_line, luau_token_name,
+pub use blood::{
+    BloodSpan, BloodState, BloodStateKind, BloodToken, MAX_COMMENT_DEPTH, blood_token_name,
+    is_blood_language, lex_blood, lex_blood_line,
 };

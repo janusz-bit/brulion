@@ -1,43 +1,36 @@
 // SPDX-License-Identifier: MIT
 //
-// The two examples of docs/EXTENSIONS.md "Hooks" in the real desktop app, word for word: a page
-// that keeps an index of the pages tagged #project in step, and one that writes a line into the
-// day's journal for each task done. Also a sync's worth of files at once, and that nothing runs
+// Hook examples in the real desktop app using the ABI v2 WASM fixture (`e2e_hooks.wasm`): keeps
+// an index of the pages tagged #project in step, and writes a line into the day's journal for each
+// task done on this device. Also checks a sync's worth of 500 notes at once, and that nothing runs
 // while the app is locked.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { sleep, until, useApp } from './lib/app.mjs';
 import { X11Client } from './lib/x11.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
-const REFERENCE = fileURLToPath(new URL('../../docs/EXTENSIONS.md', import.meta.url));
+const FIXTURE_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm',
+);
 const INDEX = 'Project index.md';
 
 const PIN = ['4', '8', '2', '9'];
 /** A locked app takes no key from the remote control: the lock screen gets the display's. */
 const noKeys = process.platform !== 'linux' && 'the PIN is typed on the X11 display';
 
-/** The example of the reference's "Hooks" that begins with `comment`. */
-function example(comment) {
-  const text = fs.readFileSync(REFERENCE, 'utf8');
-  const hooks = text.slice(text.indexOf('\n## Hooks\n'), text.indexOf('\n## Questions\n'));
-  const blocks = [...hooks.matchAll(/```luau\n([\s\S]*?)```/g)].map((match) => match[1]);
-  const found = blocks.filter((code) => code.startsWith(comment));
-  assert.equal(found.length, 1, `one example begins with "${comment}"`);
-  return found[0];
-}
-
-async function approve(app, name, code) {
-  const id = `page:Rozszerzenia/${name}.md`;
-  const file = path.join(await app.vault(), 'Rozszerzenia', `${name}.md`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+async function approve(app, name) {
+  const id = `wasm:Plugins/${name}.md`;
+  const pluginsDir = path.join(await app.vault(), 'Plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.copyFileSync(FIXTURE_WASM, path.join(pluginsDir, 'e2e_hooks.wasm'));
   fs.writeFileSync(
-    file,
-    `---\ntags: [extension]\npermissions: [write]\n---\n\n\`\`\`luau\n${code}\`\`\`\n`,
+    path.join(pluginsDir, `${name}.md`),
+    '---\ntags: [plugin, wasm]\nwasm: e2e_hooks.wasm\npermissions: [write]\n---\n\nHook example (WASM ABI v2).\n',
   );
   await app.control.call('navigate', { route: 'extensions' });
   await app.waitFor({ objectName: `ext-approve-btn-${id}` }, 30_000);
@@ -63,14 +56,13 @@ async function indexIs(app, lines, what) {
 
 test('the index page follows what other programs write and what is ticked in the app', async () => {
   const app = await session.app();
-  await approve(app, 'Indeks', example('-- Keeps the page "Project index"'));
-  await approve(app, 'Dziennik', example('-- Every task done on this device'));
+  await approve(app, 'Indeks');
   await app.click({ objectName: 'extensions-restricted-mode-toggle' });
   await app.waitFor({ objectName: 'extensions-restricted-hint', gone: true });
 
   await app.writeNote('Łódka.md', '---\ntags: [project]\n---\n\n- [ ] Zażółcić żagiel\n- [ ] Kupić wiosło\n');
   await indexIs(app, ['- [[Łódka]] — open tasks: 2'], 'the index has the page');
-  // The text of the reference: the page as a whole is the extension's.
+  // The text of the reference: the page as a whole is the plugin's.
   assert.equal(
     await app.read(INDEX),
     'Written by the extension; changes here are replaced.\n\n- [[Łódka]] — open tasks: 2\n',
@@ -90,7 +82,7 @@ test('the index page follows what other programs write and what is ticked in the
 
   const line = '- Done: Zażółcić żagiel ([[Łódka]])';
   await until(async () => (await app.read(journal)).includes(line), 'the journal has its line');
-  // The day was made by that line: its own extension hears nothing of it.
+  // The day was made by that line: its own plugin hears nothing of it.
   await sleep(2_500);
   assert.ok(!(await app.read(journal)).includes('Three things for today'));
   await app.assertNoJsErrors();

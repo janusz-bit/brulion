@@ -34,6 +34,8 @@ outputs=(
   "$crate/builtin/fiszki.wasm"
   "$crate/builtin/nawyki.wasm"
   "$crate/builtin/silownia.wasm"
+  "$crate/tests/fixtures/e2e_hooks.wasm"
+  "$crate/tests/fixtures/e2e_smoke.wasm"
   "$crate/tests/fixtures/example_hello.wasm"
   "$crate/builtin/SOURCE_SHA256"
 )

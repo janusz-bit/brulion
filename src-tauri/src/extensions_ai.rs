@@ -261,7 +261,7 @@ mod tests {
     use serde_json::{Value, json};
     use tauri::test::MockRuntime;
 
-    use crate::extensions_vm::tests::approve;
+    use crate::extensions_vm::tests::{approve, wasm_fixture_bytes, wasm_note};
     use crate::extensions_vm::{
         ExtCommandResultDto, LiveExtensionSnapshot, ext_vm_answer_question, ext_vm_dispatch_action,
         ext_vm_eval_console, ext_vm_eval_macro, ext_vm_list, ext_vm_render_view,
@@ -403,28 +403,35 @@ mod tests {
         }
     }
 
-    /// The app with a notebook whose extensions are approved and switched on.
+    /// The app with a notebook whose ABI v2 WASM extensions are approved and switched on.
     struct Stage {
         app: tauri::App<MockRuntime>,
         root: PathBuf,
         dir: tempfile::TempDir,
     }
 
+    fn ext_id(name: &str) -> String {
+        format!("wasm:Plugins/{name}.md")
+    }
+
+    fn split_perms(permissions: &str) -> Vec<&str> {
+        permissions
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
     impl Stage {
-        fn new(extensions: &[(&str, &str, &str)], server: Option<&ModelServer>) -> Self {
+        /// Each tuple is `(name, permissions_csv, wasm_fixture, ai_mode)`.
+        fn new(extensions: &[(&str, &str, &str, &str)], server: Option<&ModelServer>) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("Notatnik");
-            fs::create_dir_all(&root).unwrap();
-            for (name, permissions, code) in extensions {
-                let rel = format!("{name}.md");
-                fs::write(
-                    root.join(&rel),
-                    format!(
-                        "---\ntags: [extension]\npermissions: [{permissions}]\n---\n\n\
-                         ```luau\n{code}\n```\n"
-                    ),
-                )
-                .unwrap();
+            fs::create_dir_all(root.join("Plugins")).unwrap();
+            for (name, permissions, fixture, _ai_mode) in extensions {
+                let rel = format!("Plugins/{name}.md");
+                let perms = split_perms(permissions);
+                fs::write(root.join(&rel), wasm_note(fixture, name, &perms, "")).unwrap();
                 approve(&root, &rel);
             }
             let app = tauri::test::mock_app();
@@ -436,7 +443,38 @@ mod tests {
             app.manage(crate::local_ai::LocalLlamaRuntime::default());
             let stage = Self { app, root, dir };
             stage.rpc("vault.open", json!({ "path": stage.root }));
-            for (name, _, _) in extensions {
+            let device_state_dir = {
+                let backend = stage.app.state::<Mutex<AppBackend>>();
+                let backend = backend.lock().unwrap();
+                backend
+                    .device_state_dir()
+                    .expect("device state dir")
+                    .to_owned()
+            };
+            let store_path = std::path::Path::new(&device_state_dir).join("store.json");
+            let mut store_obj = fs::read(&store_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Map<String, Value>>(&b).ok())
+                .unwrap_or_default();
+            for (name, _, _, ai_mode) in extensions {
+                if !ai_mode.is_empty() {
+                    store_obj.insert(
+                        format!("extensions/settings/{}", ext_id(name)),
+                        json!({ "ai_mode": ai_mode }),
+                    );
+                }
+            }
+            if !store_obj.is_empty() {
+                if let Some(parent) = store_path.parent() {
+                    fs::create_dir_all(parent).unwrap();
+                }
+                fs::write(
+                    &store_path,
+                    serde_json::to_vec_pretty(&Value::Object(store_obj)).unwrap(),
+                )
+                .unwrap();
+            }
+            for (name, _, _, _) in extensions {
                 stage.switch(name, true);
             }
             if let Some(server) = server {
@@ -468,18 +506,18 @@ mod tests {
         fn switch(&self, name: &str, on: bool) {
             self.rpc(
                 "extensions.toggle",
-                json!({ "id": format!("page:{name}.md"), "enabled": on }),
+                json!({ "id": ext_id(name), "enabled": on }),
             );
         }
 
-        /// Starts `command` of the extension page `name`; its result by joining the thread.
+        /// Starts `command` of the extension note `name`; its result by joining the thread.
         fn start(
             &self,
             name: &str,
             command: &str,
             time: Duration,
         ) -> thread::JoinHandle<ExtCommandResultDto> {
-            let asking = self.start_by_id(&format!("page:{name}.md"), command, time);
+            let asking = self.start_by_id(&ext_id(name), command, time);
             thread::spawn(move || asking.join().unwrap().unwrap())
         }
 
@@ -517,24 +555,13 @@ mod tests {
         }
     }
 
-    /// Asks the model about the page on screen, writes the answer down and gives it back.
-    const ASKS: &str = r#"brulion.command("pytaj", function(ctx)
-    local text, reply = brulion.ai({ system = "Odpowiadaj po polsku", prompt = "Streść: " .. ctx.page })
-    brulion.write("Odpowiedź", text .. "\n")
-    return text .. "|" .. reply.model .. "|" .. tostring(reply.outputTokens)
-end)"#;
-
     #[test]
     fn an_answer_comes_back_and_the_vm_serves_others_while_the_model_writes() {
         let server = ModelServer::start(Reply::Later(completion("Zażółć gęślą jaźń")));
         let stage = Stage::new(
             &[
-                ("Pytacz", "ai, write", ASKS),
-                (
-                    "Inne",
-                    "",
-                    "brulion.command('licz', function() return 'policzone' end)",
-                ),
+                ("Pytacz", "write, app, ai", "e2e_hooks.wasm", ""),
+                ("Inne", "write, app, ai", "e2e_hooks.wasm", ""),
             ],
             Some(&server),
         );
@@ -572,12 +599,11 @@ end)"#;
     #[test]
     fn without_the_permission_or_a_provider_nothing_is_asked() {
         let server = ModelServer::start(Reply::With(200, completion("nie powinno")));
-        let caught = r#"brulion.command("pytaj", function()
-    local ok, why = pcall(brulion.ai, "Cześć")
-    return tostring(ok) .. ": " .. tostring(why)
-end)"#;
         let stage = Stage::new(
-            &[("Bez zgody", "write", ASKS), ("Łapie", "ai", caught)],
+            &[
+                ("Bez zgody", "write", "e2e_hooks.wasm", ""),
+                ("Łapie", "write, app, ai", "e2e_hooks.wasm", ""),
+            ],
             Some(&server),
         );
         let refused = stage.run("Bez zgody", "pytaj");
@@ -586,20 +612,21 @@ end)"#;
             refused
                 .error
                 .as_deref()
-                .is_some_and(|e| e.contains("permission denied: ai")),
+                .is_some_and(|e| e.contains("permission denied: ai")
+                    || e.contains("unapproved permission `ai`")),
             "{:?}",
             refused.error
         );
         assert_eq!(server.asked(), 0);
 
-        // No provider: a clean error at the script's line, which `pcall` catches.
+        // No provider: a clean error returned to the plugin.
         stage
             .app
             .state::<Mutex<AppBackend>>()
             .lock()
             .unwrap()
             .set_ai_config_persisted(PersistedAiConfig::default());
-        let told = stage.run("Łapie", "pytaj");
+        let told = stage.run("Łapie", "pytaj-caught");
         assert!(told.ok, "{:?}", told.error);
         assert!(told.output.starts_with("false: "), "{}", told.output);
         assert!(
@@ -615,7 +642,10 @@ end)"#;
     fn a_servers_error_is_told_without_the_key_it_repeats() {
         let body = json!({ "error": { "message": format!("Zły klucz {KEY}, zażółć") } });
         let server = ModelServer::start(Reply::With(401, body.to_string()));
-        let stage = Stage::new(&[("Pytacz", "ai, write", ASKS)], Some(&server));
+        let stage = Stage::new(
+            &[("Pytacz", "write, app, ai", "e2e_hooks.wasm", "")],
+            Some(&server),
+        );
         let failed = stage.run("Pytacz", "pytaj");
         let why = failed.error.expect("an error");
         assert!(!failed.ok && why.contains("HTTP 401"), "{why}");
@@ -652,7 +682,10 @@ end)"#;
     #[test]
     fn a_model_that_never_answers_ends_with_the_time_limit() {
         let server = ModelServer::start(Reply::Never);
-        let stage = Stage::new(&[("Pytacz", "ai, write", ASKS)], Some(&server));
+        let stage = Stage::new(
+            &[("Pytacz", "write, app, ai", "e2e_hooks.wasm", "")],
+            Some(&server),
+        );
         let started = Instant::now();
         let failed = stage
             .start("Pytacz", "pytaj", Duration::from_millis(600))
@@ -685,7 +718,10 @@ end)"#;
 
         // Switched off: the VM is not asked anything, the request ends all the same.
         let server = ModelServer::start(Reply::Later(completion("za późno")));
-        let stage = Stage::new(&[("Pytacz", "ai, write", ASKS)], Some(&server));
+        let stage = Stage::new(
+            &[("Pytacz", "write, app, ai", "e2e_hooks.wasm", "")],
+            Some(&server),
+        );
         let asking = stage.start("Pytacz", "pytaj", LONG);
         wait_until("the server is asked", || server.asked() == 1);
         let withdrawn = Instant::now();
@@ -711,9 +747,9 @@ end)"#;
         server.released.store(false, Ordering::SeqCst);
         let asking = stage.start("Pytacz", "pytaj", LONG);
         wait_until("the server is asked", || server.asked() == 3);
-        let page = stage.root.join("Pytacz.md");
+        let page = stage.root.join("Plugins/Pytacz.md");
         let code = fs::read_to_string(&page).unwrap();
-        fs::write(&page, code.replace("Streść", "Zmienione")).unwrap();
+        fs::write(&page, format!("{code}\nZmienione\n")).unwrap();
         server.release();
         ended(&asking.join().unwrap());
         assert!(!notes_of(&stage));
@@ -735,15 +771,15 @@ end)"#;
     #[test]
     fn a_locked_app_ends_the_request_and_runs_nothing_until_it_is_unlocked() {
         let server = ModelServer::start(Reply::Later(completion("Zażółć")));
-        let code = format!(
-            "{ASKS}\nbrulion.view('main', function() return {{ brulion.ui.heading('Tajne') }} end, \
-             {{ nic = function() end }})\nbrulion.macro('m', function() return 'tajne' end)"
+        let stage = Stage::new(
+            &[("Pytacz", "write, app, ai", "e2e_hooks.wasm", "locked")],
+            Some(&server),
         );
-        let stage = Stage::new(&[("Pytacz", "ai, write", code.as_str())], Some(&server));
         let app = stage.app.handle();
         // Loaded for this run: it has no switch and no approval that a lock could hide.
         let notebook =
             VmNotebook::of_backend(&app.state::<Mutex<AppBackend>>().lock().unwrap()).unwrap();
+        let wasm_b64 = brulion_crypto::encode_base64(&wasm_fixture_bytes("e2e_hooks.wasm"));
         let loaded = app
             .state::<ExtensionsVmRuntime>()
             .load_live_blocking(
@@ -752,21 +788,38 @@ end)"#;
                 LiveExtensionSnapshot {
                     id: "na-zywo".to_owned(),
                     title: "Na żywo".to_owned(),
-                    source: code.clone(),
-                    permissions: vec!["ai".to_owned(), "write".to_owned()],
+                    source: String::new(),
+                    permissions: vec!["ai".to_owned(), "write".to_owned(), "app".to_owned()],
                     who: "test".to_owned(),
-                    wasm_base64: None,
+                    wasm_base64: Some(wasm_b64),
                 },
             )
             .unwrap();
         assert!(loaded.result.ok, "{:?}", loaded.result.error);
+        {
+            let store_path = std::path::Path::new(&notebook.device_state).join("store.json");
+            let mut store_obj = fs::read(&store_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Map<String, Value>>(&b).ok())
+                .unwrap_or_default();
+            store_obj.insert(
+                "extensions/settings/na-zywo".to_owned(),
+                json!({ "ai_mode": "locked" }),
+            );
+            fs::write(
+                &store_path,
+                serde_json::to_vec_pretty(&Value::Object(store_obj)).unwrap(),
+            )
+            .unwrap();
+        }
         stage.rpc("lock.configure", json!({ "newPassphrase": "4829" }));
         let note = stage.root.join("Odpowiedź.md");
         let refused = |what: &str, res: Result<String, String>| {
             let why = res.expect_err(what);
             assert!(why.starts_with("locked: "), "{what}: {why}");
         };
-        let ids = ["page:Pytacz.md", "na-zywo"];
+        let page_id = ext_id("Pytacz");
+        let ids = [page_id.as_str(), "na-zywo"];
 
         for (n, id) in ids.into_iter().enumerate() {
             // Locked while the server holds the answer.
@@ -795,7 +848,7 @@ end)"#;
                 block_on(ext_vm_render_view(
                     app.clone(),
                     s(id),
-                    None,
+                    Some(s("main")),
                     None,
                     None,
                     None,
@@ -807,7 +860,7 @@ end)"#;
                 block_on(ext_vm_dispatch_action(
                     app.clone(),
                     s(id),
-                    None,
+                    Some(s("main")),
                     s("nic"),
                     None,
                     None,
@@ -872,7 +925,7 @@ end)"#;
             let view = tauri::async_runtime::block_on(ext_vm_render_view(
                 app.clone(),
                 id.to_owned(),
-                None,
+                Some("main".to_owned()),
                 None,
                 None,
                 None,
@@ -884,10 +937,6 @@ end)"#;
 
     #[test]
     fn neither_the_providers_address_nor_a_models_path_reaches_a_script() {
-        let caught = r#"brulion.command("pytaj", function()
-    local ok, why = pcall(brulion.ai, "Cześć")
-    return tostring(ok) .. ": " .. tostring(why)
-end)"#;
         // A server (or a proxy before it) that repeats the address it was asked at.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -897,7 +946,7 @@ end)"#;
             "zażółć: {base}/chat/completions, http://127.0.0.1:{port}/v1, zofia.k / sekret77"
         ) } });
         let server = ModelServer::start_at(port, Reply::With(502, body.to_string()));
-        let stage = Stage::new(&[("Łapie", "ai", caught)], None);
+        let stage = Stage::new(&[("Łapie", "write, app, ai", "e2e_hooks.wasm", "")], None);
         let config = PersistedAiConfig {
             provider: AiProviderKind::Openai,
             base_url: format!("{base}/"),
@@ -905,7 +954,7 @@ end)"#;
             ..PersistedAiConfig::default()
         };
         stage.set_ai(config.clone());
-        let told = stage.run("Łapie", "pytaj").output;
+        let told = stage.run("Łapie", "pytaj-caught").output;
         assert_eq!(server.asked(), 1);
         assert!(
             told.contains("HTTP 502") && told.contains("zażółć: •••"),
@@ -929,7 +978,7 @@ end)"#;
             },
         ] {
             stage.set_ai(unusable);
-            let told = stage.run("Łapie", "pytaj").output;
+            let told = stage.run("Łapie", "pytaj-caught").output;
             assert!(
                 told.ends_with("brulion.ai: the AI provider cannot be used (Settings → AI)"),
                 "{told}"
@@ -941,23 +990,15 @@ end)"#;
     #[test]
     fn an_action_goes_through_a_question_and_the_model_and_draws_its_view() {
         let server = ModelServer::start(Reply::With(200, completion("żółw")));
-        let code = r#"local last = "nic"
-brulion.view("main", function() return { brulion.ui.heading("Jest: " .. last) } end, {
-    zwierz = function()
-        last = brulion.ai("Jakie zwierzę?")
-        return { message = "Gotowe: " .. last, tone = "success" }
-    end,
-})
-brulion.command("dwa", function()
-    local kto = brulion.ask("Kto?")
-    return kto .. ": " .. brulion.ai("Co lubi " .. kto .. "?") .. " " .. brulion.ai("Na pewno?")
-end)"#;
-        let stage = Stage::new(&[("Widok", "ai", code)], Some(&server));
-        let id = "page:Widok.md".to_owned();
+        let stage = Stage::new(
+            &[("Widok", "write, app, ai", "e2e_hooks.wasm", "widok")],
+            Some(&server),
+        );
+        let id = ext_id("Widok");
         let act = tauri::async_runtime::block_on(ext_vm_dispatch_action(
             stage.app.handle().clone(),
             id.clone(),
-            None,
+            Some("main".to_owned()),
             "zwierz".to_owned(),
             None,
             None,
@@ -984,26 +1025,10 @@ end)"#;
     #[test]
     fn a_script_that_asks_for_ever_is_ended() {
         let server = ModelServer::start(Reply::With(200, completion("ok")));
-        let code = r#"brulion.command("w kółko", function()
-    while true do pcall(brulion.ai, "jeszcze raz") end
-end)
-brulion.command("bez pytania", function()
-    while true do pcall(brulion.ai, {}) end
-end)
-brulion.command("z przerwami", function()
-    while true do
-        for _ = 1, 40 do pcall(brulion.ai, {}) end
-        brulion.ask("Dalej?")
-    end
-end)
-brulion.command("model", function()
-    local m = brulion.aiModel()
-    return m.provider .. " " .. m.model
-end)
-brulion.command("za długie", function()
-    return brulion.ai(string.rep("ż", 200001))
-end)"#;
-        let stage = Stage::new(&[("Pętla", "ai", code)], Some(&server));
+        let stage = Stage::new(
+            &[("Pętla", "write, app, ai", "e2e_hooks.wasm", "")],
+            Some(&server),
+        );
         // A question to the user in between starts no new count.
         let asked = stage.run("Pętla", "z przerwami").question.expect("asks");
         let ended = tauri::async_runtime::block_on(ext_vm_answer_question(
@@ -1069,10 +1094,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Dziennikarz",
-                "write",
-                "brulion.on('save', function(e)\n\
-                     brulion.appendToPage('Zapisane', '- ' .. e.page)\n\
-                 end)",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                "save-zapisane",
             )],
             None,
         );
@@ -1104,10 +1128,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Dziennikarz",
-                "write",
-                "brulion.on('change', function(e)\n\
-                     brulion.appendToPage('Zmienione', '- ' .. table.concat(e.pages, ', '))\n\
-                 end)",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                "change-zmienione",
             )],
             None,
         );
@@ -1125,16 +1148,7 @@ end)"#;
     #[test]
     fn nobody_who_types_waits_for_a_reaction() {
         let stage = Stage::new(
-            &[(
-                "Powolny",
-                "write",
-                "brulion.on('save', function(e)\n\
-                     brulion.appendToPage('Początek', '- ' .. e.page)\n\
-                     local start = os.clock()\n\
-                     while os.clock() - start < 3 do end\n\
-                     brulion.appendToPage('Koniec', '- ' .. e.page)\n\
-                 end)",
-            )],
+            &[("Powolny", "write, app, ai", "e2e_hooks.wasm", "save-slow")],
             None,
         );
         with_reactions(&stage, &["Żółw"], false);
@@ -1164,19 +1178,11 @@ end)"#;
             &[
                 (
                     "Streszcza",
-                    "ai, write",
-                    "brulion.on('save', function(e)\n\
-                         local text = brulion.ai('Streść: ' .. e.page)\n\
-                         brulion.appendToPage('Streszczenia', '- ' .. e.page .. ': ' .. text)\n\
-                     end)",
+                    "write, app, ai",
+                    "e2e_hooks.wasm",
+                    "save-streszcza",
                 ),
-                (
-                    "Inne",
-                    "write",
-                    "brulion.on('save', function(e)\n\
-                         brulion.appendToPage('Zapisane', '- ' .. e.page)\n\
-                     end)",
-                ),
+                ("Inne", "write, app, ai", "e2e_hooks.wasm", "save-zapisane"),
             ],
             Some(&server),
         );
@@ -1199,32 +1205,11 @@ end)"#;
 
     #[test]
     fn a_tick_is_the_users_though_a_reaction_writes_the_page_before_it_is_told_of() {
-        let hears = "brulion.on('task', function(e)\n\
-                 brulion.appendToPage(HEARD, '- ' .. e.plain .. ': ' .. e.source .. e.by)\n\
-             end)";
-        let writer = format!(
-            "local HEARD = 'Słyszy pisarz'\n{hears}\n\
-             brulion.on('route', function(e)\n\
-                 if e.view == 'calendar' then\n\
-                     brulion.appendToPage('Lista', '- kalendarz')\n\
-                 elseif e.view == 'tasks' then\n\
-                     brulion.appendToPage('Lista', '- raz')\n\
-                     local start = os.clock()\n\
-                     while os.clock() - start < 2 do end\n\
-                     brulion.appendToPage('Lista', '- dwa')\n\
-                 end\n\
-             end)"
-        );
-        let other = format!(
-            "local HEARD = 'Słyszy inny'\n{hears}\n\
-             brulion.on('change', function(e)\n\
-                 if table.find(e.paths, 'Lista.md') and not brulion.read('Znane') then\n\
-                     brulion.write('Znane', '- Lista')\n\
-                 end\n\
-             end)"
-        );
         let stage = Stage::new(
-            &[("Pisarz", "write", &writer), ("Inny", "write", &other)],
+            &[
+                ("Pisarz", "write, app, ai", "e2e_hooks.wasm", "tick-pisarz"),
+                ("Inny", "write, app, ai", "e2e_hooks.wasm", "tick-inny"),
+            ],
             None,
         );
         let feed = with_reactions(&stage, &["Lista"], false);
@@ -1276,12 +1261,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Dopisuje",
-                "ai, write",
-                "brulion.on('save', function(e)\n\
-                     local text = brulion.read('Lista')\n\
-                     local answer = brulion.ai('Co dalej?')\n\
-                     brulion.write('Lista', text .. '- ' .. answer .. '\\n')\n\
-                 end)",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                "save-append-lista",
             )],
             Some(&server),
         );
@@ -1307,14 +1289,16 @@ end)"#;
     fn taken_away_while_the_model_answers(path: &str, gone: impl FnOnce(&Stage)) -> Stage {
         let name = path.rsplit('/').next().unwrap().trim_end_matches(".md");
         let server = ModelServer::start(Reply::Later(completion("Zażółć")));
-        let code = format!(
-            "brulion.on('route', function(e)\n\
-                 local text = brulion.read('{name}')\n\
-                 local answer = brulion.ai('Co dalej?')\n\
-                 brulion.write('{name}', text .. '- ' .. answer .. '\\n')\n\
-             end)"
+        let mode = format!("route-take:{name}");
+        let stage = Stage::new(
+            &[(
+                "Dopisuje",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                mode.as_str(),
+            )],
+            Some(&server),
         );
-        let stage = Stage::new(&[("Dopisuje", "ai, write", &code)], Some(&server));
         let file = stage.root.join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "- hasło do banku: żółw123\n").unwrap();
@@ -1370,27 +1354,28 @@ end)"#;
     fn the_text_of_a_page_that_is_gone_goes_into_no_other_page_by_any_of_its_names() {
         // (Read by `read`, then written by `last`: by path and title, an alias in other letters, a
         // block's text, and a line added by the name it was read by.)
-        let writes = "brulion.write(NAME, text .. '- ' .. a .. '\\n')";
-        let appends = "brulion.appendToPage(NAME, '- ' .. a)";
-        let blocks = "brulion.blocks({ page = 'Skrytka' })[1].text";
-        for (read, last, name) in [
-            ("brulion.read(e.path)", writes, "e.page"),
-            ("brulion.read(e.path)", appends, "e.page"),
-            ("brulion.read(e.page)", appends, "e.page"),
-            ("brulion.read('Dom/Sejf')", writes, "'Sejf.md'"),
-            ("brulion.read('Skrytka')", writes, "'skrytka'"),
-            ("brulion.read(e.path)", writes, "'Skrytka'"),
-            (blocks, writes, "'Skrytka'"),
-            (blocks, appends, "'Skrytka'"),
+        for (read_kind, write_kind, target) in [
+            ("path", "write", "e.page"),
+            ("path", "append", "e.page"),
+            ("page", "append", "e.page"),
+            ("dom", "write", "Sejf.md"),
+            ("skrytka", "write", "skrytka"),
+            ("path", "write", "Skrytka"),
+            ("blocks", "write", "Skrytka"),
+            ("blocks", "append", "Skrytka"),
         ] {
-            let case = format!("{read}, {last}, {name}");
+            let case = format!("{read_kind}, {write_kind}, {target}");
             let server = ModelServer::start(Reply::Later(completion("STRESZCZENIE")));
-            let code = format!(
-                "brulion.on('save', function(e)\n if e.path ~= 'Dom/Sejf.md' then return end\n\
-                 local text = {read}\n local a = brulion.ai('?')\n {}\n end)",
-                last.replace("NAME", name)
+            let mode = format!("sejf:{read_kind}:{write_kind}:{target}");
+            let stage = Stage::new(
+                &[(
+                    "Dopisuje",
+                    "write, app, ai",
+                    "e2e_hooks.wasm",
+                    mode.as_str(),
+                )],
+                Some(&server),
             );
-            let stage = Stage::new(&[("Dopisuje", "ai, write", &code)], Some(&server));
             for folder in ["Dom", "Praca"] {
                 fs::create_dir_all(stage.root.join(folder)).unwrap();
             }
@@ -1448,10 +1433,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Słuchacz",
-                "write",
-                "brulion.on('change', function(e)\n\
-                     for _, path in e.paths do brulion.appendToPage('Znane', '- ' .. path) end\n\
-                 end)",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                "change-znane",
             )],
             None,
         );
@@ -1539,8 +1523,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Kopista",
-                "write",
-                "brulion.on('route', function(e) brulion.write('Kopia', brulion.read('Lista')) end)",
+                "write, app, ai",
+                "e2e_smoke.wasm",
+                "route-copy-lista",
             )],
             None,
         );
@@ -1566,11 +1551,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Streszcza",
-                "ai, write",
-                "brulion.on('save', function(e)\n\
-                     brulion.appendToPage('Streszczenia', '- ' .. brulion.ai('Streść: ' .. e.page))\n\
-                 end)\n\
-                 brulion.command('pytaj', function() return brulion.ai('Żółw?') end)",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                "save-streszcza-short",
             )],
             Some(&server),
         );
@@ -1590,13 +1573,18 @@ end)"#;
         });
         assert!(!stage.root.join("Streszczenia.md").exists());
         // What the user starts is no reaction.
-        assert_eq!(stage.run("Streszcza", "pytaj").output, "Zażółć gęślą jaźń");
+        assert_eq!(
+            stage.run("Streszcza", "pytaj-simple").output,
+            "Zażółć gęślą jaźń"
+        );
     }
 
     #[test]
     fn a_question_of_a_window_loaded_again_is_asked_no_longer() {
-        let code = "brulion.command('spytaj', function() return brulion.ask('Imię żółwia?') end)";
-        let stage = Stage::new(&[("Pytalski", "", code)], None);
+        let stage = Stage::new(
+            &[("Pytalski", "write, app, ai", "e2e_hooks.wasm", "")],
+            None,
+        );
         stage.app.state::<ExtensionsVmRuntime>().questions_lost();
         let question = stage.run("Pytalski", "spytaj").question.expect("asks");
         stage.app.state::<ExtensionsVmRuntime>().questions_lost();
@@ -1621,11 +1609,9 @@ end)"#;
         let stage = Stage::new(
             &[(
                 "Streszcza",
-                "ai, write",
-                "brulion.on('save', function(e)\n\
-                     local text = brulion.ai('Streść: ' .. e.page)\n\
-                     brulion.appendToPage('Streszczenia', '- ' .. e.page .. ': ' .. text)\n\
-                 end)",
+                "write, app, ai",
+                "e2e_hooks.wasm",
+                "save-streszcza",
             )],
             Some(&server),
         );

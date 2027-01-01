@@ -205,7 +205,7 @@ class BrulionMobileQaParityTest {
             val badKind = ctrl.runHostEffect("", "{}")
             assertFalse(badKind.ok)
 
-            // 2. Luau eval with arithmetic + Polish UTF-8 string
+            // 2. Retired Luau eval returns honest luau_removed when unlocked
             val luauRep = ctrl.runHostEffect(
                 "host_sandbox_vm_required",
                 JSONObject()
@@ -214,20 +214,15 @@ class BrulionMobileQaParityTest {
                     .put("name", "mobile-test-luau")
                     .toString(),
             )
-            assertTrue(luauRep.ok, "Luau host_effect failed: $luauRep")
-            val luauJson = JSONObject(luauRep.json)
-            assertEquals("luau", luauJson.getString("engine"))
-            assertEquals(42, luauJson.getJSONObject("value").getInt("sum"))
-            assertEquals("zażółć gęślą jaźń", luauJson.getJSONObject("value").getString("greeting"))
-            assertEquals(HostStatusKind.Ok, ctrl.state.hostStatusBanner?.kind)
+            assertFalse(luauRep.ok, "Retired luau_eval must fail honestly: $luauRep")
+            assertEquals("luau_removed", JSONObject(luauRep.json).getString("code"))
 
-            // Luau runtime error fails explicitly
             val luauErr = ctrl.runHostEffect(
                 "host_sandbox_vm_required",
                 JSONObject().put("op", "luau_eval").put("code", "error('boom')").toString(),
             )
             assertFalse(luauErr.ok)
-            assertEquals("sandbox_error", JSONObject(luauErr.json).getString("code"))
+            assertEquals("luau_removed", JSONObject(luauErr.json).getString("code"))
 
             // 3. wasmi 4 built-in plugins: list, inspect all 4 in Polish, render nawyki view
             val listRep = ctrl.runHostEffect(
@@ -340,12 +335,18 @@ class BrulionMobileQaParityTest {
             // Unlock resumes live HostEffects
             val unlockRep = ctrl.unlockAppWithPin("4829")
             assertTrue(unlockRep.ok && !ctrl.state.appLocked, "unlock failed: $unlockRep")
+            val wasmResumed = ctrl.runHostEffect(
+                "host_sandbox_vm_required",
+                JSONObject().put("op", "wasm_list").toString(),
+            )
+            assertTrue(wasmResumed.ok, "wasmi should resume after unlock: $wasmResumed")
+            assertEquals(4, JSONObject(wasmResumed.json).getInt("count"))
             val resumed = ctrl.runHostEffect(
                 "host_sandbox_vm_required",
                 JSONObject().put("op", "luau_eval").put("code", "return 6 * 7").toString(),
             )
-            assertTrue(resumed.ok, "Luau should resume after unlock: $resumed")
-            assertEquals(42, JSONObject(resumed.json).getInt("value"))
+            assertFalse(resumed.ok, "Retired luau_eval must return luau_removed after unlock: $resumed")
+            assertEquals("luau_removed", JSONObject(resumed.json).getString("code"))
         }
     }
 

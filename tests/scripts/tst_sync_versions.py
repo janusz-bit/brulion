@@ -415,7 +415,7 @@ class SyncVersionsTest(unittest.TestCase):
         proc = self.run_script("--check", root=REPO)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", self.row(proc, "plugins/Cargo.toml"))
-        self.assertIn("(6 local)", self.row(proc, "plugins/Cargo.lock"))
+        self.assertIn("(8 local)", self.row(proc, "plugins/Cargo.lock"))
         self.assertIn("OK", self.row(proc, FDROID_RECIPE))
         self.assertIn(f"All {len(MANAGED)} managed files are synchronized at ", proc.stdout)
 

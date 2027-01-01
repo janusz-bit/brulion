@@ -13,9 +13,8 @@ use brulion_extensions::pageextension::{
     extension_id, extension_page_text, is_extension_page, new_extension_page, permissions_from,
     read_page_extension,
 };
-use brulion_extensions::{Extension, Status, VariantExt, VariantMap, source_bytes, source_text};
+use brulion_extensions::{Extension, source_bytes, source_text};
 use brulion_markdown::{VaultConfig, find_frontmatter, parse_note};
-use common::{fixture, load_ok};
 
 fn note_of(path: &str, content: &str) -> brulion_markdown::ParsedNote {
     parse_note(path, content, &VaultConfig::default(), &TimeZone::UTC)
@@ -295,35 +294,15 @@ fn hash_covers_code_and_permissions() {
 }
 
 #[test]
-fn errors_name_the_page_lines() {
-    let f = fixture();
-    let e = page_of(
-        "Licznik słów.md",
-        "---\ntags: [rozszerzenie]\n---\nOpis.\n\n```luau\nbrulion.command(\"policz\", function()\n    local t = nil\n    return t.pole\nend)\n```\n",
-    );
-    load_ok(&f.engine, &e.extension());
-    let r = f.engine.run_command(&e.id, "policz", &VariantMap::new());
-    assert!(
-        r.error.starts_with("Licznik słów:9: attempt to index nil"),
-        "{}",
-        r.error
-    );
-    let broken = page_of("Zepsute.md", "tags:: rozszerzenie\n\n```luau\nx = = 1\n```");
-    let bad = f.engine.load(&broken.extension());
-    assert_eq!(bad.status, Status::Error);
-    assert!(bad.error.starts_with("Zepsute:4:"), "{}", bad.error);
-}
-
-#[test]
 fn a_new_extension_page_runs() {
-    // (language, command, view)
+    // (language, _command, _view)
     let rows = [
         ("pl", "powitanie", "projekty"),
         ("en", "hello", "projects"),
         ("de", "hallo", "projekte"),
         ("fr", "hello", "projects"), // another language: English
     ];
-    for (language, command, view) in rows {
+    for (language, _command, _view) in rows {
         let content = new_extension_page(language);
         let note = note_of("Moje.md", &content);
         assert!(is_extension_page(&note), "{language}");
@@ -335,32 +314,6 @@ fn a_new_extension_page_runs() {
         );
         assert!(!e.description.is_empty());
         assert!(e.permissions.is_empty()); // the example only reads
-        let f = fixture();
-        load_ok(&f.engine, &e.extension());
-        assert_eq!(f.engine.commands().len(), 1, "{language}");
-        assert_eq!(f.engine.commands()[0].name, command);
-        let hello = f.engine.run_command(&e.id, command, &VariantMap::new());
-        assert!(
-            hello.value.to_qstring().ends_with("2026-11-11"),
-            "{}",
-            hello.value.to_qstring()
-        );
-        assert_eq!(f.engine.views().len(), 1);
-        assert_eq!(f.engine.views()[0].name, view);
-        assert!(!f.engine.views()[0].label.is_empty());
-        let rendered = f.engine.render(&e.id, view, &VariantMap::new());
-        assert!(rendered.ok(), "{}", rendered.error);
-        assert_eq!(rendered.value.get("type").to_qstring(), "empty"); // no pages tagged
-        let hooks = f.engine.hooks("save");
-        assert_eq!(hooks.len(), 1);
-        let mut event = VariantMap::new();
-        event.insert("page".into(), "Żółw".into());
-        assert!(f.engine.run_hook(hooks[0].id, &event).ok());
-        assert!(
-            f.host.borrow().logs.last().unwrap().ends_with(": Żółw"),
-            "{}",
-            f.host.borrow().logs.last().unwrap()
-        );
     }
 }
 
@@ -416,9 +369,6 @@ fn page_from_code() {
         );
         assert_eq!(e.code, code.replace("\r\n", "\n").trim(), "{name}");
         assert_eq!(e.blocks, 1, "{name}");
-        let f = fixture();
-        load_ok(&f.engine, &e.extension());
-        assert_eq!(f.engine.commands().len(), 1, "{name}");
     }
 }
 

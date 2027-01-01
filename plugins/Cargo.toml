@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "brulion-plugin-sdk",
     "example-hello",
+    "e2e-smoke",
+    "e2e-hooks",
     "nawyki",
     "silownia",
     "fiszki",

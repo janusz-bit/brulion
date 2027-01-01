@@ -1058,7 +1058,7 @@ expect "... and the German link is intact" test "$(tail -n 1 "$work/$de")" = "Vo
 echo "--- with sync-versions.py: plugins/ takes the version, the built-in WASM plugins are rebuilt"
 manifest=rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256
 blobs=(rust/crates/brulion-wasm-plugins/builtin/{asystent,fiszki,nawyki,silownia}.wasm
-  rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm)
+  rust/crates/brulion-wasm-plugins/tests/fixtures/{example_hello,e2e_smoke,e2e_hooks}.wasm)
 cargo_log=$tmp/cargo.log
 mkdir -p "$tmp/fakebin"
 # cargo build --release --target wasm32-unknown-unknown -p <package>, run in plugins/.
@@ -1131,11 +1131,11 @@ CurrentVersion: 0.3.5
 CurrentVersionCode: 3005
 EOF
   printf '%s\n' '[workspace]' 'resolver = "3"' \
-    'members = ["brulion-plugin-sdk", "example-hello", "nawyki", "silownia", "fiszki", "asystent"]' '' \
+    'members = ["brulion-plugin-sdk", "example-hello", "e2e-smoke", "e2e-hooks", "nawyki", "silownia", "fiszki", "asystent"]' '' \
     '[workspace.package]' 'version = "0.3.5"' 'edition = "2024"' >"$dir/plugins/Cargo.toml"
-  lock 0.3.5 asystent brulion-plugin-sdk example-hello fiszki nawyki silownia >"$dir/plugins/Cargo.lock"
+  lock 0.3.5 asystent brulion-plugin-sdk e2e-hooks e2e-smoke example-hello fiszki nawyki silownia >"$dir/plugins/Cargo.lock"
   printf '%s\n' '/target/' >"$dir/plugins/.gitignore"
-  for pkg in brulion-plugin-sdk example-hello nawyki silownia fiszki asystent; do
+  for pkg in brulion-plugin-sdk example-hello e2e-smoke e2e-hooks nawyki silownia fiszki asystent; do
     mkdir -p "$dir/plugins/$pkg/src"
     printf '%s\n' '[package]' "name = \"$pkg\"" 'version.workspace = true' >"$dir/plugins/$pkg/Cargo.toml"
     printf '%s\n' "// Wtyczka $pkg: zażółć gęślą jaźń" >"$dir/plugins/$pkg/src/lib.rs"
@@ -1149,7 +1149,7 @@ EOF
 file_on() { git -C "$1" show "$2:$3"; } # <repo> <rev> <file>
 agree() { (cd -- "$1" && python3 scripts/sync-versions.py --check --git-ref "$2" --expect "$3" --quiet); } # <clone> <rev> <version>
 # fresh <repo> <rev>: that commit's builtin/SOURCE_SHA256 is what its own files give — a line
-# for every file under plugins/ (hidden ones aside) and for each of the five .wasm files, with
+# for every file under plugins/ (hidden ones aside) and for each of the seven .wasm files, with
 # the file's SHA-256, sorted (what the builtin_freshness test of brulion-wasm-plugins asks).
 fresh() {
   local dir
@@ -1181,11 +1181,11 @@ expect "... runs no cargo" test ! -e "$cargo_log"
 expect "... and builds nothing" test ! -e "$work/plugins/target"
 rel "$work" patch --yes
 expect "the release succeeds" test "$status/$(subject "$work" main)" = "0/Release v0.3.6"
-expect "... building the four plugins and the example" test "$(builds)" = "nawyki silownia fiszki asystent example-hello"
-expect "... its commit has every managed file, the manifest and the five .wasm files" test \
+expect "... building the four plugins, the example and both e2e fixtures" test "$(builds)" = "nawyki silownia fiszki asystent example-hello e2e-smoke e2e-hooks"
+expect "... its commit has every managed file, the manifest and the seven .wasm files" test \
   "$(git -C "$work" show --format= --name-only main | LC_ALL=C sort)" = "$(printf '%s\n' "${managed[@]}" "$manifest" "${blobs[@]}" | LC_ALL=C sort)"
 expect "... plugins/Cargo.toml has 0.3.6" test "$(file_on "$work" main plugins/Cargo.toml | grep -c '^version = "0\.3\.6"$')" = 1
-expect "... plugins/Cargo.lock has its six members at 0.3.6" test "$(file_on "$work" main plugins/Cargo.lock | grep -c '^version = "0\.3\.6"$')" = 6
+expect "... plugins/Cargo.lock has its eight members at 0.3.6" test "$(file_on "$work" main plugins/Cargo.lock | grep -c '^version = "0\.3\.6"$')" = 8
 expect "... and the registry package where it was" test "$(file_on "$work" main plugins/Cargo.lock | grep -A1 '^name = "zazolc"$' | tail -n 1)" = 'version = "0.3.5"'
 expect "... packaging/fdroid/io.github.januszbit.brulion.yml has 0.3.6 / 3006 / v0.3.6" test \
   "$(file_on "$work" main packaging/fdroid/io.github.januszbit.brulion.yml | grep -cE '^(  - versionName: 0\.3\.6|    versionCode: 3006|    commit: v0\.3\.6|CurrentVersion: 0\.3\.6|CurrentVersionCode: 3006)$')" = 5
@@ -1269,7 +1269,7 @@ expect "plugins/ behind the recorded version: the final release brings it along"
 expect "... after a warning" has "differ from 0.4.0; all will be synchronized to the new version"
 expect "... committing only what changed" test "$(git -C "$work" show --format= --name-only main | LC_ALL=C sort)" = \
   "$(printf '%s\n' plugins/Cargo.toml plugins/Cargo.lock "$manifest" "${blobs[@]}" | LC_ALL=C sort)"
-expect "... with the plugins rebuilt" test "$(builds)" = "nawyki silownia fiszki asystent example-hello"
+expect "... with the plugins rebuilt" test "$(builds)" = "nawyki silownia fiszki asystent example-hello e2e-smoke e2e-hooks"
 expect "... and fresh" fresh "$work" main
 PATH=$real_path
 

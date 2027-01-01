@@ -12,7 +12,7 @@ use brulion_extensions::builtin::{builtin_extensions, builtin_for};
 use brulion_extensions::pageextension::{
     PageExtension, extension_code, extension_id, is_extension_page, read_page_extension,
 };
-use brulion_extensions::{CallResult, Extension, Status, Variant};
+use brulion_extensions::{CallResult, Status, Variant};
 use brulion_util::paths as vault_paths;
 use brulion_wasm_plugins::{
     MAX_WASM_BYTES, PluginEffectKind, RuntimePluginInspect, WasmPayloadSource, WasmPlugin,
@@ -23,12 +23,11 @@ use super::convert::{builtin_description, builtin_name};
 use super::policy::{
     EXT_APPROVALS_REL, EXT_OVERRIDE_DIR_REL, WasmCodeApproval, builtin_enabled, index_vault_files,
     is_property_extension_page, is_text_and_companion_approved, is_text_approved, parse_approvals,
-    parse_luau_file_description, parse_luau_file_permissions, read_policy_file, source_fingerprint,
-    strip_bom, vault_code_enabled,
+    parse_luau_file_description, parse_luau_file_permissions, read_policy_file, strip_bom,
+    vault_code_enabled,
 };
 use super::session::{
     Candidate, ExtCode, LoadInputs, LoadedExtensionMeta, LoadedRecord, RunState, VmSession,
-    live_key,
 };
 use super::worker::luau_contribution_to_dto;
 use super::{CONSOLE_EXT_ID, EnabledMap};
@@ -306,13 +305,12 @@ impl VmSession {
         }
 
         // A page that replaces a built-in (`overrides::`, or the built-in's own name) takes its
-        // place only when the page itself may run and the built-in is on: one page per built-in,
-        // a WASM note before a Luau page, the first by path.
+        // place only when the page itself may run and the built-in is on: one WASM page per
+        // built-in, the first by path.
         let mut wasm_shadows: HashMap<
             String,
             (brulion_wasm_plugins::WasmPluginPage, Option<Vec<u8>>),
         > = HashMap::new();
-        let mut luau_shadows: HashMap<String, PageExtension> = HashMap::new();
         let mut user: Vec<Candidate> = Vec::new();
 
         for (wp, own_state, verified_companion) in wasm_notes {
@@ -362,6 +360,14 @@ impl VmSession {
                             .named(wp.title.clone())
                             .permissions(wp.permissions.clone()),
                     )));
+                } else {
+                    state = RunState::Error;
+                    if errors.is_empty() {
+                        errors.push(format!(
+                            "{}: missing or invalid WASM binary payload",
+                            wp.title
+                        ));
+                    }
                 }
             }
             let description = if wp.description.is_empty() {
@@ -394,42 +400,14 @@ impl VmSession {
 
         for (page, own_state) in pages {
             let id = format!("page:{}", page.path);
-            let target = if page.blocks == 0 {
-                String::new()
-            } else if page.overrides.is_empty() {
-                builtin_for(&page.id)
-            } else {
-                builtin_for(&page.overrides)
-            };
             let mut errors = page.problems.clone();
             let mut state = own_state;
-            let mut runs_as = None;
-            let mut code = None;
-            let mut key = String::new();
-            if !target.is_empty() {
-                if state == RunState::Running {
-                    if !builtin_enabled(&self.enabled_map, &target) {
-                        state = RunState::Blocked;
-                        errors.push(format!(
-                            "The built-in extension \"{target}\" it replaces is switched off."
-                        ));
-                    } else if wasm_shadows.contains_key(&target)
-                        || luau_shadows.contains_key(&target)
-                    {
-                        state = RunState::Blocked;
-                        errors.push(format!(
-                            "Another page already replaces the built-in extension \"{target}\"."
-                        ));
-                    } else {
-                        runs_as = Some(target.clone());
-                        luau_shadows.insert(target, page.clone());
-                    }
-                }
-            } else if state == RunState::Running && page.blocks > 0 {
-                let mut ext = page.extension();
-                ext.id = id.clone();
-                key = format!("page:{}", page.hash);
-                code = Some(ExtCode::Luau(Box::new(ext)));
+            let runs_as = None;
+            let code = None;
+            let key = String::new();
+            if state == RunState::Running && page.blocks > 0 {
+                state = RunState::Blocked;
+                errors.push("Luau extension pages were removed in Plugin Kernel Stage 2. Migrate to a WASM plugin note in Plugins/.".to_owned());
             }
             let description = if page.description.is_empty() {
                 match self.locale.as_str() {
@@ -470,26 +448,22 @@ impl VmSession {
                 .get(..file_name.len().saturating_sub(".luau".len()))
                 .unwrap_or(file_name);
             let mut state = RunState::Off;
-            let mut code = None;
-            let mut key = String::new();
+            let code = None;
+            let key = String::new();
             let mut permissions = Vec::new();
+            let mut errors = Vec::new();
             let mut description = format!("Luau script ({path})");
             if vault_code_enabled(&self.enabled_map, &self.vault_root, &id, path) {
                 state = RunState::Approval;
                 if let Some(text) = self.approved_text(&approvals, &id, path) {
                     let source = strip_bom(&text).to_owned();
-                    state = RunState::Running;
                     permissions = parse_luau_file_permissions(&source);
                     let desc = parse_luau_file_description(&source);
                     if !desc.is_empty() {
                         description = desc;
                     }
-                    key = format!("file:{}", source_fingerprint(&source));
-                    code = Some(ExtCode::Luau(Box::new(
-                        Extension::new(id.clone(), source)
-                            .permissions(permissions.clone())
-                            .named(stem.to_owned()),
-                    )));
+                    state = RunState::Blocked;
+                    errors.push("Luau scripts were removed in Plugin Kernel Stage 2. Migrate to a WASM plugin in Plugins/.".to_owned());
                 }
             }
             user.push(Candidate {
@@ -500,7 +474,7 @@ impl VmSession {
                     builtin: false,
                     permissions,
                     path: Some(path.clone()),
-                    errors: Vec::new(),
+                    errors,
                     alias: extension_id(stem),
                     state,
                     runs_as: None,
@@ -582,31 +556,8 @@ impl VmSession {
                         (None, String::new())
                     }
                 }
-            } else if let Some(page) = luau_shadows.remove(&id) {
-                let mut ext = page.extension();
-                ext.id = id.clone();
-                ext.data = builtin.extension.data.clone();
-                if !page.description.is_empty() {
-                    meta.description = page.description.clone();
-                }
-                meta.path = Some(page.path.clone());
-                meta.permissions = ext.permissions.clone();
-                meta.errors.extend(page.problems.clone());
-                let key = format!("shadow-luau:{}:{}", page.path, page.hash);
-                (Some(ExtCode::Luau(Box::new(ext))), key)
-            } else if let Some(source) = edited {
-                meta.path = Some(format!("{EXT_OVERRIDE_DIR_REL}/{id}.luau"));
-                let ext = Extension {
-                    id: id.clone(),
-                    source: source.to_owned(),
-                    permissions: builtin.extension.permissions.clone(),
-                    data: builtin.extension.data.clone(),
-                    name: name.clone(),
-                    ..Extension::default()
-                };
-                let key = format!("edited:{}", source_fingerprint(source));
-                (Some(ExtCode::Luau(Box::new(ext))), key)
             } else {
+                let _ = edited;
                 (
                     Some(ExtCode::Builtin(Box::new(builtin.extension))),
                     "builtin".to_owned(),
@@ -628,11 +579,8 @@ impl VmSession {
                 let hash = wasm_plugin_hash(bytes, &spec.permissions);
                 (ExtCode::Wasm(Box::new(plugin)), format!("live-wasm:{hash}"))
             } else {
-                let ext = Extension::new(target_id, spec.source.clone())
-                    .permissions(spec.permissions.clone())
-                    .named(spec.title.clone());
-                let key = live_key(&spec.source, &spec.permissions);
-                (ExtCode::Luau(Box::new(ext)), key)
+                let _ = (target_id, &spec.source);
+                continue;
             };
             if let Some(idx) = existing_idx {
                 let existing = &mut out[idx];
@@ -676,7 +624,6 @@ impl VmSession {
         self.loaded.remove(id);
         self.failed.remove(id);
         self.wasm_engine.unload(id);
-        self.engine.unload(id);
         self.reactions.forget(id);
         self.last_view_params.retain(|(ext, _), _| ext != id);
         self.last_rendered_views.retain(|(ext, _), _| ext != id);
@@ -689,7 +636,6 @@ impl VmSession {
     /// Runs `code`'s top level in its engine.
     pub(super) fn load_code(&mut self, name: &str, code: ExtCode, key: String) -> LoadedRecord {
         let (result, permissions) = match code {
-            ExtCode::Luau(ext) => (self.engine.load(&ext), ext.permissions),
             ExtCode::Wasm(plugin) => (self.wasm_engine.load(&plugin), plugin.permissions),
             ExtCode::Builtin(ext) => match builtin_wasm_plugin(&ext.id) {
                 Some(mut plugin) => {
@@ -767,7 +713,6 @@ impl VmSession {
                     if record.error.is_some() {
                         // Unload any partial registration and keep failed extensions out of `loaded`.
                         self.wasm_engine.unload(&meta.id);
-                        self.engine.unload(&meta.id);
                         meta.state = RunState::Error;
                         meta.permissions.clone_from(&record.permissions);
                         meta.errors.extend(record.error.clone());
@@ -783,7 +728,6 @@ impl VmSession {
         self.meta = metas;
         let mut titles = self.ext_titles.borrow_mut();
         titles.clear();
-        titles.insert(CONSOLE_EXT_ID.to_owned(), "Luau console".to_owned());
         for m in &self.meta {
             titles.insert(m.id.clone(), m.name.clone());
             if let Some(runs_as) = &m.runs_as {
@@ -804,24 +748,6 @@ impl VmSession {
                 .map_or_else(|| ext_id.to_owned(), |m| m.name.clone())
         };
 
-        for view in self.engine.views() {
-            if view.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&view.extension) {
-                continue;
-            }
-            let title = ext_title(&view.extension);
-            out.destinations.push(ExtensionDestinationDto {
-                extension: view.extension.clone(),
-                extension_title: one_line_label(&title, &view.extension),
-                view_id: view.name.clone(),
-                label: one_line_label(&view.label, &title),
-                icon: if view.icon.is_empty() {
-                    "puzzle".to_owned()
-                } else {
-                    view.icon.clone()
-                },
-            });
-        }
-
         // The built-ins that run a page's code or live code (their device's own edit is no such).
         out.replaced = self
             .meta
@@ -837,13 +763,7 @@ impl VmSession {
         // The commands of what runs in the Luau engine or in a built-in's place (the shell knows
         // the compiled plugins' own), and which extensions those are.
         let commands = self.all_commands();
-        let mut told = self.engine.extensions();
-        told.extend(
-            out.replaced
-                .iter()
-                .filter(|id| !self.engine.is_loaded(id))
-                .cloned(),
-        );
+        let told = out.replaced.clone();
         for id in told {
             if id == CONSOLE_EXT_ID || !self.loaded.contains_key(&id) {
                 continue;
@@ -862,85 +782,23 @@ impl VmSession {
             .map(|m| m.id.clone())
             .collect();
 
-        for c in self.engine.contributions("") {
-            if c.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&c.extension) {
-                continue;
-            }
-            let title = ext_title(&c.extension);
-            out.contributions
-                .push(luau_contribution_to_dto(&c.extension, &title, &c));
-        }
-
-        for theme_info in self.engine.themes() {
-            if theme_info.extension == CONSOLE_EXT_ID
-                || !self.loaded.contains_key(&theme_info.extension)
-            {
-                continue;
-            }
-            for (k, v) in
-                brulion_app_shell::theme::theme_layer_css_variables(&theme_info.layer, dark)
-            {
-                out.theme_var_owners
-                    .insert(k.clone(), theme_info.extension.clone());
-                out.theme_vars.insert(k, v);
-            }
-        }
-
-        for rule in self.engine.input_rules() {
-            if rule.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&rule.extension) {
-                continue;
-            }
-            out.input_rules.push(ExtensionInputRuleDto {
-                extension: rule.extension,
-                r#match: rule.match_text,
-                replace: rule.replace,
-                word: rule.word,
-            });
-        }
-
-        for style in self.engine.tag_styles() {
-            if style.extension == CONSOLE_EXT_ID || !self.loaded.contains_key(&style.extension) {
-                continue;
-            }
-            out.tag_styles.push(ExtensionTagStyleDto {
-                extension: style.extension,
-                tag: style.tag,
-                tint: style.tint,
-                fill: style.fill,
-                bar: style.bar,
-            });
-        }
-
-        for rep in self.engine.view_replacements() {
-            let norm = brulion_app_shell::normalize_replaceable_view_id(&rep.builtin);
-            if rep.extension == CONSOLE_EXT_ID
-                || !self.loaded.contains_key(&rep.extension)
-                || matches!(norm, "settings" | "extensions")
-            {
-                continue;
-            }
-            let title = ext_title(&rep.extension);
-            out.view_replacements.retain(|existing| {
-                brulion_app_shell::normalize_replaceable_view_id(&existing.builtin) != norm
-            });
-            out.view_replacements.push(ExtensionViewReplacementDto {
-                extension: rep.extension,
-                extension_title: title,
-                builtin: rep.builtin,
-                view: rep.view,
-                params: brulion_app_shell::variant_map_to_json_map(&rep.params),
-            });
-        }
-
         // Surface live/loaded WASM plugins in `runtime_plugins` (used by `runtime.inspect` &
-        // `plugin.docs.*`) and ensure live WASM plugins' commands/views/contributions reach the UI.
-        let live_wasm_ids: Vec<String> = self
+        // `plugin.docs.*`) and emit full declarative overlays for every loaded non-builtin, live,
+        // or overridden WASM plugin (built-ins already have their native shell entries).
+        let overlay_wasm_ids: Vec<String> = self
             .meta
             .iter()
-            .filter(|m| m.live.is_some() && self.wasm_engine.is_loaded(&m.id))
+            .filter(|m| {
+                self.wasm_engine.is_loaded(&m.id)
+                    && (m.live.is_some()
+                        || !m.builtin
+                        || m.path
+                            .as_deref()
+                            .is_some_and(|p| !p.starts_with(EXT_OVERRIDE_DIR_REL)))
+            })
             .map(|m| m.id.clone())
             .collect();
-        for id in &live_wasm_ids {
+        for id in &overlay_wasm_ids {
             if !out.running.contains(id) {
                 out.running.push(id.clone());
                 out.commands.extend(palette_commands(
@@ -951,7 +809,7 @@ impl VmSession {
             }
         }
         for view in self.wasm_engine.views() {
-            if !live_wasm_ids.contains(&view.extension) {
+            if !overlay_wasm_ids.contains(&view.extension) {
                 continue;
             }
             let title = ext_title(&view.extension);
@@ -968,12 +826,66 @@ impl VmSession {
             });
         }
         for c in self.wasm_engine.contributions("") {
-            if !live_wasm_ids.contains(&c.extension) {
+            if !overlay_wasm_ids.contains(&c.extension) {
                 continue;
             }
             let title = ext_title(&c.extension);
             out.contributions
                 .push(luau_contribution_to_dto(&c.extension, &title, &c));
+        }
+        for theme_info in self.wasm_engine.themes() {
+            if !overlay_wasm_ids.contains(&theme_info.extension) {
+                continue;
+            }
+            for (k, v) in
+                brulion_app_shell::theme::theme_layer_css_variables(&theme_info.layer, dark)
+            {
+                out.theme_var_owners
+                    .insert(k.clone(), theme_info.extension.clone());
+                out.theme_vars.insert(k, v);
+            }
+        }
+        for rule in self.wasm_engine.input_rules() {
+            if !overlay_wasm_ids.contains(&rule.extension) {
+                continue;
+            }
+            out.input_rules.push(ExtensionInputRuleDto {
+                extension: rule.extension,
+                r#match: rule.match_text,
+                replace: rule.replace,
+                word: rule.word,
+            });
+        }
+        for style in self.wasm_engine.tag_styles() {
+            if !overlay_wasm_ids.contains(&style.extension) {
+                continue;
+            }
+            out.tag_styles.push(ExtensionTagStyleDto {
+                extension: style.extension,
+                tag: style.tag,
+                tint: style.tint,
+                fill: style.fill,
+                bar: style.bar,
+            });
+        }
+        for rep in self.wasm_engine.view_replacements() {
+            let norm = brulion_app_shell::normalize_replaceable_view_id(&rep.builtin);
+            if !overlay_wasm_ids.contains(&rep.extension)
+                || matches!(norm, "settings" | "extensions")
+            {
+                continue;
+            }
+            let title = ext_title(&rep.extension);
+            out.view_replacements.retain(|existing| {
+                brulion_app_shell::normalize_replaceable_view_id(&existing.builtin) != norm
+            });
+            out.view_replacements.push(ExtensionViewReplacementDto {
+                extension: rep.extension,
+                extension_title: title,
+                builtin: rep.builtin,
+                view: rep.view,
+                params: brulion_app_shell::variant_map_to_json_map(&rep.params),
+            });
         }
         out.runtime_plugins = self
             .wasm_engine

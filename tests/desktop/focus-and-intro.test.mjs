@@ -9,6 +9,8 @@
 //  5. `ShellExtensionQuestion` (`brulion.choose`) immediate digit/arrow/Enter handling without `Tab`
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { App, Profile, until, useApp } from './lib/app.mjs';
 
@@ -204,21 +206,14 @@ test('brulion.choose accepts digit shortcuts immediately on open without prior T
   const app = await session.app();
   await app.control.call('navigate', { route: 'journal' });
   await app.waitFor({ route: 'journal' });
+  const smokeWasm = path.resolve(
+    import.meta.dirname,
+    '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm',
+  );
   await app.control.call('load', {
     id: 'qa-choose-focus',
-    source: [
-      'brulion.command("choose-qa", function()',
-      '  local picked = brulion.choose("Wybierz ćwiczenie na dziś", {',
-      '    "Zażółć gęślą jaźń",',
-      '    "Ćwiczenie siłowe",',
-      '    "Powtórka fiszek",',
-      '  })',
-      '  if picked then',
-      '    return "Wybrano: " .. picked',
-      '  end',
-      '  return "Anulowano"',
-      'end, { label = "Wybierz ćwiczenie QA" })',
-    ].join('\n'),
+    permissions: ['write', 'app'],
+    wasmBase64: fs.readFileSync(smokeWasm).toString('base64'),
   });
 
   await app.control.call('navigate', { route: 'extensions' });

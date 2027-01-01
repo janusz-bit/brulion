@@ -706,11 +706,6 @@ impl ExtensionNotifyLimiter {
         self.record(extension, now_ms);
         Ok(())
     }
-
-    #[cfg(test)]
-    pub fn count_for(&self, extension: &str) -> usize {
-        self.0.get(extension).map_or(0, VecDeque::len)
-    }
 }
 
 /// Resolves `raw_page` strictly to an existing, non-ignored Markdown note inside `index`.

@@ -19,9 +19,9 @@ use std::collections::{HashMap, HashSet};
 use brulion_markdown::{MacroPiece, MacroPieceKind, MacroView, MacroViewState};
 use brulion_util::strings::utf16_len;
 
-use crate::engine::Reads;
 use crate::host::{Variant, VariantExt};
 use crate::text::left;
+use crate::types::Reads;
 use crate::viewtree::format_number;
 
 /// Pieces of a macro's output (docs/EXTENSIONS.md "Sandbox and limits").

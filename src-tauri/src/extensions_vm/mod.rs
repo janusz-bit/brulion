@@ -1,24 +1,23 @@
-//! Live sandboxed Luau Extensions VM (`brulion-extensions::Engine` + `NotebookHost`), built-in
-//! extensions execution (`silownia`, `nawyki`, `fiszki`, `asystent`) plus user vault `.luau` /
-//! extension pages, declarative `viewtree` AST serialization, interactive Luau console, and
-//! offline Gym Log exercise catalog search (`exercises.json` + localized PL/EN instructions).
+//! Live sandboxed WebAssembly plugin runtime (`brulion-wasm-plugins::WasmEngine` + `NotebookHost`),
+//! built-in plugins execution (`silownia`, `nawyki`, `fiszki`, `asystent`) plus user vault WASM
+//! plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`), declarative `viewtree` AST
+//! serialization, and offline Gym Log exercise catalog search (`exercises.json` + localized PL/EN
+//! instructions).
+//!
+//! The legacy C++ scripting engine was removed in Plugin Kernel Stage 2.
 //!
 //! Security and threading invariants:
-//! All Luau scripts execute strictly through `brulion_extensions::Engine` with bounded heap and
-//! per-call timeout limits (never raw `mlua` unrestricted stdlib). Because the Luau VM and
+//! All plugins execute strictly inside the pure-Rust `wasmi` interpreter (`brulion-wasm-plugins`)
+//! with zero WASI imports, bounded fuel, and bounded linear memory. Because the WASM engine and
 //! `NotebookHost` are `!Send`, a single lazily spawned worker thread owns the active `VmSession`
 //! and serves requests over `std::sync::mpsc`, keeping Tauri's async executor non-blocking on
 //! both desktop and Android.
 //!
 //! Which code runs: a built-in runs unless it is switched off. Code that comes from the notebook
-//! — a WASM plugin note (`wasm:<path>`), a Luau extension page (`page:<path>`), a `.luau` file
-//! (`file:<path>`), a page that replaces a built-in, a page another one `require`s — is never
-//! loaded, not even its top level, unless it is switched on (off by default) and the version on
-//! disk is the one approved on this device (`.brulion/ext-approvals.json`, written by
-//! `extensions.approveVersion`). What is switched off or loses its approval is unloaded, and
-//! every call into it is refused. The ids are those of `extensions.list`, whose switches arrive
-//! with each request. `.brulion/` is the notebook's device-local folder: the approvals and a
-//! built-in's edited source (`.brulion/extensions/<id>.luau`) are trusted as the device's own.
+//! — a WASM plugin note (`wasm:<path>`) — is never loaded unless it is switched on (off by
+//! default) and the version on disk is the one approved on this device
+//! (`.brulion/ext-approvals.json`, written by `extensions.approveVersion`). What is switched off
+//! or loses its approval is unloaded, and every call into it is refused.
 //!
 //! Calls that wait: a question (`brulion.ask`, `choose`, `form`) goes back to the window and is
 //! answered by a later request; `brulion.ai` gives the worker's thread back too and is answered
@@ -30,7 +29,6 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-use brulion_extensions::Limits;
 use brulion_extensions::VariantMap;
 use brulion_extensions::builtin::builtin_extensions;
 
@@ -50,13 +48,6 @@ mod session_reactions;
 pub(crate) mod tests;
 mod worker;
 
-#[cfg(any(
-    all(unix, not(any(target_os = "android", target_os = "ios"))),
-    windows,
-    test,
-    feature = "e2e"
-))]
-pub(crate) use self::app_bridge::apply_pending_app_actions;
 pub(crate) use self::calls::ReactionRound;
 // Re-export Tauri commands via glob so `#[tauri::command]` macro-generated `__cmd__*` and
 // `__tauri_command_name_*` items remain visible to `tauri::generate_handler!` in `lib.rs`.
@@ -79,20 +70,8 @@ pub(crate) use self::app_bridge::PendingAppAction;
 #[allow(unused_imports)]
 pub(crate) use self::calls::WaitingReaction;
 
-/// Hidden sandboxed extension environment used for interactive Luau Console evaluation.
+/// Reserved pseudo-id excluded from plugin listings and user-callable targets.
 const CONSOLE_EXT_ID: &str = "*console*";
-
-/// Default sandbox limits for normal extension loads, view renders, and actions.
-const DEFAULT_VM_LIMITS: Limits = Limits {
-    timeout_ms: 5000,
-    memory_bytes: 64 << 20,
-};
-
-/// Tighter sandbox time limit for interactive console snippets.
-const CONSOLE_VM_LIMITS: Limits = Limits {
-    timeout_ms: 2000,
-    memory_bytes: 64 << 20,
-};
 
 /// Maximum captured log lines per VM call.
 const MAX_CAPTURE_LOGS: usize = 200;

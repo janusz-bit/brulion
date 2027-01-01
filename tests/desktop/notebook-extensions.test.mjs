@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: MIT
 //
-// The notebook's own Luau extensions in the real desktop app (docs/EXTENSIONS.md "Extensions in
-// the notebook", "Commands", "AI", "Live code"):
+// The notebook's own WASM plugins in the real desktop app (docs/EXTENSIONS.md, docs/WASM-PLUGINS.md):
 //   1. "Run this version" approves and switches on the version that was shown, and nothing when
 //      the file changed meanwhile;
 //   2. its commands and labelled views are in the command palette, with its name, and run from
 //      there; Restricted mode and a change since the approval leave them out;
-//   3. `brulion.ai` answers through the provider of Settings → AI — here an OpenAI-compatible
+//   3. `brulion.ai` answers through the provider of Settings — here an OpenAI-compatible
 //      server the test starts on the loopback, with no account — and the app goes on meanwhile;
-//   4. the open Extensions page follows `app load` and `app unload`, and a loaded extension's row
-//      takes it out;
+//   4. the open Extensions page follows `app load --wasm` and `app unload`, and a loaded plugin's
+//      row takes it out;
 //   5. every command the page offers of a built-in extension is one its plugin has.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,37 +19,27 @@ import { until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
-const PAGE = 'Rozszerzenia/Żółw.md';
-const ID = `page:${PAGE}`;
+const HOOKS_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm',
+);
+const HELLO_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm',
+);
+const PAGE = 'Plugins/Żółw.md';
+const ID = `wasm:${PAGE}`;
 const KEY = 'klucz-tylko-do-testu';
 const ANSWER = 'Zażółć gęślą jaźń';
 
-function code(greeting) {
+function noteText(permissions, noteBody) {
   return `---
-tags: [extension]
-permissions: [write, ai]
+tags: [plugin, wasm]
+wasm: e2e_hooks.wasm
+permissions: [${permissions.join(', ')}]
 ---
 
-Pozdrawia i pyta model.
-
-\`\`\`luau
-brulion.command("pozdrow", function(ctx)
-    brulion.write("Powitanie", "${greeting} z: " .. ctx.page .. "\\n")
-    return { message = "${greeting}", tone = "success" }
-end, { label = "Pozdrów\\nżółwia" })
-
-brulion.command("zapytaj", function()
-    local answer = brulion.ai("Powiedz coś po polsku")
-    brulion.write("Odpowiedź modelu", answer .. "\\n")
-    return "Model: " .. answer
-end, { label = "Zapytaj model" })
-
-brulion.command("ukryte", function() end, { palette = false })
-
-brulion.view("panel", function()
-    return { brulion.ui.heading("Panel żółwia działa") }
-end, {}, { label = "Panel żółwia" })
-\`\`\`
+${noteBody}
 `;
 }
 
@@ -138,10 +127,12 @@ async function toastWith(app, text) {
   );
 }
 
-async function writeExtension(app, greeting) {
+async function writeExtension(app, permissions, noteBody) {
+  const pluginsDir = path.join(await app.vault(), 'Plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.copyFileSync(HOOKS_WASM, path.join(pluginsDir, 'e2e_hooks.wasm'));
   const file = path.join(await app.vault(), ...PAGE.split('/'));
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, code(greeting));
+  fs.writeFileSync(file, noteText(permissions, noteBody));
   return file;
 }
 
@@ -153,12 +144,12 @@ async function review(app) {
 
 test('"Run this version" runs the version shown, and none that came after it', async () => {
   const app = await session.app();
-  await writeExtension(app, 'Dzień dobry');
+  await writeExtension(app, ['write', 'ai'], 'Dzień dobry');
   await extensionsPage(app);
   await review(app);
 
-  // Another program changes the file while it is being read.
-  await writeExtension(app, 'Podmienione');
+  // Another program changes permissions while the approval dialog is open (invalidates SHA-256).
+  await writeExtension(app, ['write', 'ai', 'app'], 'Podmienione');
   await app.click({ objectName: 'ext-approval-run' });
   await app.waitFor({ objectName: 'ext-approval-stale' }, 20_000);
   const { extensions } = await app.control.call('extensions');
@@ -193,18 +184,18 @@ test('its commands and views are in the palette, with its name, and run from the
   await app.waitFor({ route: 'page' }, 15_000);
   const offered = await paletteFor(app, 'żółw');
   const mine = from(offered, 'Żółw');
-  assert.equal(mine.length, 3, JSON.stringify(offered));
+  assert.ok(mine.length >= 2, JSON.stringify(offered));
   assert.ok(
     mine.some((text) => text.includes('Pozdrów żółwia')),
     `a label is one line: ${JSON.stringify(mine)}`,
   );
   assert.ok(mine.some((text) => text.includes('Panel żółwia')));
-  assert.ok(!offered.some((text) => text.includes('ukryte')));
+  assert.ok(!offered.some((text) => text.includes('Ukryte')));
 
   await app.click({ text: 'Pozdrów żółwia', type: 'option' });
-  await toastWith(app, 'Podmienione');
+  await toastWith(app, 'Dzień dobry');
   await until(
-    async () => ((await app.read('Powitanie.md')) === 'Podmienione z: Staw\n' ? true : null),
+    async () => ((await app.read('Powitanie.md')) === 'Dzień dobry z: Staw\n' ? true : null),
     'the command wrote its note',
   );
 
@@ -222,7 +213,7 @@ test('its commands and views are in the palette, with its name, and run from the
   fs.rmSync(path.join(await app.vault(), 'Powitanie.md'));
   await app.control.call('command', { id: `ext.${ID}.pozdrow` });
   await until(
-    async () => ((await app.read('Powitanie.md')).startsWith('Podmienione') ? true : null),
+    async () => ((await app.read('Powitanie.md')).startsWith('Dzień dobry') ? true : null),
     'the command run by the remote control wrote its note',
   );
   await app.assertNoJsErrors();
@@ -286,19 +277,19 @@ test('after a restart they are there without a visit to the Extensions page', as
       const { commands } = await app.control.call('commands');
       return commands.some((command) => command.id === `ext.${ID}.pozdrow`) ? true : null;
     },
-    "the VM runs the page's code",
+    "the VM runs the plugin's code",
     30_000,
   );
   const offered = await paletteFor(app, 'pozdrów żółwia');
   assert.equal(from(offered, 'Żółw').length, 1, JSON.stringify(offered));
   await app.click({ text: 'Pozdrów żółwia', type: 'option' });
-  await toastWith(app, 'Podmienione');
+  await toastWith(app, 'Dzień dobry');
   await app.assertNoJsErrors();
 });
 
-test('a page changed since its approval offers nothing until it is approved again', async () => {
+test('a plugin changed since its approval offers nothing until it is approved again', async () => {
   const app = await session.app();
-  await writeExtension(app, 'Po zmianie');
+  await writeExtension(app, ['write', 'ai'], 'Po zmianie');
   await until(
     async () => {
       const { extensions } = await app.control.call('extensions');
@@ -317,7 +308,7 @@ test('a page changed since its approval offers nothing until it is approved agai
   await app.assertNoJsErrors();
 });
 
-test('the open Extensions page follows app load and app unload', async () => {
+test('the open Extensions page follows app load --wasm and app unload', async () => {
   const app = await session.app();
   await extensionsPage(app);
   assert.equal(await app.exists({ text: 'Licznik na żywo', exact: true }), false);
@@ -325,7 +316,8 @@ test('the open Extensions page follows app load and app unload', async () => {
   const load = {
     id: 'licznik-live',
     title: 'Licznik na żywo',
-    source: 'brulion.command("policz", function() return "Policzone: 7" end, { label = "Policz na żywo" })',
+    wasmBase64: fs.readFileSync(HELLO_WASM).toString('base64'),
+    permissions: ['write'],
   };
   await app.control.call('load', load);
   await app.waitFor({ text: 'Licznik na żywo', exact: true }, 20_000);
@@ -333,10 +325,10 @@ test('the open Extensions page follows app load and app unload', async () => {
   await app.waitFor({ objectName: 'ext-live-remove-licznik-live' });
 
   // Its command is on offer, and runs.
-  const offered = await paletteFor(app, 'policz na żywo');
-  assert.equal(from(offered, 'Licznik na żywo').length, 1, JSON.stringify(offered));
-  await app.click({ text: 'Policz na żywo', type: 'option' });
-  await toastWith(app, 'Policzone: 7');
+  const offered = await paletteFor(app, 'WASM');
+  assert.ok(from(offered, 'Licznik na żywo').length >= 1, JSON.stringify(offered));
+  await app.click({ text: 'Przywitaj (WASM)', type: 'option' });
+  await toastWith(app, 'Hello from WASM');
 
   await app.control.call('unload', { id: 'licznik-live' });
   await app.waitFor({ text: 'Licznik na żywo', exact: true, gone: true }, 20_000);

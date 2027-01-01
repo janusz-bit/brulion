@@ -2272,6 +2272,7 @@ fn folders_made_by_a_move_or_a_new_page_are_sanitised() {
             "Ext: a?",
             "--code",
             "return 1",
+            "--force",
         ],
     );
     assert_eq!(r.text("path"), "Ext a/Moje.md", "{}", r.describe());
@@ -4610,17 +4611,19 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
     let r = sandbox.run(&dir, &["extension", "list"]);
     assert_eq!(r.array("pages")[0].get("state").to_qstring(), "approved");
 
+    // Since Plugin Kernel Stage 2, checking/running/evaluating Luau returns honest luau_removed.
     let r = sandbox.run(&dir, &["extension", "check", "Licznik"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert!(r.flag("loaded"));
-    assert_eq!(r.array("commands").len(), 2);
-    assert_eq!(r.array("views").len(), 1);
+    assert_eq!((r.code, r.error_code()), (6, "extension_error".to_owned()));
     assert_eq!(
-        r.array("hooks"),
-        vec![Value::from("save"), Value::from("route")]
+        r.json
+            .value("error")
+            .get("details")
+            .get("error")
+            .get("status")
+            .to_qstring(),
+        "luau_removed"
     );
 
-    // A text not saved yet; an error names the page's line.
     let r = sandbox.run_with(
         &dir,
         &["extension", "check", "Zepsute", "--stdin"],
@@ -4632,102 +4635,19 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             .value("error")
             .get("details")
             .get("error")
-            .get("line")
-            .to_integer(),
-        7
+            .get("status")
+            .to_qstring(),
+        "luau_removed"
     );
     assert!(!exists(&dir, "Rozszerzenia/Zepsute.md"));
     let r = sandbox.run(&dir, &["extension", "check", "Zakupy"]);
     assert_eq!((r.code, r.error_code()), (3, "not_an_extension".to_owned()));
 
-    // Running: the command's message, the journal line it would append, what it printed.
     let r = sandbox.run(
         &dir,
         &["extension", "run", "licznik", "policz", "--page", "Zakupy"],
     );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.text("value"), "Zakupy: 2");
-    assert_eq!(r.array("printed"), vec![Value::from("policzone")]);
-    let writes = r.array("writes");
-    assert_eq!(writes.len(), 1);
-    assert!(writes[0].get("created").to_bool());
-    assert!(writes[0].get("diff").to_qstring().contains("+- Zakupy: 2"));
-    assert!(!exists(&dir, "journals"));
-
-    // Questions: answered in order, or the run stops at one without an answer.
-    let r = sandbox.run(
-        &dir,
-        &[
-            "extension",
-            "run",
-            "Licznik",
-            "pytaj",
-            "--answers",
-            r#"["Żółw"]"#,
-        ],
-    );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.text("value"), "Odpowiedź: Żółw");
-    let r = sandbox.run(&dir, &["extension", "run", "Licznik", "pytaj"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.text("status"), "waiting");
-    assert!(r.warned("question_unanswered"));
-    let r = sandbox.run(
-        &dir,
-        &[
-            "extension",
-            "run",
-            "Licznik",
-            "pytaj",
-            "--answers",
-            "nie json",
-        ],
-    );
-    assert_eq!(r.code, 2, "{}", r.describe());
-
-    // A view's node tree, its params; a hook.
-    let r = sandbox.run(
-        &dir,
-        &[
-            "extension",
-            "run",
-            "Licznik",
-            "--view",
-            "lista",
-            "--args",
-            r#"{"tytul": "Łąka"}"#,
-        ],
-    );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert!(r.out.contains("Łąka"), "{}", r.out);
-    let r = sandbox.run(
-        &dir,
-        &[
-            "extension",
-            "run",
-            "Licznik",
-            "--hook",
-            "save",
-            "--page",
-            "Zakupy",
-        ],
-    );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("values"), vec![Value::from("zapisano Zakupy")]);
-    let r = sandbox.run(
-        &dir,
-        &[
-            "extension",
-            "run",
-            "Licznik",
-            "--hook",
-            "route",
-            "--page",
-            "Zakupy",
-        ],
-    );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("values"), vec![Value::from("page: Zakupy.md")]);
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
 
     // Built-ins are compiled WASM plugins with no embedded Luau source: `extension run/check/show`
     // return explicit errors pointing to `brulion-cli wasm`.
@@ -4742,7 +4662,7 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             r#"{"text": "3 razy w tygodniu"}"#,
         ],
     );
-    assert_eq!((r.code, r.error_code()), (2, "builtin_is_wasm".to_owned()));
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
     let r = sandbox.run(&dir, &["extension", "check", "nawyki"]);
     assert_eq!(r.code, 6, "{}", r.describe());
     assert_eq!(
@@ -4752,36 +4672,19 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             .get("error")
             .get("status")
             .to_qstring(),
-        "builtin_is_wasm"
+        "luau_removed"
     );
-    let r = sandbox.run(&dir, &["extension", "run", "Licznik", "brak"]);
-    assert_eq!(r.code, 6, "{}", r.describe());
-    let r = sandbox.run(&dir, &["extension", "run", "Licznik"]);
-    assert_eq!(r.code, 2, "{}", r.describe());
 
-    // The console.
+    // Console eval returns honest luau_removed.
     let r = sandbox.run(&dir, &["extension", "eval", "brulion.today()"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.text("value"), "2026-10-14");
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
     let r = sandbox.run_with(
         &dir,
         &["extension", "eval", "--stdin"],
         b"brulion.write(\"Zakupy\", \"- [x] mleko\\n\")\n",
     );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("writes").len(), 1);
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
     assert_eq!(read_text(&dir, "Zakupy.md"), "- [ ] mleko\n- [ ] chleb\n");
-    let r = sandbox.run(&dir, &["extension", "eval", "error(\"ups\")"]);
-    assert_eq!(r.code, 6, "{}", r.describe());
-    assert_eq!(
-        r.json
-            .value("error")
-            .get("details")
-            .get("error")
-            .get("line")
-            .to_integer(),
-        1
-    );
 
     // Built-in `extension show` reports WASM runtime metadata and no embedded Luau source.
     let r = sandbox.run(&dir, &["extension", "show", "silownia"]);
@@ -4807,9 +4710,10 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             .any(|v| v.to_qstring() == "exercises")
     );
 
-    // Writing: a new page around the code, in the notebook language's folder; checked first.
+    // Writing: without --force, Luau code is refused honestly with luau_removed; --force writes
+    // the page wrapper so metadata, approval, and hash-guarded replacement stay covered.
     let code = r#"brulion.command("hej", function() return "Cześć" end, { label = "Hej" })"#;
-    let r = sandbox.run(
+    let refused = sandbox.run(
         &dir,
         &[
             "--lang",
@@ -4825,14 +4729,31 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             "zapis",
         ],
     );
+    assert_eq!(
+        (refused.code, refused.error_code()),
+        (6, "extension_error".to_owned())
+    );
+    let r = sandbox.run(
+        &dir,
+        &[
+            "--lang",
+            "pl",
+            "extension",
+            "write",
+            "Powitanie",
+            "--code",
+            code,
+            "--description",
+            "Mówi: cześć",
+            "--permissions",
+            "zapis",
+            "--force",
+        ],
+    );
     assert_eq!(r.code, 0, "{}", r.describe());
     assert_eq!(r.text("path"), "Rozszerzenia/Powitanie.md");
     assert!(!r.flag("approved"));
     assert!(r.warned("needs_approval"));
-    assert_eq!(
-        r.result("check").get("commands").as_array().map(Vec::len),
-        Some(1)
-    );
     let written = read_text(&dir, "Rozszerzenia/Powitanie.md");
     assert!(
         written.contains("opis: 'Mówi: cześć'") || written.contains("opis: \"Mówi: cześć\""),
@@ -4844,7 +4765,7 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
     assert_eq!(r.array("permissions"), vec![Value::from("write")]);
     let hash = r.text("hash");
 
-    // Replacing needs its hash; broken code is not written unless forced.
+    // Replacing needs its hash; without --force it is refused and leaves the page untouched.
     let r = sandbox.run(
         &dir,
         &["extension", "write", "Powitanie", "--code", "return 1"],
@@ -4876,6 +4797,7 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
             r#"brulion.command("hej", function() return "Hej!" end)"#,
             "--expect-hash",
             &hash,
+            "--force",
         ],
     );
     assert_eq!(r.code, 0, "{}", r.describe());
@@ -4914,7 +4836,16 @@ brulion.on(\"route\", function(e) return e.view .. \": \" .. e.path end)\n\
     );
     assert_eq!(r.code, 7, "{}", r.describe());
     let r = sandbox.run(&dir, &["--read-only", "extension", "check", "Powitanie"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
+    assert_eq!((r.code, r.error_code()), (6, "extension_error".to_owned()));
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("error")
+            .get("status")
+            .to_qstring(),
+        "luau_removed"
+    );
 }
 
 #[test]
@@ -4933,10 +4864,16 @@ brulion.variable(\"plan\", function(ctx) return `- plan {ctx.date or \"-\"}` end
         ("journals/2026-10-14.md", "- dzień\n"),
     ]);
     let r = sandbox.run(&dir, &["extension", "check", "Makra"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("macros").len(), 1);
-    assert_eq!(r.array("macros")[0].get("example").to_qstring(), "a");
-    assert_eq!(r.array("variables")[0].get("name").to_qstring(), "plan");
+    assert_eq!((r.code, r.error_code()), (6, "extension_error".to_owned()));
+    assert_eq!(
+        r.json
+            .value("error")
+            .get("details")
+            .get("error")
+            .get("status")
+            .to_qstring(),
+        "luau_removed"
+    );
 
     let r = sandbox.run(
         &dir,
@@ -4952,8 +4889,7 @@ brulion.variable(\"plan\", function(ctx) return `- plan {ctx.date or \"-\"}` end
             "Zakupy",
         ],
     );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.text("shows"), "2 na Zakupy (żółw/a, b)");
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
 
     let r = sandbox.run(
         &dir,
@@ -4967,24 +4903,7 @@ brulion.variable(\"plan\", function(ctx) return `- plan {ctx.date or \"-\"}` end
             "2026-10-14",
         ],
     );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.text("value"), "- plan 2026-10-14");
-
-    let r = sandbox.run(&dir, &["extension", "run", "Makra", "--macro", "brak"]);
-    assert_eq!(r.code, 6, "{}", r.describe());
-    let r = sandbox.run(
-        &dir,
-        &[
-            "extension",
-            "run",
-            "Makra",
-            "--macro",
-            "otwarte",
-            "--variable",
-            "plan",
-        ],
-    );
-    assert_eq!(r.code, 2, "{}", r.describe());
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
 }
 
 #[test]
@@ -5042,36 +4961,9 @@ brulion.on(\"task\", function(e) return e.task .. e.previous end)\n\
         l.get("kind").to_qstring() == "added" && l.get("text").to_qstring().contains("w.dwa(\"ł\")")
     }));
 
-    // Its settings: declared, set, refused, back to the defaults.
+    // Legacy Luau extension settings and hook execution return honest luau_removed since Stage 2.
     let r = sandbox.run(&dir, &["extension", "settings", "Licznik"]);
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("settings").len(), 2);
-    assert_eq!(r.array("settings")[0].get("current").to_integer(), 3);
-    let r = sandbox.run(
-        &dir,
-        &["extension", "settings", "Licznik", "--set", "ile=7,5"],
-    );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert!((r.array("settings")[0].get("current").to_double() - 7.5).abs() < 1e-6);
-    let r = sandbox.run(
-        &dir,
-        &["extension", "settings", "Licznik", "--set", "tryb=średnio"],
-    );
-    assert_eq!(r.code, 2, "{}", r.describe());
-    let r = sandbox.run(
-        &dir,
-        &["extension", "settings", "Licznik", "--set", "nie-ma=1"],
-    );
-    assert_eq!(r.error_code(), "unknown_setting");
-    let r = sandbox.run(
-        &dir,
-        &["extension", "settings", "Licznik", "--set", "tryb=długo"],
-    );
-    assert_eq!(r.array("settings")[1].get("current").to_qstring(), "długo");
-    let r = sandbox.run(&dir, &["extension", "settings", "Licznik", "--reset"]);
-    assert_eq!(r.array("settings")[0].get("current").to_integer(), 3);
-
-    // A hook of the new events, with the event the app would give.
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
     let r = sandbox.run(
         &dir,
         &[
@@ -5084,8 +4976,7 @@ brulion.on(\"task\", function(e) return e.task .. e.previous end)\n\
             "Zakupy",
         ],
     );
-    assert_eq!(r.code, 0, "{}", r.describe());
-    assert_eq!(r.array("values"), vec![Value::from("x ")]);
+    assert_eq!((r.code, r.error_code()), (2, "luau_removed".to_owned()));
 
     // A copy: the page and the one it requires, at the same paths; a conflict, then replaced.
     let other = sandbox.vault(&[("Inne.md", "- coś\n")]);

@@ -1118,13 +1118,18 @@ impl ExtensionRuntimeState {
                 .collect();
             let may_run = |ext: &str| runnable.contains(ext);
 
-            out.contributions.extend(
-                host_ov
+            for contrib in &host_ov.contributions {
+                if !may_run(&contrib.extension) {
+                    continue;
+                }
+                if !out
                     .contributions
                     .iter()
-                    .filter(|c| may_run(&c.extension))
-                    .cloned(),
-            );
+                    .any(|e| e.extension == contrib.extension && e.id == contrib.id)
+                {
+                    out.contributions.push(contrib.clone());
+                }
+            }
             for (k, v) in &host_ov.theme_vars {
                 let allowed = if let Some(owner) = host_ov.theme_var_owners.get(k) {
                     may_run(owner)
@@ -1152,20 +1157,31 @@ impl ExtensionRuntimeState {
                     out.theme_vars.insert(k.clone(), v.clone());
                 }
             }
-            out.input_rules.extend(
-                host_ov
-                    .input_rules
-                    .iter()
-                    .filter(|r| may_run(&r.extension))
-                    .cloned(),
-            );
-            out.tag_styles.extend(
-                host_ov
+            for rule in &host_ov.input_rules {
+                if !may_run(&rule.extension) {
+                    continue;
+                }
+                if !out.input_rules.iter().any(|e| {
+                    e.extension == rule.extension
+                        && e.r#match == rule.r#match
+                        && e.replace == rule.replace
+                        && e.word == rule.word
+                }) {
+                    out.input_rules.push(rule.clone());
+                }
+            }
+            for style in &host_ov.tag_styles {
+                if !may_run(&style.extension) {
+                    continue;
+                }
+                if !out
                     .tag_styles
                     .iter()
-                    .filter(|s| may_run(&s.extension))
-                    .cloned(),
-            );
+                    .any(|e| e.extension == style.extension && e.tag == style.tag)
+                {
+                    out.tag_styles.push(style.clone());
+                }
+            }
             for rep in &host_ov.view_replacements {
                 let norm = normalize_replaceable_view_id(&rep.builtin);
                 if !matches!(norm, "settings" | "extensions") && may_run(&rep.extension) {
@@ -1175,21 +1191,31 @@ impl ExtensionRuntimeState {
                     out.view_replacements.push(rep.clone());
                 }
             }
-            out.destinations.extend(
-                host_ov
+            for dest in &host_ov.destinations {
+                if !may_run(&dest.extension) {
+                    continue;
+                }
+                if !out
                     .destinations
                     .iter()
-                    .filter(|d| may_run(&d.extension))
-                    .cloned(),
-            );
+                    .any(|e| e.extension == dest.extension && e.view_id == dest.view_id)
+                {
+                    out.destinations.push(dest.clone());
+                }
+            }
             // (The built-ins' own commands are in `ExtensionSummary::commands`.)
-            out.commands.extend(
-                host_ov
+            for cmd in &host_ov.commands {
+                if is_builtin_extension_id(&cmd.extension) || !may_run(&cmd.extension) {
+                    continue;
+                }
+                if !out
                     .commands
                     .iter()
-                    .filter(|c| !is_builtin_extension_id(&c.extension) && may_run(&c.extension))
-                    .cloned(),
-            );
+                    .any(|e| e.extension == cmd.extension && e.command_id == cmd.command_id)
+                {
+                    out.commands.push(cmd.clone());
+                }
+            }
             out.live.clone_from(&host_ov.live);
             out.replaced.clone_from(&host_ov.replaced);
         }
@@ -1774,6 +1800,7 @@ impl ExtensionRuntimeState {
             }
         };
 
+        let now_local = clock.now_local();
         let mut host_vault = Vault::new(
             vault.root_path(),
             "",
@@ -1793,6 +1820,7 @@ impl ExtensionRuntimeState {
             Rc::new(RefCell::new(host_vault)),
             Rc::new(RefCell::new(host_index)),
             HostOptions {
+                now: Some(Rc::new(move || now_local)),
                 language: lang_code.to_string(),
                 ui_language: lang_code.to_string(),
                 dry_run: true,
@@ -2901,5 +2929,201 @@ mod tests {
         assert!(is_restricted_app_setting("showAllFileTypes"));
         assert!(is_restricted_app_setting("show_all_file_types"));
         assert!(is_restricted_app_setting("SHOW-ALL-FILE-TYPES"));
+    }
+
+    #[test]
+    fn host_overlay_deduplicates_disk_wasm_plugin_entries() {
+        let fixture_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm");
+        let wasm_bytes = std::fs::read(&fixture_path).expect("read e2e_smoke.wasm fixture");
+        let fs = Arc::new(MemFs::new());
+        let root = "/vault";
+        let rel = "Plugins/Smoke.md";
+        let ext_id = format!("wasm:{rel}");
+        let note = "---\ntags: [plugin, wasm]\nwasm: e2e_smoke.wasm\npermissions: [write, app, ai]\n---\n\nSmoke.\n";
+        fs.mkdir_p("/vault/Plugins");
+        fs.write_file("/vault/Plugins/e2e_smoke.wasm", &wasm_bytes, None);
+        fs.write_file("/vault/Plugins/Smoke.md", note.as_bytes(), None);
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+            civil::date(2026, 12, 13).at(10, 0, 0, 0),
+            1_797_156_000_000,
+        ));
+        let mut vault = Vault::new(
+            root,
+            "/vault/.brulion/state",
+            Arc::clone(&fs) as Arc<dyn VaultFs>,
+            Arc::new(OverlayVaultClock {
+                clock,
+                time_zone: TimeZone::UTC,
+            }),
+        );
+        vault.open().expect("open vault");
+        let index = build_index(&mut vault);
+
+        let review = crate::extensions_m9b::extensions_approval_review(
+            fs.as_ref(),
+            Some(root),
+            Some(&index),
+            &crate::protocol::ExtensionApprovalReviewParams {
+                id: ext_id.clone(),
+                path: None,
+            },
+            UiLanguage::Pl,
+        )
+        .expect("review");
+        crate::extensions_m9b::extensions_approve_version(
+            fs.as_ref(),
+            root,
+            Some(&index),
+            &crate::protocol::ExtensionApproveVersionParams {
+                id: ext_id.clone(),
+                path: None,
+                expected_hash: review.hash,
+                enable: Some(false),
+            },
+            UiLanguage::Pl,
+            1,
+        )
+        .expect("approve");
+
+        let mut enabled = HashMap::new();
+        enabled.insert(ext_id.clone(), true);
+
+        let mut state = ExtensionRuntimeState::default();
+        let (base, _) = state.collect_overlay_with_inspected(
+            fs.as_ref(),
+            Some(root),
+            Some(&index),
+            &enabled,
+            UiLanguage::Pl,
+            false,
+        );
+        assert!(!base.commands.is_empty(), "commands");
+        assert!(!base.destinations.is_empty(), "destinations");
+        assert!(!base.contributions.is_empty(), "contributions");
+        assert!(!base.input_rules.is_empty(), "input_rules");
+        assert!(!base.tag_styles.is_empty(), "tag_styles");
+
+        // Simulate a stale/overlapping host_overlay carrying the exact same disk wasm entries.
+        let mut dup = ExtensionAppOverlayDto {
+            commands: base
+                .commands
+                .iter()
+                .filter(|c| c.extension == ext_id)
+                .cloned()
+                .collect(),
+            destinations: base
+                .destinations
+                .iter()
+                .filter(|d| d.extension == ext_id)
+                .cloned()
+                .collect(),
+            contributions: base
+                .contributions
+                .iter()
+                .filter(|c| c.extension == ext_id)
+                .cloned()
+                .collect(),
+            input_rules: base
+                .input_rules
+                .iter()
+                .filter(|r| r.extension == ext_id)
+                .cloned()
+                .collect(),
+            tag_styles: base
+                .tag_styles
+                .iter()
+                .filter(|s| s.extension == ext_id)
+                .cloned()
+                .collect(),
+            ..ExtensionAppOverlayDto::default()
+        };
+        // Also add one unique command to ensure genuine new host_overlay entries are kept.
+        dup.commands.push(ExtensionPaletteCommandDto {
+            extension: ext_id.clone(),
+            extension_title: "Smoke".to_owned(),
+            command_id: "only-in-host".to_owned(),
+            label: "Only in host".to_owned(),
+            key: None,
+        });
+        state.set_host_overlay(Some(dup));
+
+        let (merged, _) = state.collect_overlay_with_inspected(
+            fs.as_ref(),
+            Some(root),
+            Some(&index),
+            &enabled,
+            UiLanguage::Pl,
+            false,
+        );
+        for cmd in &base.commands {
+            let count = merged
+                .commands
+                .iter()
+                .filter(|c| c.extension == cmd.extension && c.command_id == cmd.command_id)
+                .count();
+            assert_eq!(
+                count, 1,
+                "command {} must not be duplicated",
+                cmd.command_id
+            );
+        }
+        assert_eq!(
+            merged
+                .commands
+                .iter()
+                .filter(|c| c.extension == ext_id && c.command_id == "only-in-host")
+                .count(),
+            1
+        );
+        for dest in &base.destinations {
+            let count = merged
+                .destinations
+                .iter()
+                .filter(|d| d.extension == dest.extension && d.view_id == dest.view_id)
+                .count();
+            assert_eq!(
+                count, 1,
+                "destination {} must not be duplicated",
+                dest.view_id
+            );
+        }
+        for contrib in &base.contributions {
+            let count = merged
+                .contributions
+                .iter()
+                .filter(|c| c.extension == contrib.extension && c.id == contrib.id)
+                .count();
+            assert_eq!(
+                count, 1,
+                "contribution {} must not be duplicated",
+                contrib.id
+            );
+        }
+        for rule in &base.input_rules {
+            let count = merged
+                .input_rules
+                .iter()
+                .filter(|r| {
+                    r.extension == rule.extension
+                        && r.r#match == rule.r#match
+                        && r.replace == rule.replace
+                        && r.word == rule.word
+                })
+                .count();
+            assert_eq!(
+                count, 1,
+                "input rule {} must not be duplicated",
+                rule.r#match
+            );
+        }
+        for style in &base.tag_styles {
+            let count = merged
+                .tag_styles
+                .iter()
+                .filter(|s| s.extension == style.extension && s.tag == style.tag)
+                .count();
+            assert_eq!(count, 1, "tag style {} must not be duplicated", style.tag);
+        }
     }
 }

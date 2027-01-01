@@ -595,41 +595,41 @@ fn requests_are_checked() {
             "load",
             "load",
             r#"{"id":"zywy","source":"local n = 1","title":"Żywy","permissions":["write","app"]}"#,
-            "",
-            "",
+            bad,
+            "source",
         ),
         (
             "load permissions as text",
             "load",
-            r#"{"id":"a","source":"x = 1","permissions":"write, ai"}"#,
+            r#"{"id":"a","wasmBase64":"AGFzbQEAAAA=","permissions":"write, ai"}"#,
             "",
             "",
         ),
         (
             "load permissions of numbers",
             "load",
-            r#"{"id":"a","source":"x = 1","permissions":[1]}"#,
+            r#"{"id":"a","wasmBase64":"AGFzbQEAAAA=","permissions":[1]}"#,
             bad,
             "permissions",
         ),
         (
-            "load without source",
+            "load without wasmBase64",
             "load",
             r#"{"id":"a"}"#,
             bad,
-            "source",
+            "wasmBase64",
         ),
         (
             "load blank source",
             "load",
             r#"{"id":"a","source":" "}"#,
             bad,
-            "source",
+            "wasmBase64",
         ),
         (
             "load without id",
             "load",
-            r#"{"source":"x = 1"}"#,
+            r#"{"wasmBase64":"AGFzbQEAAAA="}"#,
             bad,
             "id",
         ),
@@ -645,14 +645,14 @@ fn requests_are_checked() {
             "load",
             r#"{"id":"a","source":"x = 1","wasmBase64":"AGFzbQEAAAA="}"#,
             bad,
-            "wasmBase64",
+            "source",
         ),
         (
             "load blank wasm",
             "load",
             r#"{"id":"a","wasmBase64":" "}"#,
             bad,
-            "source",
+            "wasmBase64",
         ),
         ("unload", "unload", r#"{"id":"a"}"#, "", ""),
         ("unload nothing", "unload", "{}", bad, "id"),
@@ -954,14 +954,14 @@ fn the_texts_of_the_checks_are_the_cpps() {
         message("scroll", r#"{"dy":0}"#),
         "scroll needs dx or dy: pixels, not 0 (positive: down, right)"
     );
-    assert_eq!(message("eval", r#"{"code":" "}"#), "eval needs Luau code");
+    assert_eq!(message("eval", r#"{"code":" "}"#), "eval needs code");
     assert_eq!(
         message("load", r#"{"id":"a","source":" "}"#),
-        "load needs the extension's Luau source or wasmBase64"
+        "load needs the plugin's wasmBase64"
     );
     assert_eq!(
         message("load", r#"{"id":"a","source":"x","wasmBase64":"AGFzbQ=="}"#),
-        "load takes source or wasmBase64, not both"
+        "luau_removed: load accepts wasmBase64 only (Luau source was removed in Plugin Kernel Stage 2)"
     );
     assert_eq!(
         message("pluginDocsRead", r#"{"id":" "}"#),

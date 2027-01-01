@@ -152,12 +152,7 @@ numbers keep `.` regardless of system locale.
 
 ## Types
 
-The API declarations live in `rust/crates/brulion-extensions/builtin/brulion.d.luau` as Luau types.
-In the current pure-Rust build, Luau's C++ Analysis library has no Rust binding:
-`rust/crates/brulion-extensions/src/typecheck.rs` defines the `TypeChecker` trait and ships
-`NoTypeChecker` (`available() == false`), so saving a page or running `brulion.checkExtension`
-returns no type warnings and reports that no checker is active. External editors that understand
-Luau declarations can still use `brulion.d.luau`.
+The legacy Luau declaration file (`brulion.d.luau`) and `typecheck.rs` trait were removed in Plugin Kernel Stage 2 along with the Luau VM. WebAssembly plugins built in Blood or Rust are statically type-checked by their own compilers (`blood check` / `cargo check`). `brulion.checkExtension` remains an explicit honest gap until static WASM ABI v2 manifest/capability validation replaces it.
 
 * **Nonstrict** by default when run under a Luau checker: unknown globals and functions
   (`brulion.raed`, `brulion.ui.colum`), a call with a wrong count of arguments, a `nil` called.
@@ -2851,168 +2846,120 @@ Home:7
 
 | Limit | |
 |---|---|
-| Time | 5 s per call, load, and continuation in the app (`DEFAULT_VM_LIMITS`, `src-tauri/src/extensions_vm/`); 2 s in the console (`CONSOLE_VM_LIMITS`) |
-| Memory | 64 MB for all extensions of the notebook together |
+| Time | 5 s per call, load, and continuation in the app (`DEFAULT_WASM_LIMITS` in `rust/crates/brulion-wasm-plugins/`) |
+| Memory | 64 MB per WASM linear memory (`wasmi` fuel + store limiter) |
 | A view | 2000 lines, 24 controls in a row, 32 levels of columns |
 | A macro | 250 ms a call (two timeouts in a row: not run again until the extension loads again), 32 pieces and 400 characters; 200 macros and 2 s of calls per note and round of changes; 256 macros (and as many template variables) per extension |
 | A template variable | 1 s a call, 20 000 characters |
 | `brulion.blocks` | 20 000 blocks |
 | `brulion.search` / `brulion.query` | 200 hits / 1000 items |
 | `brulion.sorted` | 100 000 texts |
-| `brulion.log`, `print` | 4000 characters a line |
+| `brulion.log` | 4000 characters a line |
 | `brulion.timer` | 1 … 86 400 s; a label of 100 characters, a message of 300 (cut, one line); one timer per extension |
 | `brulion.notify` | a text of 1000 characters, a title of 80 (cut, one line); the app's 10 an hour from one extension |
 | Questions | a prompt's first line 300 characters, under it 200 lines and 10 000 characters (cut, "…"); `brulion.choose` 500 options of 500 characters, `brulion.form` 50 fields (more: an error); a label 200 characters, a text field's value 10 000 |
 | `brulion.settings` | 32 settings, a text of 4000 characters, 64 KB of values per extension (on this device) |
-| `brulion.require` | 16 pages deep; only extension pages approved and on here; a cycle is an error |
 | `ctx.selection` | 200 000 characters |
 | `brulion.ai` | 200 000 characters and 8 pictures a request, 64 tools, 5 minutes an answer (8 MB at most); 64 requests of one command or action (its questions to the user start no new count), 4 of one extension waiting at a time; on the device also the model's context (a longer request is cut) and 2 048 tokens an answer |
 | Hooks | 256 in all; three failures in a row take one off; hooks answering hooks end after four rounds; 200 `"task"` events of one burst; 5 000 writes, 4 MB added and 30 requests to the model in an hour by one extension, then its reactions are switched off until the user switches it on again, as after pages made more than 100 times in answer to changes from outside; 10 messages in an hour, more are not shown; a page written here and outside in turns: 30 times |
 | Values crossing | 64 levels of nesting |
 | `brulion.app` | an item's label 100 characters (one line), tooltip 300, `insert` 20 000; 16 items of one extension in a slot, 64 in all (the bottom navigation 2 in all, the keyboard's toolbar and the share dialogs 4 of one extension, 8 in all); 200 theme tokens per extension; a toast's text 300 characters (cut) |
 
-* One VM per notebook (made again when the language changes or on "Reload extensions"; an extension
-  page that changes is loaded again alone). Every extension has an environment of its own (its
-  globals) whose reads fall through to the frozen standard library, and its own read-only `brulion`; the
-  library tables, the string metatable and the globals are read-only (`luaL_sandbox`). Nothing
-  reaches files, the network, processes or the environment (`brulion.ai` goes to the model the device's
-  settings name; a view's `brulion.ui.pictures` from the internet are fetched by the app as a note's
-  pictures are — once the user allows it, never from this device's or its private network's
-  hosts without "Show", and the script never sees their bytes): Luau's library has no `io`,
-  `os.execute`, `require`, `load`, `string.dump`; `print` goes to the event log. Brulion compiles
-  the source itself — scripts never see a compiler or a bytecode loader.
+* **Luau was removed in Plugin Kernel Stage 2.** Extensions run exclusively as WebAssembly modules
+  inside the pure-Rust `wasmi` interpreter (`rust/crates/brulion-wasm-plugins/`) with zero WASI,
+  zero filesystem imports, zero network imports, and zero process imports. Legacy Luau endpoints
+  (`app eval`, `app load --code/--file/--stdin`, `extensions.sandboxEvalConsole`, built-in Luau
+  overrides, and `file:*.luau` / ```` ```luau ```` notes) return explicit `luau_removed` errors.
 * **Notes only**: `brulion.write` and `brulion.appendToPage` make and change pages (`.md` files; a name's
   leading dots and `..` are taken out), `brulion.appendToJournal` writes daily notes, and `brulion.replaceBlock`,
   `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` and `brulion.setProperty` take only the ref of a line of a
-  note the index knows. `brulion.attachments` lists the other files' paths and reads none of them. No function reads or writes another file of the
+  note the index knows. `brulion.attachments` lists the other files' paths and reads none of them. No host call reads or writes another file of the
   notebook's folder — `.git/config`, `.brulion/config.json`, `.obsidian/`, the attachments —
-  whatever text a script passes as a name or a ref (`rust/crates/brulion-extensions/tests/host.rs`: `refs_name_notes_only`).
-* **Time**: 5 s per call (and per resume and load) in the app (`DEFAULT_VM_LIMITS`,
-  `src-tauri/src/extensions_vm/`); 2 s in the console (`CONSOLE_VM_LIMITS`). The VM's interrupt
-  callback runs on the engine's own thread at loop back edges, calls, returns, and every step of
-  the pattern matcher (the plain string search uses a linear search in
-  `rust/crates/brulion-extensions/src/search.rs`); past the deadline the call's thread is yielded
-  (a yield never unwinds through `pcall`, so the script cannot catch it) and an error is raised
-  wherever a yield is impossible.
-* **Memory**: 64 MB through the allocator; a refused allocation ends the call (sticky, not
-  catchable either). After either limit the VM stays usable.
-* **Errors** name the extension and the line (`silownia:412: …`, a traceback); errors of the host's
-  functions too (`brulion.replaceBlock: stale: …`).
-* **Hostile extensions**: loops forever, in `pcall`, in an error handler, a coroutine or a sort's
-  comparator, backtracking patterns, long plain searches, memory exhaustion, endless recursion, a
-  module that never ends, modules in a cycle, a megabyte of question, thousands of options or
-  fields, a long timer label, sandbox escape attempts, and writes to the library or to `brulion`
-  end within these limits with the engine still usable afterwards
-  (`rust/crates/brulion-extensions/tests/hostile.rs`, calling `hostile_self_test` from
-  `rust/crates/brulion-extensions/src/selftest.rs`). The browser edition does **not** run Luau
-  (`src-wasm/Cargo.toml` sets `mlua-sys` to `external` to skip building `luau0-src` on freestanding
-  `wasm32`). The memory cases run with twenty times the time limit so they must end by the memory
-  limit (`hostile.rs` `memory_ends_by_the_memory_limit`: a 5 ms limit).
-* Values cross between the host and Luau through `rust/crates/brulion-extensions/src/convert.rs`
-  (`Variant`, raw reads only — no metamethods run script code): a whole number arrives as an integer,
-  a sequence table as a list, any other table as a map, bounded at `MAX_DEPTH = 64`.
-* Rust crates under `rust/crates/brulion-*` enforce `#![forbid(unsafe_code)]`; `mlua` compiles the
-  vendored Luau VM via `luau0-src` (`rust/Cargo.toml`).
+  whatever text a plugin passes as a name or a ref.
+* **Time & memory**: `wasmi` enforces instruction fuel budgeting and linear memory caps per plugin
+  instance; trapping or exhausting fuel leaves the host and every other plugin usable and rolls
+  back staged registrations atomically.
+* **Pure Rust `#![forbid(unsafe_code)]`**: all `rust/crates/brulion-*` crates and `src-tauri/src/main.rs`
+  forbid `unsafe` code; built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) run inside
+  `wasmi` across desktop, Android, and browser WASM.
 
 ## Current app status and known gaps
 
-The Rust extension engine (`brulion-extensions`) implements the full API described above, and
-`tests/scripts/extensions-api-manifest.json` (checked by `tests/scripts/tst_extensions_manifest.py`)
-tracks every function, `brulion.app` operation, `brulion.on` event, UI slot, and replaceable view
-against either a real desktop E2E test or an explicit gap tied to `TODO.md`.
+The pure-Rust WASM Plugin Kernel (`brulion-wasm-plugins` + `plugins/brulion-plugin-sdk`)
+implements the full API described above, and `tests/scripts/extensions-api-manifest.json` (checked
+by `tests/scripts/tst_extensions_manifest.py`) tracks every host-call operation, `brulion.ui`
+builder, `brulion.app` operation, hook event, UI slot, and replaceable view against either a real
+desktop E2E test or an explicit gap tied to `TODO.md`.
 
 In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the following gaps remain:
 
 | Area | Missing or partial items | Closing `TODO.md` item |
 |---|---|---|
-| **A new day (`brulion.on("day")`)** | It runs, and is tested in Rust alone (`src-tauri/src/{reactions,extensions_vm}.rs`): no desktop test makes midnight pass. The browser edition runs no reactions at all, by design ("Hooks"). | untracked |
-| **Timers & notifications** | Persistent extension timers (`brulion.timer`, `brulion.stopTimer`), global `ShellTimerBanner` countdown/stop, restart persistence, completion reactions, and `brulion.notify` (OS delivery / foreground toast, 10/hr limiter, vault-jailed page link, honest `false` + reason) shipped in `#1242` and `#1247` (`tests/desktop/extension-timers-notify.test.mjs`). `brulion.ui.timer` still renders inside the Extensions preview without a dedicated desktop E2E test. | untracked |
-| **UI slots: context in the desktop app, phone and share checks** | All eleven places show their items (`selectSlotItems` in `web/src/shell/ShellContributionItems.tsx` keeps each place's limits; any icon of `BRULION_ICONS`, a puzzle piece for another name), an item with `run` runs that command of the palette, and a command's suggested `key` is taken while it is free (`web/src/shell/extensionShortcuts.ts`) and listed in Settings → Keyboard shortcuts (`tests/desktop/extension-ui-slots.test.mjs`). Still partial: in the desktop and Android app a command run from an item gets only the page it was used on (`ctx.page`) — `ext_vm_run_command` (`src-tauri/src/extensions_vm/`) takes no block, selection, tree row or share yet, while the browser edition's commands (built-ins and WASM plugins, `CommandContext` in `rust/crates/brulion-app-shell/src/ext_command.rs`) get `ctx.block`, `ctx.selection`, `ctx.path`, `ctx.folder` and `ctx.shared`. `bottomNav` and `keyboardToolbar` have no running-app test at phone width and `share` none on Android (Vitest: `web/src/shell/extensionContributionSlots.test.tsx`); `ctx.shared.files` is not filled (a share of files passes its edited text), the browser's share target and "Open with" show no share actions (Android's share sheet and Export page do), and the keyboard's toolbar reads `ctx.block` as the page was last saved. | untracked |
-| **Macros, template variables, view blocks & panels** | Shipped in `#1329` (`rust/crates/brulion-app-shell/tests/extensions_in_note.rs`, `web/src/shell/extensionsInNote.test.tsx`): `brulion.macro` evaluates real WASM built-in/approved macros via `extMacroCache.ts` + `InlineMacroChip` (removed fake `eval_builtin_extension_macro` stub), fenced ```` ```view ```` blocks render `InlineExtensionViewBlock.tsx`, `brulion.view` `panel` views render in the Inspector (`InspectorExtensionPanels.tsx`, e.g. `nawyki/dzien`), and `brulion.variable` expands `{{extension/variable}}` in `expand_template_text`. No dedicated `tests/desktop/*.test.mjs` test covers them yet. | untracked |
+| **A new day (`"day"` hook)** | It runs, and is tested in Rust alone (`src-tauri/src/{reactions,extensions_vm}/`): no desktop test makes midnight pass. The browser edition runs no reactions at all, by design ("Hooks"). | untracked |
+| **Timers & notifications** | Persistent extension timers (`brulion.timer`, `brulion.stopTimer`), global `ShellTimerBanner` countdown/stop, restart persistence, completion reactions, and `brulion.notify` (OS delivery / foreground toast, 10/hr limiter, vault-jailed page link, honest `false` + reason) shipped in `#1242` and `#1247` (`tests/desktop/extension-timers-notify.test.mjs`). `brulion.timer.list`, `brulion.ui.timerBanner`, `brulion.ui.grid`, `brulion.ui.mutedText`, and `brulion.ui.styledText` have no dedicated desktop E2E assertion yet. | untracked |
+| **UI slots & decorators** | All eleven contribution slots show their items (`selectSlotItems` in `web/src/shell/ShellContributionItems.tsx`), an item with `run` runs that command of the palette, and a command's suggested `key` is taken while it is free (`web/src/shell/extensionShortcuts.ts`). Still partial: in the desktop and Android app a command run from an item gets only `ctx.page` (not block, selection, tree row, or share); `bottomNav` and `keyboardToolbar` have no running-app test at phone width and `share` none on Android. `brulion.app.decorate` and `brulion.app.decorators` are implemented in `host_dispatch.rs` and await the Stage 3 typed slot tree and `<BuiltIn />` UI renderer. | untracked |
+| **Macros, template variables, view blocks & panels** | Shipped in `#1329` (`rust/crates/brulion-app-shell/tests/extensions_in_note.rs`, `web/src/shell/extensionsInNote.test.tsx`): plugin macros evaluate real WASM built-in/approved macros via `extMacroCache.ts` + `InlineMacroChip`, fenced ```` ```view ```` blocks render `InlineExtensionViewBlock.tsx`, `panel` views render in the Inspector (`InspectorExtensionPanels.tsx`), and template variables expand in `expand_template_text`. No dedicated `tests/desktop/*.test.mjs` test covers them yet. | untracked |
 | **Input rules, tag styles & view replacement** | Shipped in `#1249` (`tests/desktop/extension-input-rules-tag-styles-replace.test.mjs`, `rust/crates/brulion-app-shell/tests/ext_input_rules_tag_styles_replace_view.rs`): `brulion.app.inputRule` runs alongside the 9 built-in rules, `brulion.app.tagStyle` tints blocks in edit/reading mode and single-page exports, `replaceView("journals", ...)` normalizes to `"journal"`, and `params` are forwarded. | untracked |
-| **Other missing app features** | Also described above but missing in the desktop app: **New extension** in the palette, **Copy to another notebook** (only `brulion-cli`), **Run Luau block**, chat partners (`chat = true`), and settings of non-built-in extensions (`extension_settings_schema` in `extensions_m9b.rs` returns `unsupported`). | Untracked (proposed follow-up TODOs) |
-| **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm/` (`host_raw.on_status` is unset), so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |
-| **Type checking** | Luau's C++ Analysis library has no Rust binding (`NoTypeChecker` in `rust/crates/brulion-extensions/src/typecheck.rs`), so saving or checking a page emits no type warnings. | Not yet tracked (see "Types") |
+| **Other missing app features** | Creating a new plugin from the command palette (Stage 5), copying a plugin to another notebook (only `brulion-cli`), chat partners (`chat = true`), and settings of non-built-in plugins (`extension_settings_schema` in `extensions_m9b.rs` returns `unsupported`). `brulion.checkExtension` is exercised by `plugins/asystent` unit paths and has no dedicated `e2e_smoke.wasm` desktop E2E assertion yet. | Untracked (proposed follow-up TODOs) |
+| **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm/`, so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |
 
 ## Layers
 
 | Where | What |
 |---|---|
-| `mlua` + `luau0-src` (`rust/Cargo.lock`) | Stock Luau 0.748 VM and compiler built via `mlua` (`0.24.1+luau748`); `src-tauri/src/main.rs` pins `LC_NUMERIC=C` |
-| `rust/crates/brulion-extensions/src/engine/` | `Engine`: sandboxed VM (`mod.rs`, `env.rs`), `brulion.*` API (`api.rs`), `brulion.app.*` (`app.rs`), settings (`settings.rs`), Luau prelude (`src/prelude/*.luau`) |
+| `rust/crates/brulion-wasm-plugins/` & `plugins/` | Pure-Rust `wasmi` runtime (`src/engine.rs`, `src/host_dispatch.rs`, `src/abi.rs`, `src/builtin.rs`), guest SDK (`plugins/brulion-plugin-sdk/`), built-in WASM plugins (`plugins/{nawyki,silownia,fiszki,asystent}`), and ABI v2 E2E fixtures (`plugins/{e2e-smoke,e2e-hooks,example-hello}`) |
+| `rust/crates/brulion-extensions/src/types.rs` | Shared pure-Rust metadata, result, `HOOK_EVENTS`, `Limits`, and resource types |
 | `rust/crates/brulion-extensions/src/appapi.rs` | `brulion.app` validation: theme tokens, `contribution_slots()`, `replaceable_views()`, `app_operations()`, `is_app_change()`, input rules, tag styles |
-| `rust/crates/brulion-extensions/src/host.rs` | `Host` trait and `Variant` bridge values exchanged between extensions and the app |
-| `rust/crates/brulion-extensions/src/notebookhost.rs` | `NotebookHost`: `Host` over a `Vault` and `VaultIndex`, ref resolution, content-preserving edits, dry-run mode for CLI checks and edits |
+| `rust/crates/brulion-extensions/src/host.rs` | `Host` trait and `Variant` bridge values exchanged between plugins and the app |
+| `rust/crates/brulion-extensions/src/notebookhost.rs` | `NotebookHost`: `Host` over a `Vault` and `VaultIndex`, ref resolution, content-preserving edits |
 | `rust/crates/brulion-extensions/src/blockedit.rs` | Pure block and line edits (`replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `replaceLine`, `plainWords`) |
-| `rust/crates/brulion-extensions/src/viewtree.rs` | Typed `parse_view` tree and field validation behind `brulion.ui` |
-| `rust/crates/brulion-extensions/src/convert.rs` | Raw value conversion between `Variant` and Luau values (`MAX_DEPTH = 64`, no metamethods) |
-| `rust/crates/brulion-extensions/src/sandbox.rs` | Dry-run `checkExtension` / `checkExtensionPage` loader in an isolated engine |
-| `rust/crates/brulion-extensions/src/typecheck.rs` | `TypeChecker` trait and `NoTypeChecker` (Analysis has no Rust binding yet); declarations live in `builtin/brulion.d.luau` |
-| `rust/crates/brulion-extensions/src/selftest.rs` | Hostile extension self-tests (`hostile_self_test`, invoked by `rust/crates/brulion-extensions/tests/hostile.rs`) |
+| `rust/crates/brulion-extensions/src/viewtree.rs` | Typed `parse_view` tree and field validation behind `ui.*` |
 | `rust/crates/brulion-extensions/src/events.rs` | `ChangeBatch`, `Origin`, `task_states`, `changed_tasks`, echo suppression, and chain depth limit (`MAX_DEPTH`) |
-| `rust/crates/brulion-extensions/src/reactions.rs` | `Reactions`: which notes changed (`VaultIndex::take_replaced`) and who changed them, and the queue of the calls to make — merged, bounded, a hook taken off after three failures |
+| `rust/crates/brulion-extensions/src/reactions.rs` | `Reactions`: which notes changed (`VaultIndex::take_replaced`) and who changed them, bounded queue, three-strike hook removal |
 | `rust/crates/brulion-extensions/src/share.rs` | Copying extensions and required shared pages between notebooks and storing approvals |
-| `rust/crates/brulion-extensions/src/pageextension.rs` | Extension page detection, IDs, code block extraction, permissions, approval hashes, and diffs |
+| `rust/crates/brulion-extensions/src/pageextension.rs` | Extension page detection, IDs, permissions, approval hashes, and diffs |
 | `rust/crates/brulion-extensions/src/macros.rs` | `macro_view_from`, `variable_text_from`, and `MacroCache` |
-| `rust/crates/brulion-extensions/src/builtin.rs` | Built-in extension metadata and bundled read-only data under `rust/crates/brulion-extensions/builtin/` (`exercises.json`, `exercise-instructions.json`, `exercise-instructions-pl.json`) and `docs/EXTENSIONS.md` |
-| `rust/crates/brulion-wasm-plugins/` & `plugins/` | Pure-Rust `wasmi` runtime (`engine.rs`, `host_dispatch.rs`, `builtin.rs`), guest SDK (`plugins/brulion-plugin-sdk`), and compiled built-in WASM plugins (`plugins/{nawyki,silownia,fiszki,asystent}`) |
+| `rust/crates/brulion-extensions/src/builtin.rs` | Built-in extension metadata and bundled read-only data under `rust/crates/brulion-extensions/builtin/` and `docs/EXTENSIONS.md` |
 | `rust/crates/brulion-markdown/src/macros.rs` | Markdown syntax for `{{ext:…}}` macros, arguments, and fenced ```` ```view ```` blocks |
-| `rust/crates/brulion-syntax/src/luau.rs` | Luau syntax highlighting lexer |
+| `rust/crates/brulion-syntax/src/blood.rs` | Blood syntax highlighting lexer (replaces the retired Luau lexer) |
 | `rust/crates/brulion-ai/` | Provider request/response formatting, HTTP client, local model metadata and chat formats |
-| `rust/crates/brulion-app-shell/src/` | Shared RPC contract and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol/`, `shell.rs`) — the live app layer |
-| `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
-| `src-tauri/src/extensions_vm/` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android VM worker actor hosting both Luau (`Engine`) and WASM (`WasmEngine`) plugins, console ring buffer, approvals, and AI provider execution |
-| `src-tauri/src/reactions.rs` | when they run: `ReactionFeed` collects what happens in the app (writes, the watcher, a sync, the view, the day, the ends of timers), `connect` asks the app whether anything may run and hands each round to the VM's thread (`VmSession::react` in `extensions_vm/`) |
+| `rust/crates/brulion-app-shell/src/` | Shared RPC contract and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol/`, `shell/`) |
+| `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `wasm.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
+| `src-tauri/src/extensions_vm/` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android WASM worker actor (`WasmEngine`), console ring buffer, approvals, and AI provider execution |
+| `src-tauri/src/reactions.rs` | `ReactionFeed` collects app events and dispatches rounds to the VM thread (`VmSession::react`) |
 | `web/src/views/ExtensionsView.tsx` & `web/src/views/ExtensionHostView.tsx` | Settings → Extensions management screen and routed extension view host |
 | `web/src/views/{GymView,HabitsView,FlashcardsView}.tsx` | Built-in domain screens |
-| `web/src/shell/ExtensionViewRenderer.tsx` | React renderer for `brulion.ui` typed view trees |
+| `web/src/shell/ExtensionViewRenderer.tsx` | React renderer for declarative `ui.*` typed view trees |
 | `web/src/shell/ShellContributionItems.tsx` | `<ExtensionSlot>` / `<ShellContributionItems>` for contributed UI items |
 | `web/src/shell/ShellExtensionApproval.tsx`, `ShellExtensionQuestion.tsx`, `ShellExtensionSettings.tsx` | Approval diff modal, `ask`/`choose`/`form` dialog, and built-in extension settings dialog |
 
-*(Note: `brulion-app-extensions` exists in the workspace but is not linked by any shipping app;
-see `TODO.md`.)*
-
-A call is **recorded** while recording is on: the read functions of `brulion` note what they read
-into `Reads` — what makes a macro computed again.
-
-To add a new function to `brulion`: implement it in
-`rust/crates/brulion-extensions/src/engine/api.rs` (or `app.rs` / `prelude/ui.luau`), add any
-needed host method to `Host` (`src/host.rs`, `src/notebookhost.rs`, and fakes), declare it in
-`builtin/brulion.d.luau`, add unit tests in `rust/crates/brulion-extensions/tests/`, add it to
-`tests/scripts/extensions-api-manifest.json` (with a desktop test or honest gap), and document it
-here and in `docs/guide/{en,pl,de}/`. Both `rust/crates/brulion-extensions/tests/docs.rs` and
-`tests/scripts/tst_extensions_manifest.py` fail until everything stays in sync.
-
-**Why Luau**: of eleven languages measured with the same extensions, tests and hostile scripts (the
-extension language experiment, branch `experiment/extension-languages`), it was the only ready-made
-one whose sandbox, time limit and memory limit held without changes — and the fastest.
+To add a new host operation to the WASM Plugin Kernel: implement it in
+`rust/crates/brulion-wasm-plugins/src/host_dispatch.rs` (and expose it in
+`plugins/brulion-plugin-sdk/src/`), add any needed host method to `Host` (`src/host.rs`,
+`src/notebookhost.rs`, and fakes), add unit tests in `rust/crates/brulion-wasm-plugins/tests/`,
+add it to `tests/scripts/extensions-api-manifest.json` (with a desktop test or honest gap), and
+document it here and in `docs/guide/{en,pl,de}/`. `tests/scripts/tst_extensions_manifest.py` fails
+until everything stays in sync.
 
 ## Tests
 
 ### Rust unit and integration tests
 
-* `rust/crates/brulion-extensions/tests/`:
-  * `app.rs`: `brulion.app` theme tokens, layers, contribution slots and limits, operations, input rules, tag styles, view replacement, permissions, and hostile inputs.
-  * `api.rs`: reading/writing helpers, blocks/pages by property, `plain`, `path`, queries, attachments, links, revision, dates, recurrences, line edits, stale/forged refs, and permissions.
-  * `engine.rs`, `host.rs`, `hostile.rs`, `shared.rs`, `pages.rs`, `viewtree.rs`, `themes.rs`: VM sandbox escapes, limits, questions, views, hooks, evaluation, locales, shared code, approvals, settings, and typed view trees.
-  * `events.rs`: `ChangeBatch`, task matching across edits, echo suppression, chain depth cut-off, daily note events, and bursts.
-  * `macros.rs`: macros and template variables, read tracking, cache invalidation, bounds, timeouts, and denied mutations.
-  * `flashcards.rs`, `habits.rs`, `gym.rs`, `assistant.rs`, `samples.rs`: built-in extensions and sample extensions on real notebooks.
-  * `docs.rs`: executes every ```` ```luau ```` example in `docs/EXTENSIONS.md`, `docs/SYNTAX.md`, and `docs/guide/{en,pl,de}/`, checks example parity across all three languages, and verifies all four API references name every `brulion.*` function and hook event.
+* `rust/crates/brulion-extensions/tests/`: `encrypted_page_collisions.rs`, `macros.rs`, `pages.rs`, `reactions.rs`, `themes.rs`, `flashcards.rs`, `habits.rs`, `gym.rs`, `assistant.rs`.
 * `rust/crates/brulion-markdown/tests/macros.rs` and `proptests_macros.rs`: macro and view-block syntax and property tests.
-* `rust/crates/brulion-syntax/tests/luau.rs`, `luau_edges.rs`, and `luau_proptests.rs`: Luau lexer highlighting.
+* `rust/crates/brulion-syntax/tests/blood.rs`: Blood lexer highlighting.
 * `rust/crates/brulion-sync/tests/cardmerge.rs`: merging card review states across devices.
 * `rust/crates/brulion-wasm-plugins/tests/`: `runtime.rs`, `builtin_commands.rs`, `builtin_freshness.rs`, `nawyki_wasm.rs`, `silownia_wasm.rs`, `fiszki_wasm.rs`, `asystent_wasm.rs`.
-* `rust/crates/brulion-app-shell/tests/`: `extension_commands.rs`, `external_changes.rs`, `flashcards_occlusion_tracked.rs`, `flashcards_regression.rs`.
+* `rust/crates/brulion-app-shell/tests/`: `extension_commands.rs`, `external_changes.rs`, `flashcards_occlusion_tracked.rs`, `flashcards_regression.rs`, `damaged_store_files.rs`, `settings_parity_m7.rs`.
 * `rust/crates/brulion-ai/tests/`: `ai.rs`, `local.rs`, `localfiles.rs`, `gguf.rs`, `cpus.rs`, `proptests.rs`.
 
 ### Manifest and documentation drift check
 
-* `tests/scripts/tst_extensions_manifest.py` (run by `.github/workflows/script-tests.yml`): parses the Rust engine (`api.rs`, `env.rs`, `app.rs`, `mod.rs`, `appapi.rs`, `prelude/ui.luau`) and fails if any function, `brulion.app` operation, hook event, UI slot, or replaceable view is missing or stale in `tests/scripts/extensions-api-manifest.json`, if a `"tested"` entry points to a missing test file or match, if a `"gap"` entry omits its `reason` / `TODO.md` link or is missing from `docs/EXTENSIONS.md` or `docs/guide/{en,pl,de}/`, if any backticked repo path in `docs/EXTENSIONS.md` (`## Sandbox and limits`, `## Layers`, `## Tests`) does not exist on disk, if developer internals leak into the user-facing guides, or if stale Qt/C++/QML references return to `docs/EXTENSIONS.md`.
+* `tests/scripts/tst_extensions_manifest.py` (run by `.github/workflows/script-tests.yml`): parses `rust/crates/brulion-wasm-plugins/src/host_dispatch.rs`, `plugins/brulion-plugin-sdk/src/ui.rs`, `rust/crates/brulion-extensions/src/types.rs`, and `rust/crates/brulion-extensions/src/appapi.rs`, and fails if any host operation, UI builder, `brulion.app` operation, hook event, UI slot, or replaceable view is missing or stale in `tests/scripts/extensions-api-manifest.json`, if a `"tested"` entry points to a missing test file or match, if a `"gap"` entry omits its `reason` / `TODO.md` link or is missing from `docs/EXTENSIONS.md` or `docs/guide/{en,pl,de}/`, if any backticked repo path in `docs/EXTENSIONS.md` (`## Sandbox and limits`, `## Layers`, `## Tests`) does not exist on disk, if developer internals leak into the user-facing guides, or if stale Qt/C++/QML or retired Luau engine references return to `docs/EXTENSIONS.md`.
 
 ### Desktop end-to-end tests (`tests/desktop/`, run by `desktop-e2e.yml`)
 
-* `tests/desktop/notebook-extensions.test.mjs`: approval flow ("Run this version" stale check), Restricted Mode, command palette commands and views, `brulion.ai` against a loopback OpenAI-compatible server, restart persistence, approval invalidation when the file changes on disk, `app load` / `app unload`, and built-in command cards.
+* `tests/desktop/notebook-extensions.test.mjs`: WASM plugin approval flow ("Run this version" stale check), Restricted Mode, command palette commands and views, `brulion.ai` against a loopback OpenAI-compatible server, restart persistence, approval invalidation when the file changes on disk, `app load --wasm` / `app unload`, and built-in command cards.
 * `tests/desktop/extension-settings.test.mjs`: built-in settings dialog persistence in device state (`extensions/settings/<id>`), live unit changes in the desktop VM view, and live-loaded extensions without an Approve button.
-* `tests/desktop/extensions-api-smoke.test.mjs`: one approved extension page plus a shared helper page exercising every working `brulion.*`, `brulion.ui.*` (one rendered assertion per builder), and `brulion.app.*` registry API in the real app (notes/journals/blocks/lines verified on disk, rendered `statusbar`/`sidebar`/`pageMenu`/`blockMenu` slots, `ask`/`choose`/`form` dialogs, view action write, and navigation across all 7 supported replaceable views).
-* `tests/desktop/extensions-brulion-app.test.mjs`: approved extension exercising all ten `brulion.app` operations (`state`, `commands`, `settings`, `get`, `set`, `navigate`, `open`, `back`, `run`, `toast` with action button), Polish page/value handling, live `app state` / `app settings` verification, and permission / sensitive-setting refusals.
+* `tests/desktop/extensions-api-smoke.test.mjs`: approved ABI v2 `e2e-smoke` WASM plugin exercising every working `brulion.*`, `ui.*`, and `brulion.app.*` registry API in the real app (notes/journals/blocks/lines verified on disk, rendered `statusbar`/`sidebar`/`pageMenu`/`blockMenu` slots, `ask`/`choose`/`form` dialogs, view action write, and navigation across all 7 supported replaceable views).
+* `tests/desktop/extensions-brulion-app.test.mjs`: approved ABI v2 `e2e-smoke` WASM plugin exercising all ten `brulion.app` operations (`state`, `commands`, `settings`, `get`, `set`, `navigate`, `open`, `back`, `run`, `toast` with action button), Polish page/value handling, live `app state` / `app settings` verification, and permission / sensitive-setting refusals.

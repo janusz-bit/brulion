@@ -2,13 +2,13 @@
 //! into coloured spans, carrying what a line leaves open (a block comment, a string over lines,
 //! an HTML comment, fenced code in Markdown) to the next as a small state. A table of languages
 //! drives one lexer for the C family, scripts and the like; markup, JSON, YAML, TOML/INI,
-//! Markdown, diffs, .gitignore and CSS have their own; Luau and Lua are `brulion-syntax`'s. The
+//! Markdown, diffs, .gitignore and CSS have their own; Blood is `brulion-syntax`'s. The
 //! lexers walk UTF-16 units as the C++ does; spans come back as byte ranges (R5).
 
 // (The lexers walk positions as the C++ does: indexes on purpose.)
 #![allow(clippy::needless_range_loop)]
 
-use brulion_syntax::{LuauState, LuauStateKind, LuauToken, lex_luau_line};
+use brulion_syntax::{BloodState, BloodStateKind, BloodToken, lex_blood_line};
 
 use crate::languages::{LanguageSpec, Lexer, language_spec};
 use crate::qchar::{self, units};
@@ -68,7 +68,7 @@ const BACKTICK: u8 = 3;
 const CPP_RAW: u8 = 4;
 const RUST_RAW: u8 = 5;
 const NIX_STRING: u8 = 6;
-const LUAU_OPEN: u8 = 7;
+const BLOOD_OPEN: u8 = 7;
 const MARKUP_COMMENT: u8 = 8;
 const MARKUP_TAG: u8 = 9;
 const MARKDOWN_FENCE: u8 = 10;
@@ -1302,31 +1302,31 @@ fn lex_css(s: &LanguageSpec, language: &str, line: &[u16], state: &mut CodeState
     }
 }
 
-fn lex_luau(line: &[u16], state: &mut CodeState, out: &mut Out) {
-    let mut luau = if state.kind == LUAU_OPEN {
-        LuauState::unpack(i32::from(state.data))
+fn lex_blood(line: &[u16], state: &mut CodeState, out: &mut Out) {
+    let mut blood = if state.kind == BLOOD_OPEN {
+        BloodState::unpack(i32::from(state.data))
     } else {
-        LuauState::default()
+        BloodState::default()
     };
     let text = qchar::text(line);
-    for s in lex_luau_line(&text, &mut luau) {
+    for s in lex_blood_line(&text, &mut blood) {
         let kind = match s.kind {
-            LuauToken::Keyword => CodeToken::Keyword,
-            LuauToken::Constant => CodeToken::Constant,
-            LuauToken::Builtin => CodeToken::Builtin,
-            LuauToken::Api | LuauToken::Function => CodeToken::Function,
-            LuauToken::Number => CodeToken::Number,
-            LuauToken::String | LuauToken::Interpolation => CodeToken::String,
-            LuauToken::Comment => CodeToken::Comment,
+            BloodToken::Keyword => CodeToken::Keyword,
+            BloodToken::Constant => CodeToken::Constant,
+            BloodToken::Builtin => CodeToken::Builtin,
+            BloodToken::Function => CodeToken::Function,
+            BloodToken::Number => CodeToken::Number,
+            BloodToken::String => CodeToken::String,
+            BloodToken::Comment => CodeToken::Comment,
         };
         let from = qchar::unit_at(&text, s.from);
         let to = qchar::unit_at(&text, s.from + s.length);
         out.add(from, to, kind);
     }
-    *state = if luau.kind == LuauStateKind::Code {
+    *state = if blood.kind == BloodStateKind::Code {
         CodeState::default()
     } else {
-        st(LUAU_OPEN, luau.pack() as u16)
+        st(BLOOD_OPEN, blood.pack() as u16)
     };
 }
 
@@ -1405,6 +1405,7 @@ const FENCE_ALIASES: &[(&str, &str)] = &[
     ("csharp", "cs"),
     ("golang", "go"),
     ("rs", "rust"),
+    ("bl", "blood"),
     ("kt", "kotlin"),
     ("rb", "ruby"),
     ("ps", "powershell"),
@@ -1518,7 +1519,7 @@ pub(crate) fn lex_units(
         Lexer::Diff => lex_diff(lexed, &mut out),
         Lexer::Gitignore => lex_gitignore(lexed, &mut out),
         Lexer::Css => lex_css(spec, language, lexed, state, &mut out),
-        Lexer::Luau => lex_luau(lexed, state, &mut out),
+        Lexer::Blood => lex_blood(lexed, state, &mut out),
     }
     out.spans
 }

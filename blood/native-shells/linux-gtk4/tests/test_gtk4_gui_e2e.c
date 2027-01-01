@@ -1046,6 +1046,19 @@ static int run_system_date_journal_and_calendar_e2e(AdwApplication *adw_app) {
     brulion_shell_new_note(&sd, "journals/2026-12-27.md", "# 2026-12-27\n- [ ] Grudzień stary 📅 2026-12-27\n");
     brulion_shell_new_note(&sd, "journals/2027-01-15.md", "# 2027-01-15\n- [ ] Styczeń 📅 2027-01-15\n");
     brulion_shell_new_note(&sd, "journals/2027-03-15.md", "# 2027-03-15\n- [ ] Marzec ąćęłńóśźż 📅 2027-03-15\n");
+    char next_year_jan[32];
+    int cur_year = 2026;
+    (void)sscanf(today_month_start, "%4d", &cur_year);
+    (void)snprintf(next_year_jan, sizeof(next_year_jan), "journals/%04d-01-15.md", cur_year + 1);
+    char next_year_body[96];
+    (void)snprintf(
+        next_year_body,
+        sizeof(next_year_body),
+        "# %04d-01-15\n- [ ] Przyszły styczeń 📅 %04d-01-15\n",
+        cur_year + 1,
+        cur_year + 1
+    );
+    brulion_shell_new_note(&sd, next_year_jan, next_year_body);
     pump_events();
 
     SD_CHECK(brulion_shell_navigate(&sd, "calendar"), "navigate to calendar failed");
@@ -1057,8 +1070,13 @@ static int run_system_date_journal_and_calendar_e2e(AdwApplication *adw_app) {
         "Initial Calendar view must query the current month range"
     );
     SD_CHECK(
-        find_row_with_page_id(GTK_WIDGET(sd.calendar_list), "journals/2027-01-15.md", NULL) == NULL,
-        "Initial December Calendar view must not include January 2027 from old hardcoded 2026-12-01..2027-01-31 range"
+        find_row_with_page_id(GTK_WIDGET(sd.calendar_list), next_year_jan, NULL) == NULL,
+        "Initial Calendar view must not include a note from next year's January"
+    );
+    SD_CHECK(
+        strstr(today_month_start, "2027-01") != NULL
+            || find_row_with_page_id(GTK_WIDGET(sd.calendar_list), "journals/2027-01-15.md", NULL) == NULL,
+        "Initial non-January-2027 Calendar view must not include January 2027 from old hardcoded 2026-12-01..2027-01-31 range"
     );
 
     /* Selecting 2027-03-15 in GtkCalendar must query 2027-03-01..2027-03-31 */

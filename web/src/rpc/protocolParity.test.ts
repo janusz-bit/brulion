@@ -17,7 +17,8 @@ type RpcContractSpec<M extends RpcMethodName> = {
   params: RpcParams<M>;
   /** Calls that must come first, giving the params (a token of theirs) in place of `params`. */
   prepare?: (client: BrulionClient) => Promise<RpcParams<M>>;
-  validate: (result: RpcResult<M>) => void;
+  validate?: (result: RpcResult<M>) => void;
+  expectError?: RegExp;
 };
 
 type RpcContractMatrix = {
@@ -1593,22 +1594,18 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
     params: { id: 'ext-habits' },
     validate: (res) => {
       expect(res.id).toBe('ext-habits');
-      expect(res.source.length).toBeGreaterThan(0);
+      expect(res.builtIn).toBe(true);
+      expect(res.source).toBe('');
+      expect(res.filePath).toBeUndefined();
     },
   },
   'extensions.saveSource': {
     params: { id: 'ext-habits', source: '-- custom\nreturn {}' },
-    validate: (res) => {
-      expect(res.id).toBe('ext-habits');
-      expect(res.customized).toBe(true);
-    },
+    expectError: /Plugin Kernel Stage 2/,
   },
   'extensions.restoreBuiltIn': {
     params: { id: 'ext-habits' },
-    validate: (res) => {
-      expect(res.id).toBe('ext-habits');
-      expect(res.customized).toBe(false);
-    },
+    expectError: /Plugin Kernel Stage 2/,
   },
   'hotkeys.resetAll': {
     params: {},
@@ -1768,8 +1765,8 @@ const RPC_CONTRACT_MATRIX: RpcContractMatrix = {
   'extensions.sandboxEvalConsole': {
     params: { code: 'return #brulion.pages()' },
     validate: (res) => {
-      expect(res.ok).toBe(true);
-      expect(res.output).toBeTruthy();
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain('Luau scripting was removed');
     },
   },
   'reminders.snooze': {
@@ -1829,9 +1826,13 @@ describe('RPC protocol parity (237/237) & DestinationKind render contract', () =
       const client = new BrulionClient(createMockTransport());
       const spec = RPC_CONTRACT_MATRIX[method] as RpcContractSpec<typeof method>;
       const params = spec.prepare ? await spec.prepare(client) : spec.params;
-      const result = await client.call(method, params);
-      expect(result).toBeDefined();
-      spec.validate(result);
+      if (spec.expectError) {
+        await expect(client.call(method, params)).rejects.toThrow(spec.expectError);
+      } else {
+        const result = await client.call(method, params);
+        expect(result).toBeDefined();
+        spec.validate?.(result);
+      }
       client.dispose();
     }
   }, 30_000);

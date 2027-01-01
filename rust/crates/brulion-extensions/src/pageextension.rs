@@ -33,9 +33,9 @@ use brulion_dates::{UiLocale, ui_locale_or};
 use brulion_markdown::{BlockKind, ParsedNote, find_frontmatter, stringify_frontmatter};
 use brulion_sync::diff::{DIFF_BUDGET, diff_lines};
 
-use crate::engine::{Extension, source_text};
 use crate::host::{Variant, VariantMap};
 use crate::text::left;
+use crate::types::{Extension, source_text};
 
 const EXTENSION_TAGS: [&str; 2] = ["rozszerzenie", "extension"];
 

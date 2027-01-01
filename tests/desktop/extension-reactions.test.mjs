@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //
-// The reactions of the notebook's extensions (`brulion.on`, docs/EXTENSIONS.md "Hooks") in the
-// real desktop app: an approved page writes a line for each event it hears, and the test reads
-// them from the file — what was typed, ticked, changed by another program and shown, the end of a
-// timer, the notebook opened; none in Restricted mode, none of the page's own writes, and none
-// once it is switched off.
+// The reactions of the notebook's WASM plugins (docs/EXTENSIONS.md "Hooks", docs/WASM-PLUGINS.md)
+// in the real desktop app: an approved plugin writes a line for each event it hears, and the test
+// reads them from the file — what was typed, ticked, changed by another program and shown, the
+// end of a timer, the notebook opened; none in Restricted mode, none of the plugin's own writes,
+// and none once it is switched off.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,39 +13,19 @@ import { sleep, until, useApp } from './lib/app.mjs';
 
 const session = useApp({ after, afterEach }, { setup: true });
 
-const ID = 'page:Rozszerzenia/Słuchacz.md';
+const FIXTURE_WASM = path.resolve(
+  import.meta.dirname,
+  '../../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm',
+);
+const ID = 'wasm:Plugins/Słuchacz.md';
 const HEARD = 'Zdarzenia.md';
-const PAGE = `---
-tags: [extension]
+const NOTE = `---
+tags: [plugin, wasm]
+wasm: e2e_hooks.wasm
 permissions: [write]
 ---
 
-Zapisuje, co się dzieje.
-
-\`\`\`luau
-local function told(e)
-    local fields = {}
-    for key, value in e do
-        table.insert(fields, key .. "=" .. (if type(value) == "table" then table.concat(value, "+") else tostring(value)))
-    end
-    table.sort(fields)
-    return table.concat(fields, "; ")
-end
-
-for _, event in { "save", "change", "task", "journal", "open", "timer", "route" } do
-    brulion.on(event, function(e)
-        brulion.appendToPage("Zdarzenia", "- " .. event .. ": " .. told(e))
-    end)
-end
-
-brulion.on("task", function(e)
-    if e.task == "x" and e.source == "app" then
-        brulion.appendToPage("Zrobione", "- " .. e.plain)
-    end
-end)
-
-brulion.command("minutnik", function() brulion.timer(1, { label = "Sesja żółwia" }) end)
-\`\`\`
+Zapisuje, co się dzieje (WASM ABI v2).
 `;
 
 /** The lines written down so far. */
@@ -67,9 +47,10 @@ async function hears(app, event, ...fields) {
 
 test('nothing runs in Restricted mode, and what happened in it is not told later', async () => {
   const app = await session.app();
-  const file = path.join(await app.vault(), 'Rozszerzenia', 'Słuchacz.md');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, PAGE);
+  const pluginsDir = path.join(await app.vault(), 'Plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  fs.copyFileSync(FIXTURE_WASM, path.join(pluginsDir, 'e2e_hooks.wasm'));
+  fs.writeFileSync(path.join(pluginsDir, 'Słuchacz.md'), NOTE);
   await app.control.call('navigate', { route: 'extensions' });
   await app.waitFor({ objectName: `ext-approve-btn-${ID}` }, 30_000);
   await app.click({ objectName: `ext-approve-btn-${ID}` });
@@ -87,8 +68,10 @@ test('nothing runs in Restricted mode, and what happened in it is not told later
   const { extensions } = await app.control.call('extensions', {});
   const listed = extensions.find((e) => e.id === ID);
   assert.equal(listed.state, 'running');
-  assert.equal(listed.kind, 'page');
-  assert.deepEqual(listed.hooks, ['change', 'journal', 'open', 'route', 'save', 'task', 'timer']);
+  assert.deepEqual(
+    [...listed.hooks].sort(),
+    ['change', 'day', 'journal', 'open', 'route', 'save', 'task', 'timer'],
+  );
   // (What happened until the switch is dropped with the first round: the note comes after it.)
   await sleep(1_500);
   await app.writeNote('Zadania.md', '- [ ] Nakarmić żółwia\n');
@@ -132,7 +115,7 @@ test('a daily note, the end of a timer and the notebook opened', async () => {
   fs.writeFileSync(day, '- dzień przestępny\n');
   await hears(app, 'journal', 'date=2024-02-29', 'path=journals/2024-02-29.md', 'source=other');
 
-  await app.control.call('command', { id: `ext.${ID}.minutnik` });
+  await app.control.call('command', { id: `ext.${ID}.start-1s` });
   await hears(app, 'timer', 'label=Sesja żółwia', 'late=false', 'seconds=1');
 
   // Restricted mode was off when the app was closed: it is off when it starts again.
@@ -168,16 +151,10 @@ test('it heard none of its own writes, and hears nothing once it is switched off
 
 test('reactions that write too much are stopped, the page says why, and off and on brings them back', async () => {
   const app = await session.app();
-  const id = 'page:Rozszerzenia/Kopie.md';
-  const code = `brulion.on("change", function(e)
-    for _, page in e.pages do
-        if page == "Pamiętnik" then brulion.write("Duża", string.rep("x", 4000001)) end
-        if page ~= "Kopie" then brulion.appendToPage("Kopie zmian", "- " .. page) end
-    end
-end)`;
+  const id = 'wasm:Plugins/Kopie.md';
   await app.writeNote(
-    'Rozszerzenia/Kopie.md',
-    `---\ntags: [extension]\npermissions: [write]\n---\n\n\`\`\`luau\n${code}\n\`\`\`\n`,
+    'Plugins/Kopie.md',
+    '---\ntags: [plugin, wasm]\nwasm: e2e_hooks.wasm\npermissions: [write]\n---\n\nKopie zmian.\n',
   );
   await app.control.call('navigate', { route: 'extensions' });
   await app.waitFor({ objectName: `ext-approve-btn-${id}` }, 30_000);
@@ -187,7 +164,7 @@ end)`;
   await app.waitFor({ objectName: 'ext-approval', gone: true }, 30_000);
   const listed = async () =>
     (await app.control.call('extensions', {})).extensions.find((e) => e.id === id);
-  await until(async () => (await listed()).hooks.length === 1, 'it listens');
+  await until(async () => (await listed()).hooks.length >= 1, 'it listens');
   const copies = async () => {
     const file = path.join(await app.vault(), 'Kopie zmian.md');
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';

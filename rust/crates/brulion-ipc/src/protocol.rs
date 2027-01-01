@@ -686,7 +686,7 @@ fn build_methods() -> Vec<MethodSpec> {
         // Live changes (docs/CLI.md "Live changes").
         method(
             "eval",
-            "Evaluate Luau in the console's environment (or an extension's): its value and what it printed",
+            "Removed in Plugin Kernel Stage 2 (Luau removed); always returns luau_removed",
             vec![
                 param("code", T::String, true),
                 param("extension", T::String, false),
@@ -694,12 +694,12 @@ fn build_methods() -> Vec<MethodSpec> {
         ),
         method(
             "extensions",
-            "Every extension with its state (builtin, page, live), and the live ones",
+            "Every plugin with its state (builtin, page, live), and the live ones",
             vec![],
         ),
         method(
             "load",
-            "Load Luau source or a WASM module as a live extension for this run (it replaces a page or built-in of that id while loaded)",
+            "Load a WASM module (wasmBase64) as a live plugin for this run (source/Luau is rejected with luau_removed)",
             vec![
                 param("id", T::String, true),
                 param("source", T::String, false),
@@ -710,7 +710,7 @@ fn build_methods() -> Vec<MethodSpec> {
         ),
         method(
             "unload",
-            "Take out a live extension (the page or built-in of its id runs again)",
+            "Take out a live plugin (the page or built-in of its id runs again)",
             vec![param("id", T::String, true)],
         ),
         method(
@@ -733,14 +733,10 @@ fn build_methods() -> Vec<MethodSpec> {
                 param("section", T::String, false),
             ],
         ),
-        method(
-            "reload",
-            "Load every extension again (live ones stay)",
-            vec![],
-        ),
+        method("reload", "Load every plugin again (live ones stay)", vec![]),
         method(
             "console",
-            "The Luau console's lines after a line number",
+            "The plugin console's log lines after a line number",
             vec![
                 range("since", T::Integer, 0.0, 1e15),
                 range("limit", T::Integer, 1.0, 1000.0),
@@ -1307,27 +1303,23 @@ pub fn check_request(request: &ControlRequest) -> Option<ControlFailure> {
         ));
     }
     if spec.name == "eval" && text("code").trim().is_empty() {
-        return Some(bad_params(
-            request,
-            "eval needs Luau code".to_owned(),
-            "code",
-        ));
+        return Some(bad_params(request, "eval needs code".to_owned(), "code"));
     }
     if spec.name == "load" {
         let has_source = !text("source").trim().is_empty();
         let has_wasm = !text("wasmBase64").trim().is_empty();
-        if has_source && has_wasm {
+        if has_source {
             return Some(bad_params(
                 request,
-                "load takes source or wasmBase64, not both".to_owned(),
-                "wasmBase64",
+                "luau_removed: load accepts wasmBase64 only (Luau source was removed in Plugin Kernel Stage 2)".to_owned(),
+                "source",
             ));
         }
-        if !has_source && !has_wasm {
+        if !has_wasm {
             return Some(bad_params(
                 request,
-                "load needs the extension's Luau source or wasmBase64".to_owned(),
-                "source",
+                "load needs the plugin's wasmBase64".to_owned(),
+                "wasmBase64",
             ));
         }
     }

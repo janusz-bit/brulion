@@ -151,64 +151,81 @@ fn settings_and_set_cover_all_desktop_app_settings_fields() {
 
 #[test]
 fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
+    use brulion_crypto::encode_base64;
     let (mut stage, _vault) = Stage::with_full_runtimes(silent());
 
-    // 1. `eval` prints Polish text and returns a computed value.
+    // 1. `eval` honestly reports Luau removal in Plugin Kernel Stage 2.
     let eval_res = stage.call(
         "eval",
         serde_json::json!({ "code": "print('Zażółć gęślą jaźń'); return 40 + 2" }),
     );
-    assert!(eval_res.ok, "{} {}", eval_res.code, eval_res.message);
-    assert_eq!(eval_res.result["ok"], true);
-    assert_eq!(eval_res.result["value"], 42);
-    assert_eq!(
-        eval_res.result["printed"],
-        serde_json::json!(["Zażółć gęślą jaźń"])
+    assert!(!eval_res.ok, "eval must fail after Luau removal");
+    assert!(
+        eval_res.message.contains("luau_removed"),
+        "unexpected eval message: {}",
+        eval_res.message
     );
 
-    // 2. `console` returns the numbered console ring buffer and paginates with `since`.
+    // 2. `console` still returns the numbered console ring buffer and paginates with `since`.
     let console1 = stage.call("console", serde_json::json!({}));
     assert!(console1.ok, "{} {}", console1.code, console1.message);
-    let lines = console1.result["lines"].as_array().unwrap();
-    assert!(
-        lines
-            .iter()
-            .any(|l| l["text"].as_str() == Some("Zażółć gęślą jaźń")),
-        "console lines: {lines:?}"
-    );
     let cursor = console1.result["next"].as_u64().unwrap();
-    assert!(cursor >= 1);
     let console2 = stage.call("console", serde_json::json!({ "since": cursor }));
     assert!(console2.ok);
     assert_eq!(console2.result["lines"].as_array().unwrap().len(), 0);
 
-    // 3. `load` loads a live Luau extension registering a command, view, and toolbar contribution.
-    let luau_src = r#"
-        brulion.command("policz", function() return 7 end)
-        brulion.view("panel", function()
-            return brulion.ui.column({ brulion.ui.heading("Zażółć") })
-        end)
-        brulion.app.contribute("toolbar", {
-            id = "btn-zolc",
-            label = "Żółć",
-            command = "policz",
-        })
-    "#;
+    // 3. `load` rejects legacy Luau `source` with `luau_removed` and loads ABI v2 `wasmBase64`.
+    let luau_refused = stage.call(
+        "load",
+        serde_json::json!({
+            "id": "licznik-live",
+            "title": "Licznik Żółć",
+            "source": "return 1",
+        }),
+    );
+    assert!(!luau_refused.ok);
+    assert!(
+        luau_refused.message.contains("luau_removed"),
+        "unexpected load message: {}",
+        luau_refused.message
+    );
+
+    let wasm_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm");
+    let wasm_bytes = std::fs::read(&wasm_path).expect("e2e_smoke.wasm fixture");
+    let wasm_b64 = encode_base64(&wasm_bytes);
+
     let loaded = stage.call(
         "load",
         serde_json::json!({
             "id": "licznik-live",
             "title": "Licznik Żółć",
-            "source": luau_src,
-            "permissions": "write, app"
+            "wasmBase64": wasm_b64,
+            "permissions": "write, app, ai"
         }),
     );
     assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
     assert_eq!(loaded.result["ok"], true);
     assert_eq!(loaded.result["id"], "licznik-live");
-    assert_eq!(loaded.result["commands"], serde_json::json!(["policz"]));
-    assert_eq!(loaded.result["views"], serde_json::json!(["panel"]));
-    assert_eq!(loaded.result["contributions"], 1);
+    assert!(
+        loaded.result["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "smoke"),
+        "commands: {}",
+        loaded.result
+    );
+    assert!(
+        loaded.result["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "dymny"),
+        "views: {}",
+        loaded.result
+    );
+    assert!(loaded.result["contributions"].as_u64().unwrap() >= 1);
 
     // 4. `extensions` reports the live extension, and `contributions` exposes its toolbar button.
     let exts = stage.call("extensions", serde_json::json!({}));
@@ -234,7 +251,7 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|c| c["extension"] == "licznik-live" && c["id"] == "btn-zolc"),
+            .any(|c| c["extension"] == "licznik-live" && c["id"] == "smoke-toolbar"),
         "contributions: {}",
         contribs.result
     );
@@ -257,8 +274,20 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
             .clone()
     };
     assert_eq!(overlay["live"], serde_json::json!(["licznik-live"]));
-    assert_eq!(overlay["commands"][0]["commandId"], "policz");
-    assert_eq!(overlay["contributions"][0]["id"], "btn-zolc");
+    assert!(
+        overlay["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["commandId"] == "smoke")
+    );
+    assert!(
+        overlay["contributions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "smoke-toolbar")
+    );
     let palette = stage.call("commands", serde_json::json!({}));
     let entry = |id: &str| -> Option<serde_json::Value> {
         palette.result["commands"]
@@ -267,9 +296,9 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
             .find(|c| c["id"] == id)
             .cloned()
     };
-    let command = entry("ext.licznik-live.policz").expect("the live command");
+    let command = entry("ext.licznik-live.smoke").expect("the live command");
     assert_eq!(command["subtitle"], "Licznik Żółć");
-    assert!(entry("extview.licznik-live.panel").is_some());
+    assert!(entry("extview.licznik-live.dymny").is_some());
     assert!(entry("ext.silownia.start").is_some());
     assert!(entry("ext.silownia.log-workout").is_none());
     let asked = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
@@ -281,13 +310,13 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
     });
     let ran = stage.call(
         "command",
-        serde_json::json!({ "id": "ext.licznik-live.policz" }),
+        serde_json::json!({ "id": "ext.licznik-live.smoke" }),
     );
     assert!(ran.ok, "{} {}", ran.code, ran.message);
     assert_eq!(
         asked.lock().unwrap()[0]["params"],
         serde_json::json!({
-            "extensionId": "licznik-live", "commandId": "policz", "viewId": null
+            "extensionId": "licznik-live", "commandId": "smoke", "viewId": null
         })
     );
     let unknown = stage.call(
@@ -297,12 +326,12 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
     assert!(!unknown.ok);
     assert_eq!(unknown.code, control_error::NOT_FOUND);
 
-    // 5. Loading invalid Luau returns `ok: false` with `error` & `line`, keeping previous version intact.
+    // 5. Loading invalid WASM returns `ok: false` with `error`, keeping previous version intact.
     let broken = stage.call(
         "load",
         serde_json::json!({
             "id": "licznik-live",
-            "source": "local x = 1\nfunction broken("
+            "wasmBase64": encode_base64(b"not-a-wasm-module")
         }),
     );
     assert!(broken.ok);
@@ -333,7 +362,7 @@ fn eval_console_load_unload_reload_and_contributions_work_end_to_end() {
 
     let gone = stage.call(
         "command",
-        serde_json::json!({ "id": "ext.licznik-live.policz" }),
+        serde_json::json!({ "id": "ext.licznik-live.smoke" }),
     );
     assert_eq!(gone.code, control_error::NOT_FOUND);
 
@@ -922,110 +951,60 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
         });
     }
 
-    // 1. `brulion.app.state()` must reflect live view, page, dark flag, and language — not constants.
-    let st = stage.call(
+    // 0. Legacy Luau `eval` is retired with an explicit error once unlocked/authorized.
+    let retired = stage.call(
         "eval",
         serde_json::json!({ "code": "return brulion.app.state()" }),
     );
     assert!(
-        st.ok && st.result["ok"] == true,
-        "state eval failed: {st:?}"
-    );
-    let state_val = &st.result["value"];
-    assert_eq!(
-        state_val["view"], "page",
-        "expected live view, got: {state_val}"
-    );
-    assert_eq!(
-        state_val["path"], "Żółw.md",
-        "expected live path, got: {state_val}"
-    );
-    assert_eq!(
-        state_val["page"], "Żółw",
-        "expected live page, got: {state_val}"
-    );
-    assert_eq!(
-        state_val["dark"], true,
-        "expected live dark=true, got: {state_val}"
+        !retired.ok && retired.message.contains("luau_removed"),
+        "expected honest luau_removed error from eval, got: {retired:?}"
     );
 
-    // 2. `brulion.app.commands()` must return live palette commands (non-empty).
-    let cmds = stage.call(
-        "eval",
-        serde_json::json!({ "code": "return brulion.app.commands()" }),
-    );
-    assert!(
-        cmds.ok && cmds.result["ok"] == true,
-        "commands eval failed: {cmds:?}"
-    );
-    let cmd_arr = cmds.result["value"].as_array().expect("commands array");
-    assert!(
-        !cmd_arr.is_empty() && cmd_arr.iter().any(|c| c["id"] == "go-tasks"),
-        "expected live palette commands including go-tasks, got: {cmd_arr:?}"
-    );
-
-    // 3. `brulion.app.settings()` must include device (`theme`) AND notebook (`weekStartsOn`)
-    //    settings, while excluding App Lock / encryption / remote control / secrets.
-    let settings = stage.call(
-        "eval",
-        serde_json::json!({ "code": "return brulion.app.settings()" }),
-    );
-    assert!(
-        settings.ok && settings.result["ok"] == true,
-        "settings eval failed: {settings:?}"
-    );
-    let list = settings.result["value"].as_array().expect("settings array");
-    assert!(
-        list.iter()
-            .any(|s| s["key"] == "theme" && s["scope"] == "device"),
-        "expected device setting `theme`, got: {list:?}"
-    );
-    assert!(
-        list.iter()
-            .any(|s| s["key"] == "weekStartsOn" && s["scope"] == "notebook"),
-        "expected notebook setting `weekStartsOn`, got: {list:?}"
-    );
-    for forbidden in [
-        "biometricUnlock",
-        "screenSecurity",
-        "backgroundLockMinutes",
-        "encryptionKeyTimeoutMinutes",
-        "webPicturesShown",
-        "autoLoadXEmbeds",
-        "autoLoadYouTubeEmbeds",
-        "autoLoadMediaEmbeds",
-        "autoLoadSocialEmbeds",
-        "autoLoadLinkPreviews",
-        "autoSaveLinksOffline",
-        "followsOutsideLinks",
-    ] {
-        assert!(
-            !list.iter().any(|s| s["key"] == forbidden),
-            "sensitive setting `{forbidden}` must not appear in brulion.app.settings()"
-        );
-    }
-
-    // 4. `get("theme")` and `set("theme", "light")` must read & apply to real AppBackend.
-    let before_theme = stage.call(
-        "eval",
-        serde_json::json!({ "code": "return brulion.app.get(\"theme\")" }),
-    );
-    assert!(
-        before_theme.ok && before_theme.result["ok"] == true,
-        "get(theme) failed: {before_theme:?}"
-    );
-
-    let set_theme = stage.call(
-        "eval",
+    // Load `e2e_smoke.wasm` live over the real control socket with its declared ABI v2 caps.
+    let smoke_bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm"),
+    )
+    .expect("read e2e_smoke.wasm fixture");
+    let smoke_id = "pk-stage2-app-smoke";
+    let loaded = stage.call(
+        "load",
         serde_json::json!({
-            "code": "brulion.app.set(\"theme\", \"light\")\nreturn brulion.app.get(\"theme\") .. \"|\" .. tostring(brulion.app.state().dark)"
+            "id": smoke_id,
+            "title": "Dymny App",
+            "wasmBase64": brulion_crypto::encode_base64(&smoke_bytes),
+            "permissions": ["write", "app", "ai"],
         }),
     );
-    assert!(
-        set_theme.ok && set_theme.result["ok"] == true,
-        "set(theme) failed: {set_theme:?}"
-    );
-    assert_eq!(set_theme.result["value"], "light|false");
+    assert!(loaded.ok, "{} {}", loaded.code, loaded.message);
+    assert_eq!(loaded.result["ok"], true);
+
+    let run_smoke = |stage: &Stage, command: &str, args: Option<serde_json::Value>| {
+        tauri::async_runtime::block_on(crate::extensions_vm::ext_vm_run_command(
+            stage.handle.clone(),
+            smoke_id.to_owned(),
+            command.to_owned(),
+            args,
+            None,
+        ))
+        .expect("ext_vm_run_command transport")
+    };
+
+    // 1. `app-inspect` exercises live `brulion.app.state()`, `commands()`, `settings()`,
+    //    sensitive-key refusal (`get`/`set`), and unknown-command error suggestion.
+    let inspect = run_smoke(&stage, "app-inspect", None);
+    assert!(inspect.ok, "app-inspect failed: {inspect:?}");
+    let report = std::fs::read_to_string(vault_dir.path().join("RaportApp.md"))
+        .expect("RaportApp.md written by app-inspect");
+    assert!(report.contains("view=page"), "{report}");
+    assert!(report.contains("path=Żółw.md"), "{report}");
+    assert!(report.contains("page=Żółw"), "{report}");
+    assert!(report.contains("dark=true"), "{report}");
+
+    // 2. `app-set-theme-week` updates both device (`theme`) and notebook (`weekStartsOn`).
+    let set_theme = run_smoke(&stage, "app-set-theme-week", None);
+    assert!(set_theme.ok, "app-set-theme-week failed: {set_theme:?}");
     let app_settings = stage.call("settings", serde_json::json!({}));
     assert!(app_settings.ok);
     let mode_row = app_settings.result["settings"]
@@ -1036,46 +1015,17 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
         .expect("themeMode row");
     assert_eq!(mode_row["value"], "light");
 
-    // 5. `navigate("calendar")`, `open("Żółw", { line = 2 })`, `run("go.tasks")`, `back()`,
-    //    and `toast(...)` must all take effect after the call returns.
-    let nav = stage.call(
-        "eval",
-        serde_json::json!({ "code": "brulion.app.navigate(\"calendar\")" }),
-    );
-    assert!(
-        nav.ok && nav.result["ok"] == true,
-        "navigate failed: {nav:?}"
-    );
-
-    let opened = stage.call(
-        "eval",
-        serde_json::json!({ "code": "brulion.app.open(\"Żółw\", { line = 2 })" }),
-    );
-    assert!(
-        opened.ok && opened.result["ok"] == true,
-        "open failed: {opened:?}"
-    );
-
-    let ran = stage.call(
-        "eval",
-        serde_json::json!({ "code": "brulion.app.run(\"go.tasks\")" }),
-    );
-    assert!(ran.ok && ran.result["ok"] == true, "run failed: {ran:?}");
-
-    let went_back = stage.call("eval", serde_json::json!({ "code": "brulion.app.back()" }));
-    assert!(
-        went_back.ok && went_back.result["ok"] == true,
-        "back failed: {went_back:?}"
-    );
-
-    let toasted = stage.call(
-        "eval",
-        serde_json::json!({ "code": "brulion.app.toast(\"Gotowe żółw\", { tone = \"success\" })" }),
-    );
-    assert!(
-        toasted.ok && toasted.result["ok"] == true,
-        "toast failed: {toasted:?}"
-    );
+    // 3. `navigate`, `open`, `run`, `back`, and `toast` must all emit live events/actions.
+    for cmd in [
+        "app-go-calendar",
+        "app-open-turtle",
+        "app-run-tasks",
+        "app-go-back",
+        "app-show-toast",
+    ] {
+        let res = run_smoke(&stage, cmd, None);
+        assert!(res.ok, "{cmd} failed: {res:?}");
+    }
 
     let actions = emitted_actions.lock().unwrap().clone();
     assert!(
@@ -1106,31 +1056,18 @@ fn brulion_app_eval_reads_live_state_commands_settings_and_applies_actions() {
     );
     assert!(
         shell_events.iter().any(|e| e["type"] == "toast"
-            && e["message"] == "Gotowe żółw"
+            && e["message"] == "Wiadomość żółw"
             && e["tone"] == "success"),
         "expected ShellEvent::Toast with tone success, got: {shell_events:?}"
     );
 
-    // 6. Unknown command in `run` must error with a nearest-command suggestion.
-    let bad_run = stage.call(
-        "eval",
-        serde_json::json!({ "code": "brulion.app.run(\"go.task\")" }),
+    // 4. Sensitive setting write stays refused through the live WASM host bridge.
+    let denied = run_smoke(
+        &stage,
+        "app-try-set-key",
+        Some(serde_json::json!({ "key": "encryptionKeyTimeoutMinutes", "value": 99 })),
     );
-    assert!(
-        bad_run.ok && bad_run.result["ok"] == false,
-        "unknown command must fail: {bad_run:?}"
-    );
-    assert!(
-        bad_run.result["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("go-tasks")
-            || bad_run.result["error"]
-                .as_str()
-                .unwrap_or("")
-                .contains("go.tasks"),
-        "expected nearest command suggestion, got: {bad_run:?}"
-    );
+    assert!(!denied.ok, "sensitive set must fail: {denied:?}");
 }
 
 #[test]

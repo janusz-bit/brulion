@@ -1,0 +1,16 @@
+[package]
+name = "e2e-hooks"
+description = "ABI v2 end-to-end test WASM plugin exercising hooks, timers, notifications, and AI without replacing built-in views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+brulion-plugin-sdk.workspace = true
+
+[lints]
+workspace = true

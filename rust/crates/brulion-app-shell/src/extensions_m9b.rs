@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brulion_dates::iso_date;
-use brulion_extensions::builtin::{builtin_extension, builtin_extensions};
+use brulion_extensions::builtin::builtin_extension;
 use brulion_extensions::notebookhost::{MAX_SETTINGS_BYTES, settings_store_key};
 use brulion_extensions::text::QuestionLimits;
 use brulion_index::VaultIndex;
@@ -49,7 +49,6 @@ const EXT_APPROVALS_FILE: StoreFile = StoreFile {
     rel: ".brulion/ext-approvals.json",
     limit: 2 * 1024 * 1024,
 };
-const EXTENSIONS_OVERRIDE_DIR: &str = ".brulion/extensions";
 
 /// How many bytes of approved code are kept, each version once. The code is there to be compared
 /// with the next version alone: what approves is its hash, and those must all have room in the
@@ -216,6 +215,7 @@ fn load_companion_wasm(
 }
 
 /// The source of an extension as it was saved here: its path in the notebook, id and text.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SavedSource<'a> {
     pub rel_path: &'a str,
@@ -223,9 +223,9 @@ pub(crate) struct SavedSource<'a> {
     pub source: &'a str,
 }
 
-/// Records an explicit approval snapshot on this device (used after local `extensions.saveSource`),
-/// hashing both the source text and any referenced companion `.wasm` binary identically to
-/// [`verify_extension_approval`].
+/// Records an explicit approval snapshot on this device, hashing both the source text and any
+/// referenced companion `.wasm` binary identically to [`verify_extension_approval`].
+#[cfg(test)]
 pub(crate) fn record_device_approval(
     fs: &dyn VaultFs,
     vault_root: &str,
@@ -852,17 +852,6 @@ fn drop_sources_without_room(approvals: &mut BTreeMap<String, ApprovedSnapshot>)
     }
 }
 
-/// Whether an approval can be written down; asked before the change that needs one.
-pub(crate) fn approvals_can_be_written(
-    fs: &dyn VaultFs,
-    vault_root: &str,
-    lang: UiLanguage,
-) -> Result<(), RpcError> {
-    load_approvals(fs, vault_root)
-        .map(|_| ())
-        .map_err(|e| e.refusal(lang))
-}
-
 fn find_extension_note_path(index: Option<&VaultIndex>, id: &str) -> Option<String> {
     let idx = index?;
     if idx.note(id).is_some() {
@@ -897,7 +886,7 @@ fn check_path_in_notebook(path: &str) -> Result<(), RpcError> {
 
 /// The id `extensions.list` gives the notebook's own code at `path`.
 fn listed_id(index: Option<&VaultIndex>, path: &str) -> String {
-    if path.to_ascii_lowercase().ends_with(".luau") {
+    if path.ends_with(".luau") {
         return format!("file:{path}");
     }
     let is_plugin = index.is_some_and(|idx| {
@@ -951,21 +940,14 @@ fn read_extension_source_and_meta(
 
     let builtin = builtin_extension(id);
     if !builtin.id.is_empty() {
-        let override_rel = format!("{EXTENSIONS_OVERRIDE_DIR}/{}.luau", builtin.id);
-        check_hint(&override_rel)?;
-        let override_src = vault_root.and_then(|root| {
-            let full = format!("{}/{}", root.trim_end_matches('/'), override_rel);
-            fs.read(&full, 2 * 1024 * 1024)
-                .ok()
-                .flatten()
-                .and_then(|b| String::from_utf8(b).ok())
-        });
+        check_hint("")?;
+        let _ = (fs, vault_root);
         let title = builtin_extension_title(&builtin.id, lang);
         return Ok(Some(NamedExtension {
             id: builtin.id.to_owned(),
-            path: override_rel,
+            path: String::new(),
             title,
-            source: override_src.unwrap_or_default(),
+            source: String::new(),
             is_builtin: true,
         }));
     }
@@ -1740,14 +1722,6 @@ pub(crate) fn approved_and_enabled(
 
 fn canonical_ext_id(raw: &str) -> &str {
     crate::ext_registry::canonical_extension_id(raw)
-}
-
-fn is_extension_enabled(
-    extension_enabled: &HashMap<String, bool>,
-    raw_id: &str,
-    index: Option<&VaultIndex>,
-) -> bool {
-    crate::ext_registry::is_extension_enabled_for_vault(extension_enabled, None, raw_id, index)
 }
 
 pub(crate) fn extension_disabled_message(ext_id: &str, lang: UiLanguage) -> String {
@@ -2923,178 +2897,18 @@ pub fn extensions_sandbox_eval_console(
         };
     }
 
-    let mut logs = Vec::new();
-    let mut last_value = String::new();
-    let today_iso = iso_date(date);
-    let pages: Vec<String> = index
-        .map(|i| {
-            i.paths()
-                .iter()
-                .map(|p| AsRef::<str>::as_ref(p).to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    for raw_line in code.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with("--") {
-            continue;
-        }
-        if let Some(inner) = line
-            .strip_prefix("print(")
-            .and_then(|s| s.strip_suffix(')'))
-        {
-            let evaluated = eval_sandbox_expr(
-                inner.trim(),
-                &pages,
-                index,
-                extension_enabled,
-                fs,
-                vault.map(Vault::root_path),
-                lang,
-                &today_iso,
-            );
-            logs.push(evaluated);
-            continue;
-        }
-        let expr = line.strip_prefix("return ").map(str::trim).unwrap_or(line);
-        last_value = eval_sandbox_expr(
-            expr,
-            &pages,
-            index,
-            extension_enabled,
-            fs,
-            vault.map(Vault::root_path),
-            lang,
-            &today_iso,
-        );
-    }
-
+    let _ = (code, fs, index, date);
     ExtensionSandboxEvalConsoleResult {
-        ok: true,
-        output: if last_value.is_empty() {
-            "nil".into()
-        } else {
-            last_value
-        },
-        logs,
-        duration_ms: 1,
+        ok: false,
+        output: String::new(),
+        logs: Vec::new(),
+        duration_ms: 0,
         mutated_paths: Vec::new(),
-        error: None,
+        error: Some(
+            "Luau scripting was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead."
+                .into(),
+        ),
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn eval_sandbox_expr(
-    expr: &str,
-    pages: &[String],
-    index: Option<&VaultIndex>,
-    extension_enabled: &HashMap<String, bool>,
-    fs: &dyn VaultFs,
-    vault_root: Option<&str>,
-    lang: UiLanguage,
-    today_iso: &str,
-) -> String {
-    let e = expr.trim();
-    if e == "#brulion.pages()" {
-        return pages.len().to_string();
-    }
-    if e == "brulion.pages()" {
-        return serde_json::to_string_pretty(pages).unwrap_or_else(|_| "[]".into());
-    }
-    if e == "brulion.today()" {
-        return today_iso.to_owned();
-    }
-    if e == "brulion.tags()" {
-        let tags: Vec<String> = index
-            .map(|i| i.tags().iter().map(|t| t.tag.clone()).collect())
-            .unwrap_or_default();
-        return serde_json::to_string_pretty(&tags).unwrap_or_else(|_| "[]".into());
-    }
-    if e == "brulion.tasks()" {
-        let tasks: Vec<String> = index
-            .map(|i| {
-                i.tasks()
-                    .iter()
-                    .take(25)
-                    .map(|t| {
-                        format!(
-                            "{} ({})",
-                            t.task.text,
-                            if t.task.status == brulion_markdown::types::TaskStatus::Done {
-                                "done"
-                            } else {
-                                "open"
-                            }
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        return serde_json::to_string_pretty(&tasks).unwrap_or_else(|_| "[]".into());
-    }
-    if e == "brulion.macros()" {
-        let (macros, _) = load_all_macros(fs, vault_root, lang);
-        let names: Vec<String> = macros
-            .into_iter()
-            .map(|m| format!("{{{{{}}}}}", m.trigger))
-            .collect();
-        return serde_json::to_string_pretty(&names).unwrap_or_else(|_| "[]".into());
-    }
-    if e == "brulion.extensions()" {
-        let ids: Vec<String> = builtin_extensions()
-            .iter()
-            .filter(|b| is_extension_enabled(extension_enabled, &b.extension.id, index))
-            .map(|b| b.extension.id.clone())
-            .collect();
-        return serde_json::to_string_pretty(&ids).unwrap_or_else(|_| "[]".into());
-    }
-    if let Some(rest) = e
-        .strip_prefix("brulion.search(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let query = rest
-            .split(',')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_matches(|c| c == '"' || c == '\'')
-            .to_ascii_lowercase();
-        let hits: Vec<String> = index
-            .map(|i| {
-                i.paths()
-                    .iter()
-                    .filter(|p| {
-                        let ps: &str = p.as_ref();
-                        let title = i
-                            .note(ps)
-                            .map(|n| n.title.as_str())
-                            .unwrap_or_else(|| paths::page_title(ps));
-                        title.to_ascii_lowercase().contains(&query)
-                            || ps.to_ascii_lowercase().contains(&query)
-                    })
-                    .take(10)
-                    .map(|p| AsRef::<str>::as_ref(p).to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        return serde_json::to_string_pretty(&hits).unwrap_or_else(|_| "[]".into());
-    }
-    if (e.starts_with('"') && e.ends_with('"')) || (e.starts_with('\'') && e.ends_with('\'')) {
-        return e[1..e.len().saturating_sub(1)].to_owned();
-    }
-    // Simple `a + b` / `a * b` arithmetic
-    if let Some((l, r)) = e.split_once('+')
-        && let (Ok(a), Ok(b)) = (l.trim().parse::<f64>(), r.trim().parse::<f64>())
-    {
-        return format!("{}", a + b);
-    }
-    if let Some((l, r)) = e.split_once('*')
-        && let (Ok(a), Ok(b)) = (l.trim().parse::<f64>(), r.trim().parse::<f64>())
-    {
-        return format!("{}", a * b);
-    }
-    e.to_owned()
 }
 
 /// Helper to build a JSON object map from key/value pairs (for future tests/extensions).
@@ -3678,11 +3492,14 @@ mod tests {
             UiLanguage::En,
             date,
         );
-        assert!(listed.ok);
-        assert!(!listed.output.contains("silownia"));
-        assert!(!listed.output.contains("fiszki"));
-        assert!(listed.output.contains("nawyki"));
-        assert!(listed.output.contains("asystent"));
+        assert!(!listed.ok);
+        assert!(
+            listed
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("Luau scripting was removed")
+        );
     }
 
     #[test]

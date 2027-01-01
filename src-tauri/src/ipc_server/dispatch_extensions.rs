@@ -8,10 +8,7 @@ use brulion_ipc::protocol::control_error;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::backend::AppBackend;
-use crate::extensions_vm::{
-    ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook, parse_luau_error_line,
-    show_extension_writes,
-};
+use crate::extensions_vm::{ExtensionsVmRuntime, LiveExtensionSnapshot, VmNotebook};
 use crate::rpc::SHELL_EVENT;
 
 use super::bridge::{MethodFailure, dispatch_backend_rpc};
@@ -435,78 +432,11 @@ pub(super) fn dispatch_extension_method<R: Runtime>(
         }
 
         "eval" => {
-            let code = params
-                .get("code")
-                .or_else(|| params.get("source"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            if code.trim().is_empty() {
-                return Err(MethodFailure::new(
-                    control_error::BAD_PARAMS,
-                    "eval requires code",
-                ));
-            }
-            let extension_id = params
-                .get("extension")
-                .or_else(|| params.get("extensionId"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned);
-            let Some(vm) = app.try_state::<ExtensionsVmRuntime>() else {
-                return Err(MethodFailure::new(
-                    control_error::NOT_READY,
-                    "Extensions VM runtime is not ready",
-                ));
-            };
-            vm.attach_app(app);
-            let notebook = {
-                let backend = app.state::<Mutex<AppBackend>>();
-                VmNotebook::of_backend(&backend.lock().unwrap_or_else(|e| e.into_inner()))
-            };
-            let (res, app_actions) = vm.eval_console_with_actions_blocking(
-                notebook.as_ref(),
-                code,
-                extension_id.as_deref(),
-            );
-            if !res.mutated_paths.is_empty()
-                && let Some(notebook) = notebook.as_ref()
-            {
-                show_extension_writes(app, &notebook.root, &res.mutated_paths);
-                shared.record_event("notes", serde_json::json!({ "paths": res.mutated_paths }));
-            }
-            if res.ok
-                && !app_actions.is_empty()
-                && let Err(err) = crate::extensions_vm::apply_pending_app_actions(app, app_actions)
-            {
-                log::warn!("brulion.app action after eval failed: {err}");
-            }
-            if !res.logs.is_empty() || res.error.is_some() {
-                shared.record_event(
-                    "console",
-                    serde_json::json!({
-                        "ok": res.ok,
-                        "printed": res.logs.len(),
-                        "error": res.error,
-                    }),
-                );
-            }
-            let err_line = res.error.as_deref().and_then(parse_luau_error_line);
-            let mut out = serde_json::json!({
-                "ok": res.ok,
-                "status": res.status,
-                "value": res.value,
-                "output": res.output,
-                "printed": res.logs,
-                "logs": res.logs,
-                "elapsedMs": res.elapsed_ms,
-                "mutatedPaths": res.mutated_paths,
-            });
-            if let Some(err) = res.error {
-                out["error"] = serde_json::Value::String(err);
-            }
-            if let Some(line) = err_line {
-                out["line"] = serde_json::Value::from(line);
-            }
-            Ok(out)
+            let _ = (app, params, shared);
+            Err(MethodFailure::new(
+                control_error::BAD_PARAMS,
+                "luau_removed: Luau scripting was removed in Plugin Kernel Stage 2",
+            ))
         }
 
         "runtimeInspect" => {

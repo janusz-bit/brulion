@@ -41,7 +41,6 @@ const NOTEBOOK_PREFS_PATH: &str = ".brulion/notebook-prefs.json";
 const UI_LAYOUT_STATE_PATH: &str = ".brulion/ui-layout.json";
 const UI_LAYOUT_DSL_PATH: &str = ".brulion/layout.txt";
 const MEDIA_MODELS_STATE_PATH: &str = ".brulion/media-models.json";
-const EXTENSIONS_OVERRIDE_DIR: &str = ".brulion/extensions";
 const OBSIDIAN_APP_JSON_PATH: &str = ".obsidian/app.json";
 
 const DEFAULT_BOTTOM_TABS: &[&str] = &["journals", "calendar", "tasks", "search", "allPages"];
@@ -169,11 +168,6 @@ fn write_dot_text(
         return Err(RpcError::io(format!("Failed to write {rel}")));
     }
     Ok(())
-}
-
-fn remove_dot_file(fs: &dyn VaultFs, vault_root: &str, rel: &str) {
-    let abs = join_abs(vault_root, rel);
-    let _ = fs.remove_file(&abs);
 }
 
 // ---- 1. Vault / Notebook Structure Config -------------------------------------------------------
@@ -770,13 +764,10 @@ pub fn reset_ui_layout(
 
 // ---- 3. Built-in & Notebook Extension Source Editor + Restore -----------------------------------
 
-pub(crate) fn builtin_override_rel_path(id: &str) -> Option<String> {
-    let clean = id.trim();
-    if matches!(clean, "silownia" | "asystent" | "nawyki" | "fiszki") {
-        Some(format!("{EXTENSIONS_OVERRIDE_DIR}/{clean}.luau"))
-    } else {
-        None
-    }
+const BUILTIN_OVERRIDE_REMOVED_MSG: &str = "Luau source overrides for built-in plugins were removed in Plugin Kernel Stage 2; built-ins run as compiled WebAssembly plugins.";
+
+fn is_builtin_plugin_id(id: &str) -> bool {
+    matches!(id.trim(), "silownia" | "asystent" | "nawyki" | "fiszki")
 }
 
 fn builtin_title(id: &str, lang: UiLanguage) -> String {
@@ -799,46 +790,27 @@ fn builtin_title(id: &str, lang: UiLanguage) -> String {
 }
 
 /// Returns the set of built-in extension IDs that have a customized source override in the vault.
-pub fn list_customized_builtins(fs: &dyn VaultFs, vault: Option<&Vault>) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let Some(v) = vault else {
-        return out;
-    };
-    for id in ["silownia", "asystent", "nawyki", "fiszki"] {
-        if let Some(rel) = builtin_override_rel_path(id)
-            && read_dot_text(fs, v.root_path(), &rel).is_some()
-        {
-            out.insert(id.to_string());
-        }
-    }
-    out
+/// Built-in plugins run as compiled WebAssembly modules since Plugin Kernel Stage 2.
+pub fn list_customized_builtins(_fs: &dyn VaultFs, _vault: Option<&Vault>) -> HashSet<String> {
+    HashSet::new()
 }
 
 pub fn get_extension_source(
-    fs: &dyn VaultFs,
+    _fs: &dyn VaultFs,
     vault: Option<&mut Vault>,
     id: &str,
     lang: UiLanguage,
 ) -> Result<ExtensionSourceResult, RpcError> {
     let trimmed = id.trim();
-    if let Some(rel) = builtin_override_rel_path(trimmed) {
-        // Built-in extensions run as compiled WASM plugins with no embedded Luau default source;
-        // `.brulion/extensions/<id>.luau` holds an optional device-local Luau override.
-        let override_src = vault
-            .as_ref()
-            .and_then(|v| read_dot_text(fs, v.root_path(), &rel));
-        let (customized, source) = match override_src {
-            Some(custom) => (true, custom),
-            None => (false, String::new()),
-        };
+    if is_builtin_plugin_id(trimmed) {
         return Ok(ExtensionSourceResult {
             id: trimmed.to_string(),
             name: builtin_title(trimmed, lang),
             built_in: true,
-            customized,
-            source,
+            customized: false,
+            source: String::new(),
             default_source: String::new(),
-            file_path: Some(rel),
+            file_path: None,
         });
     }
 
@@ -868,28 +840,18 @@ pub fn get_extension_source(
 }
 
 pub fn save_extension_source(
-    fs: &dyn VaultFs,
+    _fs: &dyn VaultFs,
     vault: Option<&mut Vault>,
     params: &ExtensionSaveSourceParams,
-    lang: UiLanguage,
+    _lang: UiLanguage,
 ) -> Result<ExtensionSourceResult, RpcError> {
     let trimmed = params.id.trim();
     if params.source.trim().is_empty() {
         return Err(RpcError::invalid_params("Extension source cannot be empty"));
     }
 
-    if let Some(rel) = builtin_override_rel_path(trimmed) {
-        let v = vault.ok_or_else(RpcError::vault_not_open)?;
-        write_dot_text(fs, v.root_path(), &rel, &params.source)?;
-        return Ok(ExtensionSourceResult {
-            id: trimmed.to_string(),
-            name: builtin_title(trimmed, lang),
-            built_in: true,
-            customized: true,
-            source: params.source.clone(),
-            default_source: String::new(),
-            file_path: Some(rel),
-        });
+    if is_builtin_plugin_id(trimmed) {
+        return Err(RpcError::invalid_params(BUILTIN_OVERRIDE_REMOVED_MSG));
     }
 
     if let Some(page_path) = trimmed
@@ -918,29 +880,18 @@ pub fn save_extension_source(
 }
 
 pub fn restore_builtin_extension(
-    fs: &dyn VaultFs,
-    vault: Option<&Vault>,
+    _fs: &dyn VaultFs,
+    _vault: Option<&Vault>,
     id: &str,
-    lang: UiLanguage,
+    _lang: UiLanguage,
 ) -> Result<ExtensionSourceResult, RpcError> {
     let trimmed = id.trim();
-    let Some(rel) = builtin_override_rel_path(trimmed) else {
+    if !is_builtin_plugin_id(trimmed) {
         return Err(RpcError::invalid_params(format!(
             "Extension \"{trimmed}\" is not a built-in extension"
         )));
-    };
-    if let Some(v) = vault {
-        remove_dot_file(fs, v.root_path(), &rel);
     }
-    Ok(ExtensionSourceResult {
-        id: trimmed.to_string(),
-        name: builtin_title(trimmed, lang),
-        built_in: true,
-        customized: false,
-        source: String::new(),
-        default_source: String::new(),
-        file_path: Some(rel),
-    })
+    Err(RpcError::invalid_params(BUILTIN_OVERRIDE_REMOVED_MSG))
 }
 
 // ---- 4. Attachment OCR, Semantic Search & Whisper Model Registry --------------------------------

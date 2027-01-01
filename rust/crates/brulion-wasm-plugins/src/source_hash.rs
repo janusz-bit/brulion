@@ -37,6 +37,8 @@ pub const BUILTIN_WASM_OUTPUTS: &[&str] = &[
     "rust/crates/brulion-wasm-plugins/builtin/fiszki.wasm",
     "rust/crates/brulion-wasm-plugins/builtin/nawyki.wasm",
     "rust/crates/brulion-wasm-plugins/builtin/silownia.wasm",
+    "rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_hooks.wasm",
+    "rust/crates/brulion-wasm-plugins/tests/fixtures/e2e_smoke.wasm",
     "rust/crates/brulion-wasm-plugins/tests/fixtures/example_hello.wasm",
 ];
 

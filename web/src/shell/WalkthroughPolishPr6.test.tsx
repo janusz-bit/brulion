@@ -208,9 +208,9 @@ describe('v0.44 walkthrough polish (PR 6)', () => {
     });
 
     it.each([
-      ['en', 'Extensions', 'Luau console', 'brulion.search("workout")'],
-      ['de', 'Erweiterungen', 'Luau-Konsole', 'brulion.search("training")'],
-      ['pl', 'Rozszerzenia', 'Konsola Luau', 'brulion.search("trening")'],
+      ['en', 'Extensions', 'Plugin console', 'brulion.search("workout")'],
+      ['de', 'Erweiterungen', 'Plugin-Konsole', 'brulion.search("training")'],
+      ['pl', 'Rozszerzenia', 'Konsola wtyczek', 'brulion.search("trening")'],
     ] as const)(
       'shows browser wording and the localized snippet in Extensions (%s)',
       async (language, nav, tab, snippet) => {

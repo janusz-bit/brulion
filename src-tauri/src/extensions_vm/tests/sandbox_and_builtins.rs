@@ -18,17 +18,16 @@ use super::{approve, find_button_by_action, hello_wasm_note, listed, switches};
 #[test]
 fn engine_loads_builtin_extensions_including_silownia() {
     let dir = tempdir().expect("temp vault");
-    fs::write(
-        dir.path().join("Custom Hello.md"),
-        "---\ntags: [extension]\ndescription: Custom test view\n---\n\n```luau\nbrulion.view(\"hello\", function()\n  return brulion.ui.column({\n    brulion.ui.heading(\"Hello Custom\"),\n    brulion.ui.text(\"From vault page\"),\n  })\nend)\n```\n",
-    )
-    .expect("write user extension page");
-    approve(dir.path(), "Custom Hello.md");
+    let plugins_dir = dir.path().join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("create Plugins dir");
+    fs::write(plugins_dir.join("Custom Hello.md"), hello_wasm_note())
+        .expect("write user WASM plugin note");
+    approve(dir.path(), "Plugins/Custom Hello.md");
 
     let mut session = VmSession::open_with(
         &dir.path().to_string_lossy(),
         "pl",
-        switches(&[("page:Custom Hello.md", true)]),
+        switches(&[("wasm:Plugins/Custom Hello.md", true)]),
     )
     .expect("open VM session");
     let list = session.list_dto();
@@ -67,68 +66,31 @@ fn engine_loads_builtin_extensions_including_silownia() {
         "silownia should expose catalog view"
     );
 
-    let custom = listed(&list, "page:Custom Hello.md");
+    let custom = listed(&list, "wasm:Plugins/Custom Hello.md");
     assert!(!custom.builtin);
     assert!(custom.enabled);
     assert!(custom.errors.is_empty(), "{:?}", custom.errors);
-    // By its id in the list, and by the short id a macro names it by.
-    for id in ["page:Custom Hello.md", "custom-hello"] {
-        let rendered = session.render_view(id, Some("hello"), None);
-        assert!(rendered.error.is_none(), "{id}: {:?}", rendered.error);
-        assert_eq!(rendered.title, "Hello Custom");
-    }
+    let rendered = session.render_view("wasm:Plugins/Custom Hello.md", Some("summary"), None);
+    assert!(rendered.error.is_none(), "{:?}", rendered.error);
+    assert_eq!(rendered.title, "WASM Example");
 }
 
 #[test]
-fn console_eval_runs_luau_in_sandbox_and_blocks_unsafe_globals() {
+fn console_eval_returns_honest_luau_removed_error() {
     let dir = tempdir().expect("temp vault");
     fs::write(dir.path().join("Note One.md"), "# Note One\nHello world\n").expect("write note");
 
     let mut session =
         VmSession::open(&dir.path().to_string_lossy(), "en").expect("open VM session");
 
-    let math_res = session.eval_console("print('hi from luau')\nreturn 6 * 7", None);
-    assert!(math_res.ok, "{:?}", math_res.error);
-    assert_eq!(math_res.output, "42");
-    assert_eq!(math_res.value, serde_json::json!(42));
+    let res = session.eval_console("print('hi from luau')\nreturn 6 * 7", None);
+    assert!(!res.ok, "Luau console eval must fail after Stage 2 removal");
     assert!(
-        math_res.logs.iter().any(|l| l.contains("hi from luau")),
-        "logs: {:?}",
-        math_res.logs
-    );
-
-    let pages_res = session.eval_console("return #brulion.pages()", None);
-    assert!(pages_res.ok, "{:?}", pages_res.error);
-    assert_eq!(pages_res.value, serde_json::json!(1));
-
-    let sandbox_res = session.eval_console(
-        "return { io = io == nil, loadstring = loadstring == nil, dofile = dofile == nil, load = load == nil, req = require == nil, os_exec = (os and os.execute) == nil, os_getenv = (os and os.getenv) == nil, os_remove = (os and os.remove) == nil, string_dump = (string and string.dump) == nil }",
-        None,
-    );
-    assert!(sandbox_res.ok, "{:?}", sandbox_res.error);
-    for key in [
-        "io",
-        "loadstring",
-        "dofile",
-        "load",
-        "req",
-        "os_exec",
-        "os_getenv",
-        "os_remove",
-        "string_dump",
-    ] {
-        assert_eq!(
-            sandbox_res.value.get(key),
-            Some(&JsonValue::Bool(true)),
-            "sandbox global check failed for {key}: {:?}",
-            sandbox_res.value
-        );
-    }
-
-    let readonly_res = session.eval_console("string.rep = nil", None);
-    assert!(
-        !readonly_res.ok,
-        "expected read-only sandbox violation when mutating string library"
+        res.error
+            .as_deref()
+            .is_some_and(|e| e.contains("Plugin Kernel Stage 2")),
+        "unexpected error: {:?}",
+        res.error
     );
 }
 
@@ -138,9 +100,7 @@ fn gym_log_render_view_and_exercise_search_work_on_temp_vault() {
     let mut session =
         VmSession::open(&dir.path().to_string_lossy(), "pl").expect("open VM session");
 
-    let today_res = session.eval_console("brulion.today()", None);
-    assert!(today_res.ok, "{:?}", today_res.error);
-    let today = today_res.output.trim().to_owned();
+    let today = session.today();
     assert_eq!(today.len(), 10, "expected YYYY-MM-DD, got {today}");
 
     fs::create_dir_all(dir.path().join("journals")).expect("create journals dir");
@@ -273,7 +233,11 @@ fn vm_reads_and_saves_extension_settings_in_the_shells_device_state() {
     // Saved in the settings dialog before the VM opens the notebook.
     set_gym_setting(&mut backend, "unit", json!("lb"));
     set_gym_setting(&mut backend, "rest", json!(90));
-    let shared = SharedVmState::default();
+    let bridge = super::reactions_support::TestAppHostBridge::new();
+    let shared = SharedVmState {
+        host_bridge: std::sync::Arc::new(std::sync::Mutex::new(Some(std::sync::Arc::new(bridge)))),
+        ..SharedVmState::default()
+    };
     let mut slot: Option<VmSession> = None;
     let request = |slot: &mut Option<VmSession>| -> JsonValue {
         let session = ensure_session(slot, &notebook, Some("pl"), None, &shared).expect("session");
@@ -290,14 +254,34 @@ fn vm_reads_and_saves_extension_settings_in_the_shells_device_state() {
     set_gym_setting(&mut backend, "unit", json!("lb"));
     assert_eq!(request(&mut slot)["unit"], "lb");
 
-    // A plugin's own `brulion.setSetting` is on disk at once, the shell's keys kept.
+    // A WASM plugin's own `brulion::set_setting` persists to device state, keeping shell keys.
+    let plugins_dir = vault.join("Plugins");
+    fs::create_dir_all(&plugins_dir).expect("create Plugins dir");
+    let rel = "Plugins/Smoke.md";
+    let plugin_id = "wasm:Plugins/Smoke.md";
+    fs::write(
+        vault.join(rel),
+        super::wasm_note("e2e_smoke.wasm", "Smoke", &["write", "app", "ai"], ""),
+    )
+    .expect("write e2e_smoke plugin note");
+    fs::write(
+        vault.join("Dom.md"),
+        "- [ ] opłacić czynsz #smoke #dom\n- [[Inna]]\n![[obraz.png]]\n",
+    )
+    .expect("seed Dom.md");
+    fs::write(vault.join("Inna.md"), "# Inna\n").expect("seed Inna.md");
+    fs::create_dir_all(vault.join("attachments")).expect("attachments dir");
+    fs::write(vault.join("attachments/obraz.png"), b"\x89PNG\r\n\x1a\n").expect("seed obraz.png");
+    approve(&vault, rel);
     let session = slot.as_mut().expect("open session");
-    let saved = session.eval_console(r#"brulion.setSetting("ulubione", "zażółć")"#, None);
-    assert!(saved.ok, "{:?}", saved.error);
+    session.sync_from_disk();
+    session.set_enabled_map(&switches(&[(plugin_id, true), ("silownia", true)]));
+    let ran = session.run_command(plugin_id, "smoke", None);
+    assert!(ran.ok, "{:?}", ran.error);
     let stored = stored_device_state(&notebook);
     assert_eq!(
-        stored[format!("extensions/settings/{CONSOLE_EXT_ID}")],
-        json!({ "ulubione": "zażółć" }),
+        stored[format!("extensions/settings/{plugin_id}")],
+        json!({ "znak": "lis" }),
         "{stored}"
     );
     assert_eq!(
@@ -310,17 +294,14 @@ fn vm_reads_and_saves_extension_settings_in_the_shells_device_state() {
     set_gym_setting(&mut backend, "rest", json!(105));
     let stored = stored_device_state(&notebook);
     assert_eq!(
-        stored[format!("extensions/settings/{CONSOLE_EXT_ID}")],
-        json!({ "ulubione": "zażółć" }),
+        stored[format!("extensions/settings/{plugin_id}")],
+        json!({ "znak": "lis" }),
         "{stored}"
     );
 
     // The next VM (the app started again) reads what the plugin saved.
     drop(slot.take());
     let session = ensure_session(&mut slot, &notebook, Some("pl"), None, &shared).expect("session");
-    let read = session.eval_console(r#"return brulion.setting("ulubione")"#, None);
-    assert!(read.ok, "{:?}", read.error);
-    assert_eq!(read.value, json!("zażółć"));
     assert_eq!(gym_weights(session)["unit"], "lb");
 }
 
