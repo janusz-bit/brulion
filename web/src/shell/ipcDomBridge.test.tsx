@@ -433,6 +433,60 @@ describe('a laid-out window', () => {
     expect(low.scrollIntoView).toHaveBeenCalledTimes(1);
     expect(reached.y).toBe(300);
   });
+
+  it('scrolls an item out from under a scrolling ancestor’s classic scrollbar track before clicking', async () => {
+    mount(
+      `<main data-testid="pane" style="overflow: auto"><button data-testid="gear">Ustawienia żółwia</button></main>`,
+    );
+    const pane = byId('pane');
+    const gear = byId('gear');
+    const rects = new Map<Element, DOMRect>([
+      [pane, new DOMRect(0, 0, 412, 600)],
+      [gear, new DOMRect(200, 576, 32, 32)],
+    ]);
+    vi.spyOn(pane, 'clientWidth', 'get').mockReturnValue(395);
+    vi.spyOn(pane, 'clientHeight', 'get').mockReturnValue(583);
+    vi.spyOn(pane, 'scrollWidth', 'get').mockReturnValue(520);
+    vi.spyOn(pane, 'scrollHeight', 'get').mockReturnValue(900);
+    layOut(rects, (_x, y) => (y >= 583 ? pane : gear));
+    gear.scrollIntoView = vi.fn(() => {
+      rects.set(gear, new DOMRect(200, 284, 32, 32));
+    });
+    const heardGear = record(gear, POINTER_EVENTS);
+
+    const reached = await ok<{ y: number; pressGrabbedBy: UiItem }>('click', { objectName: 'gear' });
+    expect(gear.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(reached.y).toBe(300);
+    expect(reached.pressGrabbedBy.objectName).toBe('gear');
+    expect(heardGear).toContain('click');
+  });
+
+  it('scrolls an item out from under a scrolling ancestor’s overlay scrollbar track before clicking', async () => {
+    mount(
+      `<main data-testid="pane" style="overflow: auto"><button data-testid="gear">Ustawienia żółwia</button></main>`,
+    );
+    const pane = byId('pane');
+    const gear = byId('gear');
+    const rects = new Map<Element, DOMRect>([
+      [pane, new DOMRect(0, 0, 412, 600)],
+      [gear, new DOMRect(200, 576, 32, 32)],
+    ]);
+    vi.spyOn(pane, 'clientWidth', 'get').mockReturnValue(412);
+    vi.spyOn(pane, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(pane, 'scrollWidth', 'get').mockReturnValue(520);
+    vi.spyOn(pane, 'scrollHeight', 'get').mockReturnValue(900);
+    layOut(rects, (_x, y) => (y >= 582 ? pane : gear));
+    gear.scrollIntoView = vi.fn(() => {
+      rects.set(gear, new DOMRect(200, 284, 32, 32));
+    });
+    const heardGear = record(gear, POINTER_EVENTS);
+
+    const reached = await ok<{ y: number; pressGrabbedBy: UiItem }>('click', { objectName: 'gear' });
+    expect(gear.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(reached.y).toBe(300);
+    expect(reached.pressGrabbedBy.objectName).toBe('gear');
+    expect(heardGear).toContain('click');
+  });
 });
 
 describe('paste', () => {

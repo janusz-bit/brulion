@@ -86,12 +86,18 @@ export function onScreen(el: Element): boolean {
     const clip = window.getComputedStyle(parent);
     if (clip.overflowX !== 'visible' || clip.overflowY !== 'visible') {
       const rect = parent.getBoundingClientRect();
-      if (
-        point.x < rect.left ||
-        point.x >= rect.right ||
-        point.y < rect.top ||
-        point.y >= rect.bottom
-      ) {
+      const untransformed = !clip.transform || clip.transform === 'none';
+      const left = untransformed ? rect.left + parent.clientLeft : rect.left;
+      const top = untransformed ? rect.top + parent.clientTop : rect.top;
+      const right =
+        untransformed && parent.clientWidth > 0
+          ? Math.min(rect.right, left + parent.clientWidth)
+          : rect.right;
+      const bottom =
+        untransformed && parent.clientHeight > 0
+          ? Math.min(rect.bottom, top + parent.clientHeight)
+          : rect.bottom;
+      if (point.x < left || point.x >= right || point.y < top || point.y >= bottom) {
         return false;
       }
     }
@@ -318,6 +324,16 @@ export function isControl(el: Element): boolean {
   return CONTROL_ROLES.has(roleOf(el));
 }
 
+function isScrollableContainer(el: Element): boolean {
+  const style = window.getComputedStyle(el);
+  const scrollsAxis = (overflow: string) =>
+    overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay';
+  return (
+    (scrollsAxis(style.overflowX || style.overflow) && el.scrollWidth > el.clientWidth) ||
+    (scrollsAxis(style.overflowY || style.overflow) && el.scrollHeight > el.clientHeight)
+  );
+}
+
 /** Whether a click at an item's middle would reach it (or something inside or around it). */
 export function isOnTop(el: Element): boolean {
   if (!hasLayout() || typeof document.elementFromPoint !== 'function') {
@@ -328,7 +344,18 @@ export function isOnTop(el: Element): boolean {
   }
   const point = centerOf(el);
   const hit = document.elementFromPoint(point.x, point.y);
-  return hit !== null && (hit === el || el.contains(hit) || hit.contains(el));
+  if (hit === null) {
+    return false;
+  }
+  if (hit === el || el.contains(hit)) {
+    return true;
+  }
+  if (hit.contains(el)) {
+    // A scrolling non-control ancestor returned by `elementFromPoint` at `el`'s own center means
+    // the point landed on the ancestor's scrollbar track (classic or overlay), not on `el`.
+    return !(isScrollableContainer(hit) && !isControl(hit));
+  }
+  return false;
 }
 
 
