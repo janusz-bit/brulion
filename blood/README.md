@@ -1,7 +1,7 @@
 # Brulion — Blood Workspace (Waves 1–8)
 
 This directory contains the **Waves 1–8** pure-[Blood](https://github.com/anomalyco/blood)
-(`v0.0.28`) port of Brulion across **36 workspace packages** (`33/36` with `caps: []`), an
+(`v0.0.30`) port of Brulion across **36 workspace packages** (`33/36` with `caps: []`), an
 isolated C11 ABI bridge (`blood/ffi-bridge/`), and **6 isolated `wasm32-unknown` plugin packages**
 (`blood/wasm-plugins/`), totaling **`155,989` `.blood` LOC** (+ **`11,647` LOC** of C11/JS/Swift/
 Kotlin/JNI/C#/XAML/CSS/shell bindings, harnesses, and paused native UI shells = **`167,636` total
@@ -70,7 +70,7 @@ plugins** are ported with **zero stubs**:
 
 ## Reproduction commands
 
-Install Blood `v0.0.28` (`https://github.com/anomalyco/blood/releases/tag/v0.0.28`) and ensure `blood` is on `PATH`:
+Install Blood `v0.0.30` (`https://github.com/anomalyco/blood/releases/tag/v0.0.30`) and ensure `blood` is on `PATH`:
 
 ```bash
 # 1. Typecheck, lint (0 findings), and run all 307 workspace tests (Theorems 1–16, 18–37)

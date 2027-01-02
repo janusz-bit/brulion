@@ -1,6 +1,6 @@
 # Native Android Kotlin / Jetpack Compose emulator E2E (arm64-v8a).
 #
-# Blood v0.0.28 supports only `android-arm64` (`arm64-v8a`) for Android (no `android-x86_64`),
+# Blood v0.0.30 supports only `android-arm64` (`arm64-v8a`) for Android (no `android-x86_64`),
 # so the build job packages the arm64-v8a debug APK + androidTest APK on `ubuntu-24.04` and the
 # emulator job runs the Compose UI instrumentation tests on Apple Silicon (`macos-15`, HVF arm64).
 #
@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLOOD_VERSION: v0.0.28
+  BLOOD_VERSION: v0.0.30
   NDK_VERSION: 27.2.12479018
   API_LEVEL: 35
   SYSTEM_IMAGE: system-images;android-35;default;arm64-v8a
@@ -78,10 +78,10 @@ jobs:
       - name: Set up pinned Rust toolchain (aarch64-linux-android)
         run: scripts/rust-setup.sh aarch64-linux-android
 
-      - name: Install Blood v0.0.28 Linux x86_64 (SHA-256 verified)
+      - name: Install Blood v0.0.30 Linux x86_64 (SHA-256 verified)
         env:
           GH_TOKEN: ${{ github.token }}
-          BLOOD_ASSET: blood-0.0.28-linux-x86_64.tar.gz
+          BLOOD_ASSET: blood-0.0.30-linux-x86_64.tar.gz
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)

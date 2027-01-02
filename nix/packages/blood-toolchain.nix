@@ -1,4 +1,4 @@
-# Pinned Blood v0.0.28 compiler toolchain (https://github.com/anomalyco/blood/releases/tag/v0.0.28)
+# Pinned Blood v0.0.30 compiler toolchain (https://github.com/anomalyco/blood/releases/tag/v0.0.30)
 # for pure offline Nix builds of libbrulion_blood.so.
 #
 # Fetches the official release tarball verified against SHA256SUMS.txt, patches only the ELF
@@ -16,20 +16,20 @@
 }:
 
 let
-  version = "0.0.28";
-  # Exact commit referenced by blood/package.lock (refs/tags/v0.0.28).
-  sourceRev = "c3b7430d145ebedb7248e0b92a86780d14c8c211";
+  version = "0.0.30";
+  # Exact commit referenced by blood/package.lock (refs/tags/v0.0.30).
+  sourceRev = "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309";
 
   sources = {
     x86_64-linux = {
       url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-x86_64.tar.gz";
-      # Official SHA256SUMS.txt: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
-      hash = "sha256-ZyL0jsBAcBdZXAU5aCB3EyOFYHcQ8WV+N2aISmSDNls=";
+      # Official SHA256SUMS.txt: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+      hash = "sha256-Y0cJpd89zqC2kirW1IxCbP6SmH8UV8ShPmeKtJFc8as=";
     };
     aarch64-linux = {
       url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-arm64.tar.gz";
-      # Official SHA256SUMS.txt: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
-      hash = "sha256-ZXYQ82osCwQUimUfLxMI9Y7zBOEfKZGkt+CtIgfbG84=";
+      # Official SHA256SUMS.txt: db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
+      hash = "sha256-23VckSod5UFSuhy3vrzAz3JmNWQW308p5lDfO66Wo4c=";
     };
   };
 
@@ -37,13 +37,13 @@ let
   srcInfo =
     sources.${system} or (throw "blood-toolchain ${version}: unsupported Linux system '${system}'");
 
-  # Official Blood v0.0.28 repository tree used to stage blood/package.lock dependencies offline
+  # Official Blood v0.0.30 repository tree used to stage blood/package.lock dependencies offline
   # into BLOOD_PKG_CACHE without network access.
   packagesSrc = fetchFromGitHub {
     owner = "anomalyco";
     repo = "blood";
     rev = sourceRev;
-    hash = "sha256-zrrGGLIhVESmj6Yd/4zyQJtJrrpoHn4gO2+DwNsaMEE=";
+    hash = "sha256-mNEDNGkjpdnr6GSf2+1aE/WUVuHYuYtnAm8KtZ4uTrk=";
   };
 in
 stdenv.mkDerivation {

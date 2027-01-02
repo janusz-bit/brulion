@@ -43,7 +43,7 @@ let
   brulion = pkgs.callPackage ./tauri.nix {
     rustToolchain = rustToolchain [ ];
   };
-  # Pinned Blood v0.0.28 compiler toolchain for pure offline Nix builds.
+  # Pinned Blood v0.0.30 compiler toolchain for pure offline Nix builds.
   blood-toolchain = pkgs.callPackage ./blood-toolchain.nix { };
   # Native Linux GTK4 + Libadwaita desktop app (Blood libbrulion_blood + audited Rust FFI).
   brulion-gtk4 = pkgs.callPackage ./native-gtk4.nix {
