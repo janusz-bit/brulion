@@ -22,7 +22,7 @@ Press **Check**: the model answers "OK", or you see what is wrong.
 The key stays **only on this device** (not in the notebook, not in sync, not in the logs). Notes go to the provider only when you ask, or when an extension you approved with the `ai` permission does.
 
 ## A model on this device
-With **On this device** chosen, the model runs in Brulion — on the phone too — and nothing you ask leaves the device. Choose one of three models — Brulion's own, made for the assistant (the default), and two by Liquid AI: LFM3 1.7B, which it was made from, and LFM3-VL 2B — and press **Download** (best over Wi-Fi; on a phone it goes on behind another app and with the screen off — a notification shows how far it is, with **Stop**; a download that stops goes on from where it was):
+With **On this device** chosen on desktop builds that include local GGUF inference (the Android and browser editions use Claude, OpenAI-compatible servers such as Ollama/LM Studio, or an agent on another computer instead), the model runs locally and nothing you ask leaves the device. Choose one of three models — Brulion's own, made for the assistant (the default), and two by Liquid AI: LFM3 1.7B, which it was made from, and LFM3-VL 2B — and press **Download**:
 
 | Model | Size | Good at |
 |---|---|---|
@@ -44,7 +44,7 @@ The models are Liquid AI's, under their own licence (LFM Open License v1.0), and
 
 Brulion writes to it in its own chat format (ChatML, Llama 3, Gemma, Phi, Mistral, DeepSeek), lets a model that thinks think (or answer at once), and keeps its tool calls to the assistant's tools. A model of your own was not trained for the assistant, so it is a gamble: in our tests Qwen3 4B did two thirds of the assistant's tasks that LFM3 1.7B did, Gemma 3 4B and Llama 3.2 3B a third — the three models on the device do the assistant's work best. Nothing about the file is checked — use files from makers you trust.
 
-**Shorter results for other models.** A model on the device other than Brulion Assistant (which was trained on the assistant's own tools) gets shorter tool results from the assistant — a long page in parts —, so that it does not drown in them. **Settings → AI → The assistant's code → Settings → Fewer tools for small models** also gives a small one 8 tools instead of 12 and shorter instructions: less to read at its first question, but in our tests LFM3 1.7B did fewer tasks so, so it is off.
+**Shorter results for other models.** A model on the device other than Brulion Assistant (which was trained on the assistant's own tools) gets shorter tool results from the assistant — a long page in parts —, so that it does not drown in them. **Settings → Extensions → AI assistant → Settings → Fewer tools for small models** also gives a small one 8 tools instead of 12 and shorter instructions: less to read at its first question, but in our tests LFM3 1.7B did fewer tasks so, so it is off.
 
 ## The AI assistant
 Switch it on in **Settings → AI → AI assistant**. You talk to it in the **AI chat**, as in a messenger: your messages on the right, the AI's answers on the left, and you can go on asking — "And next week?", "Move the rent to Friday". The top bar has a **✨** button — on the phone too — with:
@@ -57,13 +57,13 @@ Switch it on in **Settings → AI → AI assistant**. You talk to it in the **AI
 
 The AI **searches and reads the whole notebook** by itself — pages, the journal, tasks with their dates, tags, reminders — so you can ask "What do I have to do this week?", "What did I write about the trip?" or "Add milk to my shopping list". You **see the answer as it is written**, word by word, and above it what the model is thinking, folded to one grey line — tap it to read all of it (the model on the device thinks in English; Brulion Assistant 1.7B answers without thinking; Claude's newer models send a summary of their thinking). While it searches or reads it says so: "Searching the notes: “trip”…", "Reading “Shopping”…". **Stop** ends it at once — the model stops writing too, so your next question does not wait. It also **looks at pictures** in your notes when the model can see (Claude, LFM3-VL on the device): "What did I pay for milk? The receipt is in Shopping." Brulion Assistant 1.7B and LFM3 1.7B read text only: with LFM3-VL 2B downloaded too, Brulion loads it for a picture in their place (a few seconds more) and goes on with the chosen model afterwards — one model in memory at a time, so no more of it. The same is in the palette (Ctrl+K) as **AI: new conversation** and **AI chat**.
 
-**Extensions, too.** Ask for a new command, view or reaction — "a command that counts the words of today's note" — and the AI reads how extensions are written, tries its code on your notes without changing anything, and writes the page into **Extensions/**. It then waits for you like code from another device: read the page and press **Read and run** when you agree with what it does (see [[Extensions]]).
+**Extensions, too.** With a coding agent (ACP or `brulion-cli`), ask for a new command, view, or toolset — the agent can scaffold, test, audit, and package a WebAssembly plugin into **Plugins/** via `brulion-cli plugin new|test|check|apply`. It then waits for you like any plugin from another device: inspect its permissions and SHA-256 digest and press **Read and run** when you agree with what it does (see [[Extensions]]).
 
 **The app, too.** With a model on the network (Claude, a server of yours — not the one on the device, which keeps the tools it was trained on) the assistant also changes **Brulion itself** when you ask: "switch to the dark theme", "make the font larger", "a sepia theme with a sea-green accent", "a button for the calendar in the top bar", "open the graph". It looks up the setting or command it needs and asks first, as for a note: **Allow** changes the setting at once; a theme becomes a **theme page** in **Themes/** picked for the notebook (Settings → Appearance → Themes lists it, and your other devices get it with the notebook); a button becomes a small extension in **Extensions/** that shows it once you press **Read and run** on its page. Its answer then names what it changed in the app: `⚙️ In the app: …`.
 
 **Changes only with your yes.** Before the AI adds to a page or a day, writes a page or ticks off a task, the conversation shows what it would write: **Allow**, **Allow every change of this question** or **No**. What you decline is not written, and the AI is told so. Its answer then names the pages it changed: `✏️ Changed: [[…]]`.
 
-**Every conversation is a page** in the folder **AI/**, named after your first question — `AI/2026-11-15 What do I have to do this week` — and the day's journal gets a line that links to it. So you can read it later on the phone, search it, link it or edit it; the chat goes on from what the page says. Its tasks stay out of your task lists and a reminder in an answer never rings (the page has `tasks: ignore`). **Open the conversation as a page** (in the chat) shows it in the editor.
+**Every conversation is stored in `.brulion/chats/`** inside your notebook folder (legacy conversations from `AI/` remain readable), so conversations stay synced across devices without cluttering your task lists or triggering stray reminders. You can still inspect or export any conversation as Markdown.
 
 **Charts, diagrams and formulas** in an answer are drawn as in your notes: a `chart` block under a table of the answer ([[Tables and charts]]), a `mermaid` diagram ([[Diagrams]]), a `$$…$$` formula ([[Math formulas]]). Tap one to see it large; **Copy source** — there, or in the message's menu — copies the block to paste into a note. An AI agent of your own (below) knows it may answer so: ask it for "a diagram of the process" or "a chart of these numbers".
 
@@ -109,20 +109,7 @@ You find them in the menu of the selected text (right-click), the block's menu, 
 A style (**Shorter**, **Translate** with its **Target language** …) and your own words work together: both go to the model, your words as an addition to the style. **Continue** and **Summarize** in the window take your words too. If you close the window with an instruction you typed or an answer you have not used yet, Brulion asks first; **Esc** in the question takes you back. In the browser version the page asks your AI provider directly (Settings → AI); where that is not possible you get an error, never an invented answer. If the model stops at its length limit, a note says that the answer may be incomplete.
 
 ## Your own chat partner
-An extension can answer in the AI chat instead of the AI assistant: a command with `chat = true` gets the conversation (`ctx.messages`) and returns its answer. With one installed, the chat lets you choose **who answers** a conversation (above its messages, or "Answers: …" before the first one); the conversation's page remembers it.
-
-```luau
-brulion.command("pirate", function(ctx)
-    if type(ctx.messages) ~= "table" or #ctx.messages == 0 then
-        return "Talk to me in the AI chat."
-    end
-    return brulion.ai({
-        system = "You are a cheerful pirate. Answer in two sentences at most.",
-        messages = ctx.messages,
-        maxTokens = 400,
-    })
-end, { label = "Pirate", chat = true })
-```
+A WebAssembly plugin can declare a command with `"chat": true` in its manifest to answer in the AI chat (`params.messages` carries the conversation history). See [[Extension API]] for details and current desktop app availability.
 
 ## An AI agent of your own (ACP)
 On the computer, the AI chat can also be answered by an AI agent you run yourself — **Antigravity** (`agy acp`), **Claude Code**, **Codex**, **Gemini CLI**, **OpenCode** or any program that speaks the **Agent Client Protocol** (ACP), the protocol editors such as Zed use for them. The agent signs in by itself, so **your subscription works**: Antigravity uses your Google account, Claude Code uses your Claude Pro/Max login, Codex your ChatGPT login.
@@ -191,66 +178,23 @@ At most once a minute, never while its one conversation still answers. The addre
 Zed and the JetBrains IDEs talk to agents the same way — and Brulion's AI assistant can be one of them, with your notes and the model chosen above: `brulion-cli acp agent` ([[Command line and AI agents#Brulion's assistant in your editor]]).
 
 ## In your own extensions
-An extension page with `ai` among its permissions can ask a model:
+A WebAssembly plugin (Blood `v0.0.30` or Rust, ABI v2) declaring `permissions: [write, ai]` in its `Plugins/` note frontmatter and `declaredCaps: ["write", "ai"]` in its manifest can call `brulion.ai` (Rust SDK: `brulion::ai(...)`; Blood host op: `"ai"`):
 
-````markdown
----
-tags: [extension]
-permissions: [write, ai]
----
-```luau
-brulion.command("haiku", function(ctx)
-    local poem = brulion.ai({ prompt = "Write a haiku about " .. brulion.today(), effort = "low" })
-    brulion.appendToJournal(brulion.today(), "- " .. poem:gsub("\n", " / "))
-    return poem
-end, { label = "A haiku for today" })
+```rust
+let today = brulion::today()?;
+let reply = brulion::ai(json!({
+    "prompt": format!("Write a haiku about {today}"),
+    "effort": "low",
+}))?;
+let poem = reply["text"].as_str().unwrap_or_default().replace('\n', " / ");
+brulion::append_to_journal(&today, &format!("- {poem}"))?;
 ```
-````
 
-`brulion.ai("question")` returns the text; a table adds `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (what the model thought, in the reply's `thoughts`), `images` (pictures of the notebook, named as notes embed them: `images = { "receipt.jpg" }`) or `messages` for a conversation. While the model writes, Brulion keeps working. In the **Luau console** try `brulion.ai("What is 2 + 2?")`. When the model cannot be asked — no key, no connection — the command stops with the reason; `pcall(brulion.ai, "…")` catches it.
+`brulion.ai` accepts `prompt`, `system`, `model`, `maxTokens`, `effort`, `thoughts: true`, `messages`, and `tools`. While the model answers, Brulion stays responsive and suspends/resumes the WASM call transparently. When no provider is configured or the request fails, the host call returns an explicit error.
 
 ## Tools: a model that looks things up
-With `tools`, the model can call functions of your code — search the notes, read a page — before it answers; this is how the AI assistant works. A tool has a name, a description that says when to call it, and the shape of its input. A reply that calls tools has `toolCalls`: your code runs them and asks again, with the model's turn (`raw`, unchanged) and every result in one message, until a reply comes without calls.
+Plugins can extend AI agents in two ways:
+1. **Plugin Toolsets (ABI v2 Stage 4 — recommended):** Declare `toolsets` in your `PluginManifest` and handle `kind == "tool"` in `brulion_call` so Brulion's built-in assistant and ACP agents can invoke your tools directly (governed by the 4-layer plugin profile and `wasm toolset` scopes).
+2. **Direct tool-calling loops via `brulion.ai`:** Pass a `tools` array (`name`, `description`, `input` JSON Schema) to `brulion.ai({ messages, tools })`. When the response contains `toolCalls`, execute each tool in your plugin, append the assistant turn (`raw`) and tool results (`results`), and call `brulion.ai` again until a text reply is returned.
 
-```luau
-local tools = {
-    {
-        name = "search_notes",
-        description = "Full-text search over the user's notes. "
-            .. "Call it before answering a question about them.",
-        input = {
-            type = "object",
-            properties = { query = { type = "string", description = "Words to look for" } },
-            required = { "query" },
-        },
-    },
-}
-
-brulion.command("ask-notes", function(ctx)
-    local question = brulion.ask("Ask your notes")
-    if question == "" then
-        return nil
-    end
-    local messages = { { role = "user", content = question } }
-    for turn = 1, 6 do
-        local text, reply = brulion.ai({ messages = messages, tools = tools })
-        if not reply.toolCalls then
-            return text
-        end
-        table.insert(messages, { role = "assistant", raw = reply.raw })
-        local results = {}
-        for _, call in reply.toolCalls do
-            local found = {}
-            for _, hit in brulion.search(tostring(call.input.query), 10) do
-                table.insert(found, `[[{hit.page}]]: {hit.excerpt}`)
-            end
-            local content = #found > 0 and table.concat(found, "\n") or "Nothing found."
-            table.insert(results, { id = call.id, content = content })
-        end
-        table.insert(messages, { role = "user", results = results })
-    end
-    return "No answer after six turns."
-end, { label = "Ask my notes (AI)" })
-```
-
-The page needs `permissions: [ai]`; on a server of your own, pick a model that supports tools. [[Extension recipes]] has a week's review written by a model, and [[Extension API]] lists the rest of what your code can call.
+The plugin note needs `permissions: [ai]`; on a server of your own, pick a model that supports tools. [[Extension recipes]] has ready-to-build Blood and Rust ABI v2 recipes, and [[Extension API]] lists every host operation.

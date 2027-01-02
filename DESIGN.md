@@ -198,9 +198,8 @@ components:
 
 # Design System: Brulion — Nocny 2
 
-The visual system of the remake chosen on 2026-11-30 (direction A of three; screen and flow
-specification: `docs/REDESIGN.md`). It replaces Graphite and its siblings behind the setting
-**"Nowy wygląd" / "New look"** until every view follows it. Tokens are normative:
+The visual system chosen on 2026-11-30 (direction A of three; screen and flow
+specification: `docs/REDESIGN.md`), active by default (`newLook: true`). Tokens are normative:
 `web/src/styles/tokens.css` carries them as CSS custom properties (`--brulion-*`) under the names
 given in "Colors" → "In code", `rust/crates/brulion-app-ui/src/palette.rs` computes the colours,
 and the React views read them with `var(--brulion-…)`.
@@ -297,7 +296,7 @@ every role on cool paper.
 
 ### Syntax
 Code is the one place where a colour names a kind of word, not a state: inside a code well (a
-chat answer's code block, the file viewer, a note's ```` ```luau ```` block) the palette's hues come back at
+chat answer's code block, the file viewer, a note's ```` ```blood ```` or ```` ```rust ```` block) the palette's hues come back at
 code-reading lightness, and only there. Added after UX round 1: the agents' answers showed code
 in one colour where T3 Code colours it, and the file viewer's borrowed chip colours turned grey in
 the new look (its due, scheduled and recurring chips are neutral).

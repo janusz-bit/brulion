@@ -72,6 +72,56 @@ STALE_DRAWINGS_GUIDE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"Browser-Variante von Qt", "stale Qt reference in German Drawings guide"),
 )
 
+STALE_TECH_DOC_RULES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "docs/SYNTAX.md",
+        (
+            (r"\bsrc/core/extensions/builtin/", "removed C++/Luau built-in path"),
+            (r"\bsrc/core/chat/chat\.h\b", "removed C++ chat header"),
+            (r"^## 13\. Extension pages \(Luau\)", "retired Luau section heading"),
+        ),
+    ),
+    (
+        "docs/NOTEBOOK-SETTINGS.md",
+        (
+            (r"\bsettingsnote\.h\b", "removed C++ settingsnote header"),
+            (r"\bQJsonObject\b", "removed Qt QJsonObject class"),
+            (r"\bShellRail\b", "removed QML ShellRail type"),
+            (r"\bAppController\b", "removed Qt AppController class"),
+            (r"\btst_settingsnote\b", "removed QtTest target"),
+        ),
+    ),
+    (
+        "docs/WINDOWS.md",
+        (
+            (r"\bQt 6\.12\b", "removed Qt 6.12 build reference"),
+            (r"\bInno Setup\b", "removed Inno Setup packaging reference"),
+            (r"\bbrulion-windows\.iss\b", "removed Inno Setup script"),
+        ),
+    ),
+    (
+        "docs/WASM.md",
+        (
+            (r"\bmlua-sys\b", "retired mlua-sys dependency"),
+            (r"\bLuau VM\b", "retired Luau VM runtime claim"),
+        ),
+    ),
+)
+
+STALE_GUIDE_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"Settings → Application\b", "stale Settings → Application path (now Settings → System or Integrations)"),
+    (r"Ustawienia → Aplikacja\b", "stale Ustawienia → Aplikacja path (now Ustawienia → System or Integracje)"),
+    (r"Einstellungen → Anwendung\b", "stale Einstellungen → Anwendung path (now Einstellungen → System or Integrationen)"),
+    (r"\bLuau console\b", "retired Luau console reference"),
+    (r"\bKonsola Luau\b", "retired Konsola Luau reference"),
+    (r"\bLuau-Konsole\b", "retired Luau-Konsole reference"),
+    (r"src/app/shell/guide/", "removed legacy guide source URL"),
+)
+
+CHANGELOG_GUIDE_NAMES: frozenset[str] = frozenset(
+    {"Changelog.md", "Lista zmian.md", "Änderungsprotokoll.md"}
+)
+
 REPO_PATH_PREFIXES: tuple[str, ...] = (
     "rust/",
     "src-tauri/",
@@ -219,12 +269,48 @@ def check_drawings_guides(root: pathlib.Path) -> list[str]:
     return errors
 
 
+def check_tech_docs_freshness(root: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    for rel, patterns in STALE_TECH_DOC_RULES:
+        p = root / rel
+        if not p.is_file():
+            errors.append(f"missing {rel}")
+            continue
+        text = p.read_text(encoding="utf-8")
+        for pat, msg in patterns:
+            m = re.search(pat, text, re.M)
+            if m:
+                line_no = text.count("\n", 0, m.start()) + 1
+                errors.append(f"{rel}:{line_no}: {msg} ({m.group(0)!r})")
+    return errors
+
+
+def check_guides_freshness(root: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    guide_root = root / "docs/guide"
+    if not guide_root.is_dir():
+        return ["missing docs/guide directory"]
+    for md in sorted(guide_root.rglob("*.md")):
+        if md.name in CHANGELOG_GUIDE_NAMES:
+            continue
+        rel = md.relative_to(root).as_posix()
+        text = md.read_text(encoding="utf-8")
+        for pat, msg in STALE_GUIDE_PATTERNS:
+            m = re.search(pat, text)
+            if m:
+                line_no = text.count("\n", 0, m.start()) + 1
+                errors.append(f"{rel}:{line_no}: {msg} ({m.group(0)!r})")
+    return errors
+
+
 def run_all(root: pathlib.Path) -> list[str]:
     return (
         check_architecture(root)
         + check_threat_model(root)
         + check_code_doc(root)
         + check_drawings_guides(root)
+        + check_tech_docs_freshness(root)
+        + check_guides_freshness(root)
     )
 
 
@@ -270,6 +356,8 @@ def run_self_tests() -> None:
             "docs/guide/de/Zeichnungen.md",
         ):
             (tmp / rel).write_text("# Drawings\n\nClean guide.\n", encoding="utf-8")
+        for rel, _ in STALE_TECH_DOC_RULES:
+            (tmp / rel).write_text("# Clean doc\n", encoding="utf-8")
 
     with tempfile.TemporaryDirectory() as td:
         tmp = pathlib.Path(td)
@@ -323,6 +411,22 @@ def run_self_tests() -> None:
         assert any("stale Qt" in e for e in errs), errs
         print("PASS   : self-test: stale Qt claim in Drawings guide fails")
 
+        # 7. Stale C++/Qt/Luau claim in SYNTAX / NOTEBOOK-SETTINGS / WINDOWS / WASM fails
+        make_valid_tree(tmp)
+        (tmp / "docs/WINDOWS.md").write_text("Build with Qt 6.12 and Inno Setup.\n", encoding="utf-8")
+        errs = check_tech_docs_freshness(tmp)
+        assert any("Qt 6.12" in e for e in errs) and any("Inno Setup" in e for e in errs), errs
+        print("PASS   : self-test: stale Qt/Inno Setup claims in WINDOWS.md fail")
+
+        # 8. Stale Luau console or Settings → Application in non-changelog guides fails
+        make_valid_tree(tmp)
+        (tmp / "docs/guide/en/Extensions.md").write_text(
+            "Open the Luau console under Settings → Application.\n", encoding="utf-8"
+        )
+        errs = check_guides_freshness(tmp)
+        assert any("Luau console" in e for e in errs) and any("Settings → Application" in e for e in errs), errs
+        print("PASS   : self-test: stale Luau console and Settings → Application in guides fail")
+
 
 def main() -> int:
     run_self_tests()
@@ -336,6 +440,8 @@ def main() -> int:
     print("PASS   : docs/THREAT_MODEL.md paths and Section 4 reconciled")
     print("PASS   : docs/CODE.md zero removed-crate references")
     print("PASS   : docs/guide/{en,pl,de} Drawings guides zero stale Qt claims")
+    print("PASS   : docs/{SYNTAX,NOTEBOOK-SETTINGS,WINDOWS,WASM}.md zero stale C++/Qt/Luau claims")
+    print("PASS   : docs/guide/{en,pl,de} zero stale Settings → Application or Luau console claims")
     print("\ntst_docs_integrity: all passed")
     return 0
 

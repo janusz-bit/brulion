@@ -55,14 +55,14 @@ For the exhaustive, clean-room **186-page audit** of `https://obsidian.md/help/`
 | `.obsidian/snippets/*.css` | Loaded live in shell | Imported to `.brulion/snippets/*.css` | Restored to `.obsidian/snippets/` |
 | File moves & renames (`RelocationPlan`) | Updates `.md`, `.canvas`, and `.base` | Updates `.md`, `.canvas`, and `.base` | Consistent references |
 
-> **Honest note on `.obsidian/community-plugins.json`:** Brulion does **not** load Obsidian JavaScript community plugins or read `.obsidian/community-plugins.json`. Brulion runs its own sandboxed Luau (`rust/crates/brulion-extensions/`) and WebAssembly (`rust/crates/brulion-wasm-plugins/`) plugins with explicit per-device approval and Restricted Mode (`docs/THREAT_MODEL.md`).
+> **Honest note on `.obsidian/community-plugins.json`:** Brulion does **not** load Obsidian JavaScript community plugins or read `.obsidian/community-plugins.json`. Brulion runs its own pure-WebAssembly Plugin Kernel (`rust/crates/brulion-wasm-plugins/`, ABI v2, Blood/Rust guests) over language-neutral host contracts (`rust/crates/brulion-extensions/`) with explicit per-device approval and Restricted Mode (`docs/PLUGIN-KERNEL.md`, `docs/THREAT_MODEL.md`). Legacy Luau scripting was retired in `v0.60.0`.
 
 ## 3. Obsidian Flavored Markdown (OFM) & Rich Blocks
 
 - **Links & Embeds:** `[[Page]]`, `[[Folder/Page]]` (clickable path parts), `[[Page|Alias]]`, `[[Page#Heading]]`, `[[Page#Parent#Heading]]`, `[[Page#^block]]`, `![[Note]]`, `![[Image.png|300]]`, `![[Image.png|300x200]]`, `![[Doc.pdf#page=3]]`, audio/video embeds (`#t=`), interactive image lightbox.
 - **Syntax & Callouts:** All Obsidian callout families with foldable `+`/`-` states and nested callouts, `==highlights==` + 6-color `<mark class="hltr-*">` swatches, `%%comments%%`, `[^id]` & `^[inline]` footnotes, GFM tables, per-note `cssclasses`.
 - **Math & Diagrams:** LaTeX math (`$...$` and `$$...$$`) via pure React + KaTeX CSS (`web/src/shell/MathRenderer.tsx`, zero `dangerouslySetInnerHTML`), plus pure-Rust Mermaid rendering (`rust/crates/brulion-diagram/src/extended.rs`) covering flowchart, sequence, class, state, ER, Gantt, pie, mindmap, timeline, gitGraph, quadrantChart, journey, and kanban diagrams.
-- **Web Embeds:** Deliberately blocks arbitrary raw `<iframe>` / `<script>` tags in untrusted note content (`docs/THREAT_MODEL.md`, Boundary 1); provides offline-first cards with opt-in sandboxed players for X posts (`rust/crates/brulion-markdown/src/xembed.rs`) and YouTube videos (`rust/crates/brulion-markdown/src/youtubeembed.rs`).
+- **Web Embeds:** Deliberately blocks arbitrary raw `<iframe>` / `<script>` tags in untrusted note content (`docs/THREAT_MODEL.md`, Boundary 1); provides offline-first cards with opt-in sandboxed players for X posts (`xembed.rs`), YouTube (`youtubeembed.rs`), Vimeo/Spotify/SoundCloud/Loom (`mediaembed.rs`), and Bluesky/Reddit/CodePen/Figma (`socialembed.rs`), plus opt-in OpenGraph link preview cards and offline link archiving.
 
 ## 4. Core Plugins, Views & Workspace Parity
 
@@ -71,16 +71,15 @@ For the exhaustive, clean-room **186-page audit** of `https://obsidian.md/help/`
 - **Properties & All Properties**: Typed YAML properties (`text`, `number`, `checkbox`, `date`, `datetime`, `list`, `tags`, `aliases`) persisted with `.brulion/types.json`, plus vault-wide management (`web/src/shell/PropertiesModal.tsx`, `web/src/shell/TypedPropertyRow.tsx`).
 - **Search Operators**: Full Obsidian search syntax (`path:`, `file:`, `tag:`, `line:`, `block:`, `section:`, `task:`, `task-todo:`, `task-done:`, `[prop:val]`, `/regex/`, `"phrase"`, `OR`, `-NOT`), Match Case, Regex, Sort, Explain Search, saved searches, semantic search, and In-File/Vault-wide Find & Replace (`web/src/views/SearchView.tsx`).
 - **Graph & Local Graph**: Global and Inspector Local Graph with depth control (1–3), incoming/outgoing/tags/attachments/orphans/arrows toggles, persistent Color Groups (`.brulion/graph.json`), force controls, and time-lapse playback (`web/src/views/GraphView.tsx`).
-- **Navigation & Workspace**: Hierarchical Bookmarks (`.brulion/bookmarks.json`), File Explorer (`web/src/shell/PageTree.tsx`), Quick Switcher (`web/src/shell/QuickSwitcher.tsx`), Pinned Tabs, Stacked Tabs, Split Right / Split Down, Pop-out note windows (`src-tauri/src/notebook_windows.rs`), live Word & Character count in Status Bar (`web/src/shell/StatusBar.tsx`), and Workspaces layout manager.
+- **Navigation & Workspace**: Hierarchical Bookmarks (`.brulion/bookmarks.json`), upgraded resizable File Explorer (`web/src/shell/PageTree.tsx` with **Files | Bookmarks | Recent** tabs, live inline filter, optional all file types, drag-and-drop moves, folder CRUD `folder.{rename,move,delete}`, and vault-jailed reveal), Quick Switcher (`web/src/shell/QuickSwitcher.tsx`), Pinned Tabs, Stacked Tabs, Split Right / Split Down, Pop-out note windows (`src-tauri/src/notebook_windows.rs`), live Word & Character count in document footer, and Workspaces layout manager.
 - **Authoring & Utilities**: Note Composer (`web/src/shell/NoteComposerModal.tsx`), Unique Note Creator, Random Note, Template Insert, Fullscreen Markdown Slides (`web/src/shell/SlidesModal.tsx`), Audio Recorder (`web/src/shell/AudioRecorderModal.tsx`), PDF Viewer Tab (`web/src/views/PdfTabView.tsx`), Web Viewer Tab (`web/src/views/WebViewerView.tsx`), Footnotes & Outgoing links Inspector views (`web/src/shell/Inspector.tsx`), ZIP Backup Restore (`web/src/views/BackupsView.tsx`), and Format Converter.
 - **Import / Export**: **19 built-in importers** (`rust/crates/brulion-io/src/importers.rs`) and **11 built-in `brulion-io` exporters** (`rust/crates/brulion-io/src/exporters.rs`, plus 2 shell-registered PDF/Paper HTML exporters = 13 total).
 - **Customization & Security**: Live CSS Snippets manager (`.brulion/snippets/` + `.obsidian/snippets/`), Custom Hotkeys editor (`.brulion/hotkeys.json`), Theme pages, Readable Line Length, UI/Editor Zoom, bundled fonts (Inter, Literata, JetBrains Mono), and Restricted Mode confirmation for untrusted vault scripts.
 
-## 5. Ready-to-Triage Parity Gaps (Post-QA Backlog Candidates)
+## 5. Ready-to-Triage Parity Gaps (Backlog Candidates)
 
-All items below respect `docs/DECISIONS.md` and wait behind the active **Post-UI Independent Live QA** feature freeze (do not jump ahead of P0/P1 defects):
+All items below respect `docs/DECISIONS.md` (File Explorer Variant A — inline filter, resizable sidebar, drag-and-drop moves, non-Markdown toggle, and `folder.{rename,move,delete}` — shipped in `v0.59.0`):
 
-- **File Explorer & Drag-and-Drop (already planned as Variant A in `TODO.md`):** inline tree filter, reveal active file, resizable sidebar, showing non-Markdown files inside folders, drag-and-drop moves, and `folder.rename`/`folder.move`/`folder.delete` RPCs.
 - **Editor Editing Parity (`missing` / `partial`, P3):** multi-cursor editing in Source mode / Block outliner; collapsible heading/code-block folding in Document/Source mode.
 - **Selective Sync Toggles (`partial`, P2/P3):** per-folder and per-file-type (images, audio, video, PDF, unsupported) selective sync toggles inside WebDAV/Folder sync (complementing existing `.stignore` generation).
 - **Standalone Headless Sync CLI (`partial`, P3):** general-purpose `brulion-cli sync` subcommand matching `ob sync` (beyond existing `brulion-cli acp serve --nextcloud`).
@@ -92,4 +91,4 @@ All items below respect `docs/DECISIONS.md` and wait behind the active **Post-UI
 
 ## 6. RPC Contract Summary
 
-All backend capabilities live in the shared pure-Rust `brulion-app-shell` crate (**229 JSON-RPC methods** in `rust/crates/brulion-app-shell/src/methods.rs`, **21 navigation destinations** in `DestinationKind` in `rust/crates/brulion-app-shell/src/protocol/core.rs`) and work identically across Desktop Tauri (`src-tauri/`), Android, and Browser WASM (`src-wasm/`).
+All backend capabilities live in the shared pure-Rust `brulion-app-shell` crate (**243 JSON-RPC methods** in `rust/crates/brulion-app-shell/src/methods.rs`, **21 navigation destinations** in `DestinationKind` in `rust/crates/brulion-app-shell/src/protocol/core.rs`) and work identically across Desktop Tauri (`src-tauri/`), Android, and Browser WASM (`src-wasm/`).

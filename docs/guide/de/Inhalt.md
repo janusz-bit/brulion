@@ -16,7 +16,7 @@ Brulion aktualisiert die Dokumentation zusammen mit der App: Neue Seiten kommen 
 ## Schreiben und ordnen
 - [[Links und Rückverweise|Links und Rückverweise]] — `[[Seiten]]`, Blockverweise, Einbettungen, Linkvorschau.
 - [[Tags und Eigenschaften|Tags und Eigenschaften]] — `#tags` (und ihre Seiten), YAML-Frontmatter, `key:: value`, Eigenschaften in Feldern bearbeiten, Seitensymbol und Titelbild.
-- [[Rechtschreibprüfung|Rechtschreibprüfung]] — unterstrichene Tippfehler, Vorschläge, eigenes Wörterbuch, Englisch und Polnisch.
+- [[Rechtschreibprüfung|Rechtschreibprüfung]] — unterstrichene Tippfehler, Vorschläge, eigenes Wörterbuch, Englisch, Polnisch und Deutsch.
 - [[Mathematische Formeln|Mathematische Formeln]] — LaTeX im Text und in Blöcken: Brüche, Wurzeln, Matrizen.
 - [[Diagramme|Diagramme]] — Flussdiagramme, Sequenzdiagramme und Kreisdiagramme aus `mermaid`-Blöcken.
 - [[Zeichnungen|Zeichnungen]] — Handschrift und Skizzen mit Stift, Finger oder Maus, auch auf Folien und PDF-Seiten.
@@ -44,7 +44,7 @@ Brulion aktualisiert die Dokumentation zusammen mit der App: Neue Seiten kommen 
 - [[Dateiformat|Dateiformat]] — wie deine Notizen auf der Festplatte aussehen.
 - [[Befehlszeile und KI-Agenten|Befehlszeile und KI-Agenten]] — `brulion-cli`, Skripte und KI-Agenten (MCP).
 - [[Automatisierung|Automatisierung]] — brulion://-Links, Tasker und andere Automatisierungs-Apps, die Schnelleinstellungs-Kacheln und App-Verknüpfungen auf dem Telefon.
-- [[Erweiterungen|Erweiterungen]] — eigene Befehle, Ansichten und Reaktionen in Luau, im Notizbuch geschrieben; die Luau-Konsole.
+- [[Erweiterungen|Erweiterungen]] — eigene WebAssembly-Plugins (Blood oder Rust, ABI v2) unter `Erweiterungen/`, typisierte UI-Plätze, Capability-Seams und die Plugin-Konsole.
 - [[Erweiterungs-API|Erweiterungs-API]] — jede Funktion, die dein Code aufrufen kann: Notizen lesen und ändern, Ansichten, Fragen, Grenzen und Fehlermeldungen.
 - [[Rezepte für Erweiterungen|Rezepte für Erweiterungen]] — fertige Befehle, Ansichten und Reaktionen zum Kopieren.
 - [[KI|KI]] — der KI-Assistent und `brulion.ai`: Claude, OpenAI-kompatible APIs oder dein eigener Server, auch auf dem Telefon.

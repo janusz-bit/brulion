@@ -85,4 +85,4 @@ media:: zdjęcia/przysiad-stopy.jpg
 
 Pliki z notatnika (`.mp4`, `.webm`, `.mov`, `.jpg`, `.png`, `.webp` …) odtwarzają się i pokazują od razu; adres serwisu z filmami otwiera się w przeglądarce; plik, który strona wymienia, a którego w notatniku nie ma, jest wypisany jako brakujący. Brulion bierze tylko pliki z notatnika i adresy `https://`. Widać je w szczegółach katalogu, a w trakcie treningu pod małym przyciskiem ze zdjęciem w wierszu ćwiczenia — rzut oka na technikę jest o jedno stuknięcie.
 
-Wszystko zostaje zwykłym Markdownem: Obsidian i Logseq pokażą treningi jako zwykły konspekt z linkami i zadaniami. Siłownia to pierwsze rozszerzenie Brulionu, napisane w Luau: jej kod może stać się stroną Twojego notatnika i być zmieniany tam (zobacz [[Rozszerzenia]]).
+Wszystko zostaje zwykłym Markdownem: Obsidian i Logseq pokażą treningi jako zwykły konspekt z linkami i zadaniami. Siłownia działa jako wbudowana skompilowana wtyczka WebAssembly (`silownia`) korzystająca z tego samego API `brulion` — możesz ją zastąpić własną notatką wtyczki w `Wtyczki/` z `overrides: silownia` (zobacz [[Rozszerzenia]]).

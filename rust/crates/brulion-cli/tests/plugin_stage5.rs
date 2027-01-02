@@ -610,3 +610,85 @@ fn plugin_apply_vault_note_preserves_prose_and_never_writes_ext_approvals() {
             .to_bool()
     );
 }
+
+#[test]
+fn rust_scaffold_uses_current_workspace_sdk_version() {
+    let tmp = TempDir::new("scaffold-version");
+    let out_dir = tmp.dir.join("ver-check");
+    let (code, resp) = run_cli(
+        None,
+        &[
+            "plugin",
+            "new",
+            "ver-check",
+            "--lang",
+            "rust",
+            "--dir",
+            out_dir.to_str().expect("utf8 path"),
+        ],
+    );
+    assert_eq!(code, 0, "{resp:?}");
+    let cargo_toml =
+        std::fs::read_to_string(out_dir.join("Cargo.toml")).expect("read scaffolded Cargo.toml");
+    let expected = format!(
+        r#"brulion-plugin-sdk = {{ version = "{}" }}"#,
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(
+        cargo_toml.contains(&expected),
+        "scaffolded Cargo.toml must match CARGO_PKG_VERSION ({expected}):\n{cargo_toml}"
+    );
+}
+
+#[test]
+fn mcp_initialize_app_control_instructions_describe_blood_and_wasm() {
+    let tmp = TempDir::new("mcp-init");
+    let (init_code, init_resp) = run_cli(None, &["init", tmp.dir.to_str().expect("utf8 path")]);
+    assert_eq!(init_code, 0, "{init_resp:?}");
+
+    let init_req = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+        "\n"
+    );
+    let argv: Vec<String> = vec![
+        "brulion-cli".into(),
+        "--vault".into(),
+        tmp.dir.to_string_lossy().into_owned(),
+        "mcp".into(),
+        "--app-control".into(),
+    ];
+    let mut input = Cursor::new(init_req.as_bytes().to_vec());
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let ctx = Context::new();
+    let code = {
+        let mut streams = Streams {
+            stdin: &mut input,
+            stdout: &mut out,
+            stderr: &mut err,
+            stdout_is_terminal: false,
+            stderr_is_terminal: false,
+        };
+        run(&argv, ctx, &mut streams)
+    };
+    assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+    let line = String::from_utf8_lossy(&out);
+    let parsed = parse(line.trim().as_bytes())
+        .expect("valid JSON-RPC response")
+        .to_object();
+    let instructions = parsed.value("result").get("instructions").to_qstring();
+    assert!(
+        instructions.contains("Blood Scratch") && instructions.contains("WebAssembly plugin"),
+        "MCP instructions must describe Blood Scratch and WASM plugins:\n{instructions}"
+    );
+    for forbidden in [
+        "runs Luau",
+        "loads an extension's Luau without approval",
+        "Settings → Application",
+    ] {
+        assert!(
+            !instructions.contains(forbidden),
+            "MCP instructions still contain stale {forbidden:?}:\n{instructions}"
+        );
+    }
+}

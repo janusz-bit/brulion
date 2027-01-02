@@ -31,14 +31,14 @@ the **Blood-first rule** (`2027-01-02`, `.claude/rules/blood.md`).
    code follows the Blood-first rule (`.claude/rules/blood.md`).
 3. **One language-neutral contract directory (`contracts/`).** Native frontends never parse
    TypeScript or CSS. They consume versioned, CI-verified generated artifacts:
-   * `contracts/rpc-contract.v1.json` — Draft 2020-12 JSON Schema IR for all 229 RPC methods and
+   * `contracts/rpc-contract.v1.json` — Draft 2020-12 JSON Schema IR for all 243 RPC methods and
      `ShellEvent` (generated alongside `web/src/rpc/protocol.generated.ts` from Rust types).
    * `contracts/brulion_ffi.h` — deterministic C11 ABI header matching `brulion-platform-ffi`.
    * `contracts/design-tokens.v1.json` — Nocny 2 / Papier 2 surfaces, WCAG-verified accents,
      semantic roles, syntax colours, typography, radii, spacing, layout metrics, responsive bands,
      touch targets, z-index layers, and motion curves derived from `brulion-app-ui::palette` and
      `DESIGN.md`.
-   * `contracts/i18n/{en,pl,de}.json` — canonical, sorted trilingual UI catalogs (6,249 keys each)
+   * `contracts/i18n/{en,pl,de}.json` — canonical, sorted trilingual UI catalogs (6,530 keys each)
      exported from `web/src/i18n/{en,pl,de}.ts`.
 4. **No duplicate business logic per platform.** State coordination currently living in TypeScript
    (`web/src/store/appStore.ts`) moves down into Rust before four separate native UIs would have
@@ -99,7 +99,7 @@ A dedicated `brulion-platform-*` crate (`docs/RUST.md` R11) producing `rlib`, `c
   `brulion_bytes_free(...)`.
 * Opaque thread-safe `BrulionSession *` handle (`brulion_session_new`,
   `brulion_session_new_memory`, `brulion_session_free`).
-* Full 229-method JSON-RPC dispatch (`brulion_session_rpc_call`) returning structured
+* Full 243-method JSON-RPC dispatch (`brulion_session_rpc_call`) returning structured
   `{"code":"...","message":"..."}` JSON on `BRULION_STATUS_RPC_ERROR`.
 * Dual event delivery: polling (`brulion_session_poll_events`) or push callback
   (`brulion_session_set_event_callback`).
@@ -275,10 +275,9 @@ be respected:
     (`max_redirects(0)`, strict SSRF/DNS/plaintext rejection, webhook token masking), read-only
     `git` (`brulion-gitcli`, explicit argv), OS keychain (`brulion-app-host::keychain`), and
     vault jail (symlink escape rejection), with App Lock enforcement and honest errors for
-    PTY/STT/LLM/`delegate_rust_ffi`. Temporary upstream ignore added in `rust/deny.toml` for
-    `RUSTSEC-2026-0724` (`zbus 5` under `tauri-plugin-{notification,opener,single-instance}`;
-    `zbus 6` copy upgraded to `6.9.0` and `field-offset` to `0.3.8`) — remove once those plugins
-    upgrade or `src-tauri/` retires in Phase N4.
+    PTY/STT/LLM/`delegate_rust_ffi`. Temporary upstream ignores in `rust/deny.toml` (`RUSTSEC-2024-0370`
+    for `proc-macro-error` and `RUSTSEC-2026-0370`/`0371`/`0372` for `zbus 5` under
+    `tauri-plugin-{notification,opener,single-instance}`) remain tracked until upstream migrates.
   * **Linux GTK4 / Libadwaita (`#1105`, `#1111`, `blood/native-shells/linux-gtk4/`):** Real GTK4 4.14
     + Libadwaita 1.5 binary (`brulion-gtk4`) covering all 21/6/20 views, Nocny 2 / Papier 2 CSS,
     EN/PL/DE CLDR i18n, Vim mode, quit-guard, AT-SPI labels, optional POSIX `dlopen`/`dlsym`
@@ -298,9 +297,8 @@ be respected:
   * **Windows WinUI 3 (`#1104`, `#1110`, `blood/native-shells/windows-winui3/`):** Modular C# MVVM
     layer, unsafe-free `BrulionHybridRouter.cs` (`NativeLibrary.TryLoad` / `Cdecl` delegates),
     `MainWindow.xaml`/`.cs` (21/6/20), UIA metadata, tray/quit coordinator, and live `.NET 10`
-    `Brulion.Shell.Tests` (disk reopen, 11 Polish UTF-8 domains, live Rust E2EE round-trip). Note:
-    `brulion_vault.resolve_in_vault` currently rejects `\` in Windows root directory paths unless
-    normalized to `/` at the shell boundary (`#1110`).
+    `Brulion.Shell.Tests` (disk reopen, 11 Polish UTF-8 domains, live Rust E2EE round-trip; Windows `\`
+    root normalization in `brulion_vault` was subsequently fixed in `#1118` below).
   * **Phase N3b integration (`brulion_hybrid_host_effect` + live dual-backend CI):** Wires
     `brulion_session_host_effect` directly into `brulion_hybrid_host.{h,c}` with two-phase sizing
     and App Lock enforcement, expands `test_hybrid_host.c` to live-test all implemented Rust
@@ -317,8 +315,8 @@ be respected:
 ### Nix & NixOS Packaging (Linux GTK4 / Libadwaita)
 
 The native Linux GTK4 / Libadwaita shell is packaged as a pure, 100% offline Nix derivation
-alongside the default Tauri v2 desktop package (`.#brulion` remains Tauri v2 until full
-desktop/mobile E2E and F-Droid cutover completes):
+alongside the default Tauri v2 desktop package (`.#brulion` remains Tauri v2 per the `2026-12-31`
+decision pausing native-shell cutover in `docs/DECISIONS.md`):
 
 * **`.#blood-toolchain`** (`nix/packages/blood-toolchain.nix`): pinned `anomalyco/blood` `v0.0.30`
   release tarball (`x86_64-linux` and `aarch64-linux`, SHA-256 verified against `SHA256SUMS.txt`),

@@ -89,12 +89,13 @@ third-party accounts. Delete an entry once verified by hand.
   (PR #967), verify long-press on a search result, a link, a thread row, and a calendar event opens
   the action sheet without also activating/opening the item, and confirm OS text-selection handles
   still win over a long-press inside note text.
-* **Luau extensions with a real provider and on a phone** — `brulion.ai` from an approved extension
-  with a real provider account and with a model on the device: the answer arrives, the app stays
-  usable meanwhile, and switching the extension off ends the request. App Lock with a PIN: open an
-  extension's view, lock the app while its `brulion.ai` waits, unlock: the view is drawn again and
-  nothing was written meanwhile. Android: approve a page with "Run this version", turn Restricted
-  mode off, run its command from the palette, and one that calls `brulion.ai` (PR #1029).
+* **WASM plugins with a real provider and on a phone** — `brulion.ai` from an approved WebAssembly
+  plugin (`Plugins/`) with a real provider account and with a model on the device: the answer
+  arrives, the app stays usable meanwhile, and switching the plugin off ends the request. App Lock
+  with a PIN: open a plugin's view, lock the app while its `brulion.ai` waits, unlock: the view is
+  drawn again and nothing was written meanwhile. Android: approve a WASM plugin note with "Run this
+  version", turn Restricted mode off, run its command from the palette, and one that calls
+  `brulion.ai` (originally PR #1029; Luau was retired in `v0.60.0`).
 * **The keyboard bar in a phone's browser** — Safari on iOS and Firefox on Android with the web
   edition: edit a block, then leave the view or undo; the bar goes and the navigation pill comes
   back (PR #1022).

@@ -84,10 +84,63 @@ catalogs (`brulion.data(...)`).
 
 ## How to Generate a WASM Plugin
 
-### Option 1: Rust with `brulion-plugin-sdk` (recommended)
+AI agents creating or testing Brulion plugins should also load the shipped
+`packaging/agent/brulion-extensions/SKILL.md` skill (installed to
+`share/brulion/agent-skills/brulion-extensions/SKILL.md`).
 
-Brulion ships a minimal Rust guest SDK in `plugins/brulion-plugin-sdk` and a ready-to-copy example
-in `plugins/example-hello`.
+### Option 1: Blood (`v0.0.30`, recommended — Blood-first rule)
+
+Under the Blood-first engineering policy (`.claude/rules/blood.md`, `docs/DECISIONS.md`), **Blood
+(`v0.0.30`)** is Brulion's default language for new plugins. The fastest path is to scaffold a
+standalone ABI v2 package with `brulion-cli`:
+
+```bash
+brulion-cli plugin new my-plugin --lang blood --dir ./my-plugin
+```
+
+That generates a self-contained `package.blood` (`caps: []`), `abi.blood` (guest allocator + host
+call shim), `plugin.blood`, `plugin_tests.blood`, and `README.md`:
+
+```blood
+namespace brulion_plugin_my_plugin
+
+pub fn plugin_manifest_json() -> str {
+    "{\"abiVersion\":2,\"id\":\"my-plugin\",\"name\":\"my-plugin\",\"version\":\"0.1.0\",\"sourceLang\":\"blood\",\"declaredCaps\":[],\"permissions\":[],\"commands\":[{\"name\":\"hello\",\"label\":\"Hello\"}]}"
+}
+
+pub fn plugin_dispatch_json(req_json: str) -> str {
+    if req_json.contains("\"name\":\"hello\"") {
+        return "{\"ok\":true,\"value\":{\"message\":\"Hello from Blood — Zażółć gęślą jaźń\"}}"
+    }
+    "{\"ok\":false,\"error\":\"unknown call\"}"
+}
+
+@export("brulion_abi_version")
+pub fn brulion_abi_version() -> i32 { ABI_VERSION_V2 }
+```
+
+Test, audit, and compile/relink (`blood build --target wasm32-unknown --emit cdylib --opt=z --lto=full`
+with `BLOOD_CPU=-mno-simd128` + Section-2 `env -> brulion` import relinking) in one step:
+
+```bash
+brulion-cli plugin test ./my-plugin
+brulion-cli plugin check ./my-plugin
+brulion-cli plugin apply ./my-plugin --vault-note --vault ~/Notes
+# Or hot-swap into the running desktop app:
+brulion-cli plugin apply ./my-plugin --app
+```
+
+Inside the Brulion monorepo, `blood/packages/brulion_plugin_sdk/` provides the full Blood ABI v2
+SDK (`PluginManifestV2`, `host.blood`, `ui.blood`, `builtin_slot`, 5-cardinality
+`slot_resolver.blood`, `wasm_relink.blood`) and `blood/wasm-plugins/` builds all four built-in
+plugins cleanly (`./blood/scripts/build-blood-plugins.sh`).
+
+### Option 2: Rust with `brulion-plugin-sdk`
+
+Brulion ships a minimal Rust guest SDK in `plugins/brulion-plugin-sdk` (supporting both ABI v1 via
+`export_plugin!` and ABI v2 via `export_plugin_v2!`) and a ready-to-copy example in
+`plugins/example-hello`. You can scaffold a standalone ABI v2 crate with
+`brulion-cli plugin new my-plugin --lang rust --dir ./my-plugin`, or set one up manually:
 
 1. **Install the `wasm32-unknown-unknown` target** (already included in `nix develop`):
 
@@ -506,9 +559,9 @@ The desktop and the Android app make these calls; the browser edition makes none
 
 * **Reading:** `pages`, `page`, `read`, `blocks`, `search`, `query`, `lines`, `attachments`, `links`, `revision`, `checkExtension`, `data`
 * **Writing (`permissions: [write]`):** `write`, `appendToJournal`, `appendToPage`, `replaceBlock`, `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `setProperties`, `replaceLine`, `insertLine`, `removeLine`
-* **Helpers:** `today`, `now`, `daysBetween`, `addDays`, `addMonths`, `weekday`, `weekStart`, `weekdayName`, `monthName`, `sorted`, `fold`, `lower`, `plain`, `formatNumber`, `parseRecurrence`, `parseWeekdays`, `formatRecurrence`, `toUtc`, `fromUtc`, `lang`, `uiLang`, `log`, `status`, `timer`, `stopTimer`, `notify`, `setting`, `settings`, `setSetting`, `aiModel`
+* **Helpers:** `today`, `now`, `daysBetween`, `addDays`, `addMonths`, `weekday`, `weekStart`, `weekdayName`, `monthName`, `sorted`, `fold`, `lower`, `plain`, `formatNumber`, `parseRecurrence`, `parseWeekdays`, `formatRecurrence`, `toUtc`, `fromUtc`, `lang`, `uiLang`, `log`, `status`, `timer`, `stopTimer`, `timer.set`, `timer.clear`, `timer.list`, `notify`, `setting`, `settings`, `setSetting`, `aiModel`
 * **Suspending calls (via `wasmi` resumable host traps):** `ask`, `choose`, `form`, `ai` (`permissions: [ai]`). A plugin is in one call at a time: its next command cancels a question that still waits, and the call after a cancelled one gets a fresh instance (what the plugin kept in memory is gone, as after a trap)
-* **App scripting (`permissions: [app]`):** `app.state`, `app.commands`, `app.settings`, `app.get`, `app.set`, `app.navigate`, `app.open`, `app.back`, `app.run`, `app.toast`, `app.theme`, `app.contribute`, `app.remove`, `app.contributions`, `app.inputRule`, `app.inputRules`, `app.tagStyle`, `app.tagStyles`, `app.replaceView`, `app.replacedViews`
+* **App scripting (`permissions: [app]`):** `app.state`, `app.commands`, `app.settings`, `app.get`, `app.set`, `app.navigate`, `app.open`, `app.back`, `app.run`, `app.toast`, `app.theme`, `app.contribute`, `app.remove`, `app.contributions`, `app.decorate`, `app.decorators`, `app.inputRule`, `app.inputRules`, `app.tagStyle`, `app.tagStyles`, `app.replaceView`, `app.replacedViews`
 
 ---
 
@@ -529,7 +582,7 @@ The desktop and the Android app make these calls; the browser edition makes none
 
 * **Extended manifest fields (`#[serde(default)]`):** `abiVersion`, `version`, `icon`, `requires`, `defaultEnabled`, `sourceLang`, `declaredCaps`, `contributions`, `decorators`, `replaceViews`, `inputRules`, `tagStyles`, `theme`, `middleware`, `toolsets`, `seams`, and `docs` (`readme` + `topics`).
 * **Capability & dependency validation:** `declaredCaps` are checked fail-closed against `granted_permissions` (`canonical_cap_permission`), and `requires` are checked for cycles (`validate_dependency_graph`) and missing dependencies (`missingRequires`).
-* **Atomic stage-and-swap & `brulion_dispose`:** Reloading a plugin instantiates and stages the new generation (`gen_id`) before committing; if compilation, validation, manifest checks, or `brulion_init` fails, the previous generation stays active untouched. When a new generation commits or a plugin unloads, the engine runs optional `brulion_dispose()` best-effort, stops tracked plugin timers (`timer.set`/`timer.clear`/`timer.list`), and atomically unwinds old effects.
+* **Atomic stage-and-swap & `brulion_dispose`:** Reloading a plugin instantiates and stages the new generation (`gen_id`) before committing; if compilation, validation, instantiation, or `brulion_manifest` checks fail, the previous generation stays active untouched. When a new generation commits or a plugin unloads, the engine runs optional `brulion_dispose()` best-effort, stops tracked plugin timers (`timer.set`/`timer.clear`/`timer.list`), and atomically unwinds old effects.
 * **Host extensions:** Adds `timer.set`, `timer.clear`, `timer.list`, `app.decorate`, `app.decorators`, and `app.remove` for `"decorate"`.
 * **Live control & introspection:** Exposed via `app load --wasm <file>` (IPC `wasmBase64`), `runtime.inspect` / `runtimeInspect` / `brulion-cli wasm inspect [--app]`, and `plugin.docs.{list,read}` / `pluginDocsList` / `pluginDocsRead` / `brulion-cli wasm docs`.
 
@@ -547,7 +600,8 @@ The desktop and the Android app make these calls; the browser edition makes none
 ### Track 2: Durable Authoring (`plugin new` / `check` / `test` / `apply`)
 
 * `brulion-cli plugin new <name> --lang blood|rust [--dir <path>]` scaffolds a standalone ABI v2 plugin package (manifest, command, view, toolset, unit tests, and `README.md`).
-* `brulion-cli plugin check <path>` and `plugin test <path>` run guest tests, enforce zero WASI imports via the pure-Rust Section-2 relinker (`rust/crates/brulion-wasm-plugins/src/relink.rs`), validate `declaredCaps` against requested permissions, and dry-run `brulion_manifest` inside `wasmi`.
+* `brulion-cli plugin check <path>` validates `package.blood` `caps` (for Blood projects), compiles/relinks or reads the `.wasm` binary, enforces zero WASI imports via the pure-Rust Section-2 relinker (`rust/crates/brulion-wasm-plugins/src/relink.rs`), validates `declaredCaps` against requested permissions, and dry-runs `brulion_manifest` + dependency-graph checks inside `wasmi`.
+* `brulion-cli plugin test <path>` runs guest unit tests (`blood test` / `cargo test`), then executes the full `plugin check` audit and dry-run `wasmi` view/command smoke checks.
 * `brulion-cli plugin apply <path>` compiles Blood (`blood build --target wasm32-unknown --emit cdylib --opt=z --lto=full` + Section-2 `env -> brulion` relink) or Rust (`wasm32-unknown-unknown` with `--remap-path-prefix`), repacks `--vault-note` files preserving surrounding prose without ever writing `ext-approvals.json`, or hot-swaps generations atomically via IPC `pluginApply` with rollback on failure.
 
 * **Blood SDK (ABI v2, `v0.0.30`):** `blood/packages/brulion_plugin_sdk/` implements full ABI v2 (`PluginManifestV2`, `builtin_slot`, and the 5-cardinality `slot_resolver.blood`) under the Blood-first engineering rule (`.claude/rules/blood.md`, `.agents/skills/blood-dev/SKILL.md`). `blood/packages/brulion_shell/` implements all 9 Plugin Kernel RPCs natively (`231 NativeBlood + 12 RustCryptoFfi + 0 deferred` = `243` total RPCs).

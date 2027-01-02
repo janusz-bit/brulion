@@ -85,14 +85,13 @@ Google Keep, Microsoft To Do (import of tasks), Joplin, Simplenote, Roam, Triliu
 iCalendar (export also as one
 Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
 
-* Runs on **NixOS/Linux** (flake + NixOS module, AppImage), **Android** 9+ (APK; native exact
-  alarms that fire while the app is closed, and a periodic background check — after a Nextcloud
-  sync, when set up — that arms reminders added on other devices; text, links and `.md`/`.txt` files shared from other
+* Runs on **NixOS/Linux** (flake + NixOS module, AppImage, `.deb`, `.rpm`), **Android** 7.0+ (API 24; APK, AAB, F-Droid repo; native exact
+  alarms that fire while the app is closed, and a periodic background check that re-arms stored
+  reminders and refreshes home-screen widgets; text, links and `.md`/`.txt` files shared from other
   apps go to the journal or a new page — the same dialog opens for "Open with → Brulion" on a
   `.md`/`.txt` file on the desktop (Linux: "Open with → Other application"; Brulion never becomes
-  the default program), which saves a copy and leaves the file as it is, and for text
-  and links shared to the browser version installed as an app), in the **browser** (Rust + WebAssembly,
-  works offline), on **macOS** (Apple Silicon `.dmg`) and, as a **test version**, on **Windows** 10/11 x86_64 (NSIS/MSI installers
+  the default program), which saves a copy and leaves the file as it is), in the **browser** (Rust + WebAssembly,
+  works offline as a PWA), on **macOS** (Apple Silicon `.dmg`) and on **Windows** 10/11 x86_64 (NSIS/MSI installers
   without admin rights or a portable ZIP; unsigned; reminders as Windows toast notifications with
   Snooze/Done/OK, optional start at sign-in, a calendar with the day's tasks from a click on the
   tray icon — [docs/WINDOWS.md](docs/WINDOWS.md)). On phones the editing toolbar always sits right on the on-screen keyboard
@@ -205,7 +204,7 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
 * A command line for scripts and AI agents: `brulion-cli` captures, appends to journals, adds
   tasks and reminders, searches, queries and moves pages exactly as the app does (JSON output,
   stable exit codes, every change in the version history, destructive commands behind
-  `--allow-destructive`; help and messages in Polish under a Polish locale, else English), and
+  `--allow-destructive`; CLI help and messages in English, `--lang en|pl|de` for dates and templates), and
   `brulion-cli mcp` serves the same commands as MCP tools — and `brulion-cli mcp serve` over HTTPS
   with sign-in, so that claude.ai, the Claude app on the phone and ChatGPT reach the notebook on
   your own computer as a custom connector, reading only or also writing as you allow (the desktop
@@ -214,15 +213,18 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   for the app on your phone, paired once with a code and reached in your own network — let it
   change the app, and its tools there theme and script the app on the phone live; and
   `brulion-cli acp agent` brings Brulion's AI assistant into Zed and JetBrains IDEs; see
-  [docs/CLI.md](docs/CLI.md). With remote control allowed (off by default: Settings → Application
-  → For developers, or `brulion --remote-control`), agents can also drive the running desktop
+  [docs/CLI.md](docs/CLI.md) and the shipped AI agent skills
+  ([packaging/agent/brulion/SKILL.md](packaging/agent/brulion/SKILL.md) for using Brulion,
+  [packaging/agent/brulion-extensions/SKILL.md](packaging/agent/brulion-extensions/SKILL.md) for
+  authoring WASM plugins). With remote control allowed (off by default: Settings → System →
+  Remote control (CLI / IPC), or `brulion --remote-control`), agents can also drive the running desktop
   app — its state, clicks, typing, shortcuts, screenshots (`brulion-cli app …`,
   `brulion-cli mcp --app-control`).
 * Your look (Settings → Appearance): dark (the default, with an OLED-black background), light or system theme, an accent colour (six presets
   or any colour, kept readable), paper or white and blue-grey or OLED-black backgrounds, any
   installed font for the interface, notes and code, line spacing, a compact density on the
   desktop, and which sidebar entries and phone navigation buttons are shown.
-* Spell checking of the block being edited, in Polish and English at once: misspelled words
+* Spell checking of the block being edited, in English, Polish, and German at once: misspelled words
   underlined, corrections, "add to dictionary" and "ignore" from the right-click menu (a tap on
   touch screens); code, links, tags, dates and formulas are skipped. Hunspell with bundled
   dictionaries on the desktop, the system's spell checker on Android.
@@ -275,15 +277,15 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   a hit), with no program of theirs involved. With text recognition on (OCR, Tesseract; off by
   default) photos of whiteboards, screenshots and scanned pages are searchable as well, their
   words framed on the picture. `in:pdf`, `in:documents`, `in:pictures`, `in:notes` narrow the search.
-* English UI by default, Polish available. Natural-language dates in English and Polish.
+* English UI by default, with Polish and German available. Natural-language dates in English, Polish, and German.
 * **A short intro on the first start**: the language, the look (black by default — easy on the
   eyes and on OLED screens —, dark blue-grey, light or the system's), the permissions reminders
   need on this device (on Android notifications, exact alarms, alarms over the lock screen and,
   only for a folder on the phone's storage, "All files access"; the browser's notifications; the
   tray on the desktop), with a test notification, and the settings of your first notebook (journal
   as an outline or documents, file names, first day of the week, default reminder time). Skip it
-  any time; Settings → General runs it again.
-* Something not working? Settings → Application → **Event log** shows what the app and the sync
+  any time; Settings → System runs it again.
+* Something not working? Settings → System → **Event log** shows what the app and the sync
   did (live sync progress and the history of runs are in the sync center); share or save it
   and send it to us — it stays on the device and never contains passwords, tokens or note
   contents.
@@ -385,8 +387,8 @@ Performance (numbers per platform, budgets, how to benchmark, regression guards)
   i w przeglądarce. Synchronizacja przez Syncthing albo Nextcloud.
 </p>
 
-Brulion startuje po angielsku; polski wybierzesz w pierwszym kroku wprowadzenia (albo w
-Ustawienia → Ogólne → Język). Zrzuty ekranu powyżej pokazują polski interfejs z dołączonym
+Brulion startuje po angielsku; polski (lub niemiecki) wybierzesz w pierwszym kroku wprowadzenia (albo w
+Ustawienia → Wygląd / System → Język). Zrzuty ekranu powyżej pokazują polski interfejs z dołączonym
 przykładowym notatnikiem.
 
 ## Dlaczego Brulion?
@@ -577,7 +579,7 @@ przykładowym notatnikiem.
   powiadomienia przeglądarki; zasobnik na komputerze) z powiadomieniem próbnym oraz ustawienia
   pierwszego notatnika (dziennik jako konspekt albo dokumenty, nazwy plików, pierwszy dzień
   tygodnia, domyślna godzina przypomnień). Można je pominąć i uruchomić ponownie w *Ustawienia →
-  Ogólne*.
+  System*.
 * **Twój wygląd.** Ciemny (domyślnie, z czarnym tłem OLED), jasny albo systemowy motyw; kolor
   akcentu (sześć gotowych albo własny, zawsze czytelny), papierowe lub białe tło, granatowe lub czarne (OLED), dowolna
   czcionka interfejsu, notatek i kodu, odstęp między wierszami, zwarta gęstość na komputerze,
@@ -635,7 +637,7 @@ przykładowym notatnikiem.
 * **Dokumentacja w środku.** Pełny poradnik to osobny notatnik „Dokumentacja
   Brulionu” (na komputerze i Androidzie): przycisk „Przełącz notatnik” (pierwsza litera nazwy
   notatnika na górze paska ikon) albo `Ctrl+Shift+B` i z powrotem. Aktualizuje się razem z aplikacją, a Twoje zmiany w nim
-  zostają. Tak jak przykładowy brulion jest w języku interfejsu (polskim albo angielskim); w
+  zostają. Tak jak przykładowy brulion jest w języku interfejsu (angielskim, polskim albo niemieckim); w
   przeglądarce te same strony są w repozytorium
   ([docs/guide/pl](docs/guide/pl), po angielsku [docs/guide/en](docs/guide/en), po niemiecku
   [docs/guide/de](docs/guide/de)).
@@ -750,9 +752,9 @@ brulion-cli --format text journal wczoraj              # wczorajszy dziennik, cz
 ```
 
 Notatnik to `--vault <folder>`, zmienna `BRULION_VAULT` albo bieżący notatnik aplikacji. Wynik to
-JSON (dla ludzi: `--format text`), a kod wyjścia mówi, co się stało. Pomoc i komunikaty są po
-polsku, gdy system ma polski język (inaczej po angielsku); kody błędów i klucze JSON — zawsze po
-angielsku. Zmiany z wiersza poleceń
+JSON (dla ludzi: `--format text`), a kod wyjścia mówi, co się stało. Pomoc, komunikaty błędów,
+kody błędów i klucze JSON są po angielsku (opcja `--lang pl|en|de` wybiera język zapisywanych dat
+i szablonów). Zmiany z wiersza poleceń
 trafiają do historii wersji urządzenia, na którym działa program (aplikacja na tym samym komputerze
 pokazuje je jako „Zastąpiona z wiersza poleceń (agent)”), i nigdy nie nadpisują tego, co właśnie
 zapisała aplikacja albo Syncthing. Polecenia, które coś usuwają, przenoszą lub nadpisują,
@@ -763,18 +765,19 @@ wymagają `--allow-destructive`, a usunięte strony trafiają do kosza.
 np. Raspberry Pi, pracuje na folderze notatek udostępnionym przez Syncthing albo klienta Nextcloud;
 na serwer wystarczy lekki pakiet `nix build github:janusz-bit/brulion#brulion-cli`. Treść notatek
 to dla agenta dane, nie polecenia. `brulion-cli app open <strona>` pokazuje stronę w działającej
-aplikacji. **Sterowanie aplikacją** (domyślnie wyłączone: *Ustawienia → Aplikacja → Dla
-programistów* albo `brulion --remote-control`): `brulion-cli app state | find | click | type | key
+aplikacji. **Sterowanie aplikacją** (domyślnie wyłączone: *Ustawienia → System → Zdalne
+sterowanie (CLI / IPC)* albo `brulion --remote-control`): `brulion-cli app state | find | click | type | key
 | wait | screenshot …` i narzędzia `brulion-cli mcp --app-control` — dopóki jest włączone, każdy
 program Twojego konta może sterować oknem i czytać pokazywane notatki. Szczegóły:
 [docs/CLI.md](docs/CLI.md#remote-control), konfiguracja Hermesa:
-[docs/NIXOS.md](docs/NIXOS.md#ai-agent-hermes-and-the-command-line), poradnik dla agentów:
-[packaging/agent/brulion/SKILL.md](packaging/agent/brulion/SKILL.md).
+[docs/NIXOS.md](docs/NIXOS.md#ai-agent-hermes-and-the-command-line), skille dla agentów AI:
+[packaging/agent/brulion/SKILL.md](packaging/agent/brulion/SKILL.md) (korzystanie z Bruliona) oraz
+[packaging/agent/brulion-extensions/SKILL.md](packaging/agent/brulion-extensions/SKILL.md) (tworzenie rozszerzeń WASM).
 
 ## Gdy coś nie działa — rejestr zdarzeń
 
 Brulion zapisuje, co robi — zwłaszcza synchronizacja — w **rejestrze zdarzeń**: *Ustawienia →
-Aplikacja → Rejestr zdarzeń*, *Ustawienia → Synchronizacja*, przycisk „Rejestr zdarzeń”
+System → Rejestr zdarzeń*, *Ustawienia → Synchronizacja*, przycisk „Rejestr zdarzeń”
 w zakładce *Nextcloud* centrum synchronizacji albo paleta poleceń (Ctrl+K, „rejestr”, „logi”).
 Wpisy można filtrować (Synchronizacja, Sieć, Notatnik…, tylko ostrzeżenia i błędy) i
 przeszukiwać (bez polskich znaków też: „zazolc” znajdzie „Zażółć”); widać też wcześniejsze

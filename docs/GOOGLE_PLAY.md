@@ -40,19 +40,18 @@ Found while this page was checked against the code. Each is a gap between what t
 and what the repository does today; close them (or decide otherwise) before the first upload, for
 the package name of the first upload is final.
 
-1. **The privacy policy against the code.** `docs/PRIVACY.md` (section 6) still lists a microphone
-   permission, models that run on the phone and a backup that leaves secrets out; the Android
-   build declares no microphone permission, runs no model on the device, and its manifest says
-   nothing about backups (section 7). The app's *Settings → Security → Privacy policy → Read →
-   Full policy* opens `https://github.com/janusz-bit/brulion/blob/main/PRIVACY.md`, where there is
-   no file. Bring both in line before giving Play Console the policy's address.
-2. **The address of an AI report.** "Send via Email" of "Report response" writes to
+1. **The address of an AI report.** "Send via Email" of "Report response" writes to
    `security@brulion.app`, fixed in `src-tauri/src/ai.rs`; nothing sets another address. Play's
    policy for AI apps wants reports to arrive somewhere (section 7): make sure that address is the
    developer's, or change it.
-3. **The bundle of a GitHub release is not this app.** `.github/workflows/tauri-release.yml` builds
+2. **The bundle of a GitHub release is not this app.** `.github/workflows/tauri-release.yml` builds
    `brulion-<version>-tauri.aab` without `play`: the GitHub app as a bundle, with "All files
    access", signed with the release key. Never upload it to Google Play.
+
+*(Previously listed gap 1 — aligning `docs/PRIVACY.md` with Android permissions/models, wiring
+`android:allowBackup` + `@xml/brulion_backup_rules` / `@xml/brulion_data_extraction_rules`, and
+pointing *Settings → Security → Privacy policy → Full policy* at
+`https://janusz-bit.github.io/brulion/privacy.html` — has been fixed in the codebase.)*
 
 ## Checklist
 
@@ -326,9 +325,13 @@ What the Android build does, read from the code and from the packages of v0.48.0
   client is not bound by that flag: a user may enter a plain `http://` address for a server of
   their own (the settings suggest one for a local AI server and for Syncthing's API).
 * **Secrets** (passwords, keys, tokens) are files in the app's private storage
-  (`src-tauri/src/keychain.rs`), never synced with the notebook. The manifest sets neither
-  `android:allowBackup` nor backup rules, so Android's defaults decide whether they are in a
-  device backup: find out before saying they are not.
+  (`src-tauri/src/keychain.rs`), never synced with the notebook. The Android manifest declares
+  `android:allowBackup="true"` with `@xml/brulion_backup_rules` and
+  `@xml/brulion_data_extraction_rules` excluding Brulion's private secret files from cloud/device
+  backups (`docs/PRIVACY.md`).
+* **Optional network cards & archiving (`v0.59.0`–`v0.60.0`, off by default):** Wave B media/social
+  embeds, OpenGraph rich link preview cards, and offline link archiving (`docs/PRIVACY.md`) make
+  zero network requests unless the user opts in per card or enables the device-local setting.
 
 **Check on the Play build itself before filling in the form** — the code leaves these open: whether
 *Settings → Attachments & speech* offers the download of a model file from Hugging Face on a
@@ -445,12 +448,13 @@ accessibility services, the advertising ID; and in the Play build `MANAGE_EXTERN
 * **Extensions, plugins and downloaded code.** Play's Device and Network Abuse policy forbids
   downloading executable code (dex, JAR, `.so`) from outside Play, and allows code that runs in an
   interpreter or virtual machine without direct access to Android APIs, as long as it does not
-  break Play's policies. Brulion has two such layers, both fed from the user's own notebook and
-  both reaching only the `brulion` API, with writing, AI and app access granted by the user
-  ([docs/EXTENSIONS.md](EXTENSIONS.md); [docs/WASM-PLUGINS.md](WASM-PLUGINS.md), "Sandbox and
-  Limits"): Luau scripts in notes, run by the embedded Luau interpreter, and WebAssembly plugins —
-  the four built in and those stored as notes of the notebook's plugin folder — run by `wasmi`,
-  an interpreter written in Rust. The app downloads no native code.
+  break Play's policies. Brulion runs **WebAssembly plugins** — the four built in (`nawyki`,
+  `silownia`, `fiszki`, `asystent`) and user plugins stored as Markdown notes in the notebook's
+  `Plugins/` (`Wtyczki/`, `Erweiterungen/`) folder — inside `wasmi`, a pure-Rust interpreter with
+  zero WASI imports and strict per-device SHA-256 approval, reaching only the `brulion` API with
+  writing, AI, and app access explicitly granted by the user ([docs/EXTENSIONS.md](EXTENSIONS.md),
+  [docs/PLUGIN-KERNEL.md](PLUGIN-KERNEL.md), [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). Legacy
+  Luau execution was retired in `v0.60.0`. The app downloads no native code.
 
 ## 8. Release tracks
 

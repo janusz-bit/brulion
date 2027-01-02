@@ -517,8 +517,8 @@ The Atrament streams that originally planned the rollout were superseded by Taur
 
 ## Open questions
 
-* Agenci replaces the Code mode switch (`ui/mode=code`): the projects keep their settings; does a
-  dedicated "code workspace" window still make sense on the desktop (the terminal and the diff
-  wide), or is the thread with the Changes panel enough?
 * Light look as the phone's default by day? Today the first start is dark; the night palette is the
   identity, the paper twin must be as finished.
+
+*(Settled 2026-12-29: `ui/mode=code` mode-switching was retired; the desktop rail is persistent
+and hosts the unified Agents/Projects destination alongside notes.)*

@@ -1,7 +1,7 @@
 # Brulion Browser WebAssembly Shell (`src-wasm/`)
 
 `src-wasm/` builds the standalone **`brulion-wasm`** crate (`cdylib` + `rlib`), wrapping Brulion's
-shared pure-Rust `brulion-app-shell` crate (all **229 typed JSON-RPC methods** and **9 `ShellEvent`
+shared pure-Rust `brulion-app-shell` crate (all **243 typed JSON-RPC methods** and **12 `ShellEvent`
 variants**, identical to `src-tauri/` and `web/src/rpc/protocol.ts`) over `wasm-bindgen` as
 Brulion's sole browser runtime (without a native Tauri host), including multi-notebook
 creation/deletion and the embedded offline **Brulion Documentation** (`docs/guide/{en,pl,de}`).
@@ -563,8 +563,8 @@ for features that otherwise use native Tauri commands:
   - No reminders while the tab/PWA is closed.
   - No direct local-folder access or Syncthing (use snapshot export/import or WebDAV sync).
   - No E2EE WebDAV sync (native apps only).
-  - No `brulion-cli`, remote-control socket, Code Mode PTY/terminal, local ACP spawning, Luau VM,
-    or on-device `llama-server` / Whisper binaries.
+  - No `brulion-cli`, remote-control socket, Code Mode PTY/terminal, local ACP spawning, external
+    Blood compiler / Scratch REPL, or on-device `llama-server` / Whisper binaries.
   - Integration credentials entered in the browser (AI keys, GitHub tokens, CalDAV/WebDAV
     passwords) live in browser storage (`sessionStorage` / `localStorage`) of the page's origin.
   - No single-file `file://` HTML build: the Qt/Emscripten single-file pipeline was removed with Qt;
@@ -581,20 +581,18 @@ for features that otherwise use native Tauri commands:
   whole IANA database (`jiff-tzdb`) into `brulion_wasm.wasm`; the browser clock looks its zone up
   there ("Local time zone" below). The native tests add `tzdb-bundle-always` as a dev-dependency
   so `TimeZone::get("Europe/Warsaw")` works on a host without `/usr/share/zoneinfo`.
-- **`mlua-sys 0.14`**: Enabled with `features = ["external"]` on `wasm32` to skip the `luau0-src`
-  C++ build script; `brulion-app-shell` never instantiates the Luau VM in the browser.
 - **`wasmi 2.0` (`brulion-wasm-plugins`)**: Compiled natively into `brulion_wasm.wasm` (100% pure
-  Rust, zero C/C++ dependencies), enabling live discovery and sandboxed execution of WebAssembly
+  Rust, zero C/C++ dependencies; legacy Luau was removed across all platforms in
+  Plugin Kernel Stage 2), enabling live discovery and sandboxed execution of WebAssembly
   plugins stored as special-folder Markdown notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) via
   `extensions.list` and `extensions.runCommand` directly inside the browser over `MemFs` (see
   [docs/WASM-PLUGINS.md](WASM-PLUGINS.md)). The built-ins' commands run the same way. A command
   that asks (`ask`, `choose`, `form`) comes back with its `question`; `extensions.answerQuestion`
   runs it again with the answers so far, and only a command that has ended writes into the
   notebook (`rust/crates/brulion-app-shell/src/ext_command.rs`). An answer to a question that no
-  command waits on is an error. Luau of the notebook does not run
-  here: such an extension offers no commands or views, its row and its approval dialog say so, and
-  `brulion.ai` of a plugin is an error, since the browser edition asks no model for extensions.
-  A plugin's reactions (`hooks`) are not called in the browser
+  command waits on is an error. `brulion.ai` of a plugin returns an error in the browser, since the
+  browser edition asks no model for extensions; desktop Blood Scratch / REPL honestly reports
+  `blood_toolchain_unavailable`; and plugin reactions (`hooks`) are not called in the browser
   ([docs/EXTENSIONS.md](EXTENSIONS.md) "Hooks").
 
 ### Local time zone

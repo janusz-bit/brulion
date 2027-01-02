@@ -10,7 +10,8 @@ On a computer with Linux or Windows, Brulion also has a **command line**: the `b
 ## Where to get it
 - **NixOS**: it is in the Brulion package (`brulion-cli`). For a computer without a desktop, e.g. a Raspberry Pi running an agent, there is a lighter package with only the command line.
 - **AppImage**: `Brulion.AppImage cli …` — the same program inside the app's file.
-- **Windows** (preview): `brulion-cli.exe` lies in the program folder next to `brulion.exe` — after installation in `%LOCALAPPDATA%\Programs\Brulion`, in the portable version in the unpacked `Brulion` folder.
+- **Windows**: `brulion-cli.exe` is distributed alongside the desktop release (and in the portable zip archive).
+- **macOS**: `brulion-cli` is available as a standalone release archive alongside the desktop `.dmg`.
 - On Android and in the browser there is no command line; an agent reaches those notes through a folder synced with Syncthing or Nextcloud.
 
 ## First commands
@@ -111,20 +112,23 @@ In Zed, add it to `settings.json`:
 In a JetBrains IDE: AI Assistant's chat → **Add Custom Agent**, and the same entry (without `"type"`) in `~/.jetbrains/acp.json`. Without `--vault` it uses the notebook open in the app. Details: “The assistant in Zed and JetBrains” in `docs/CLI.md` in the repository.
 
 ## Extensions written by an agent
-An agent can also write [[Extensions|extensions]] — commands, views and reactions in Luau — and try them before you see them:
+An agent can also scaffold, test, audit, and package WebAssembly [[Extensions|extensions]] (Blood `v0.0.30` or Rust, Plugin Kernel ABI v2) without touching your notes until you approve them:
 
 ```sh
-brulion-cli extension docs views                     # the API reference, or a part of it
-brulion-cli extension eval 'brulion.query("type:tasks status:open").total'
-brulion-cli extension write "Word count" --code "$(cat wc.luau)" --description "Counts words"
-brulion-cli extension run "Word count" count --page Home    # changes come back as a diff, nothing is written
-brulion-cli extension list                           # "approval": waiting for you
-brulion-cli extension diff "Word count"               # what changed since you approved it here
-brulion-cli extension settings Gym --set rest=90      # an extension's settings on this device
-brulion-cli extension copy "Word count" --to ~/Notes/Work   # into another notebook, waiting there too
+brulion-cli extension docs views                                        # host API reference
+brulion-cli plugin docs                                                 # embedded docs of loaded plugins
+brulion-cli plugin new word-count --lang blood --permissions write      # scaffold ABI v2 plugin (or --lang rust)
+brulion-cli plugin test ./word-count                                    # unit tests + zero-WASI + wasmi dry-run
+brulion-cli plugin check ./word-count                                   # Section-2 zero-WASI & manifest audit
+brulion-cli plugin apply ./word-count --vault-note                      # pack into Plugins/ (never auto-approves)
+brulion-cli wasm run "Word count" count --args '{"page":"Home"}'        # dry-run: writes come back as a diff
+brulion-cli wasm list                                                   # built-ins and Plugins/ notes with SHA-256
+brulion-cli wasm inspect --app                                          # inspect active generations & effect graph
+brulion-cli app load word-count --project ./word-count                  # ephemeral session load in running app
+brulion-cli app eval 'brulion.today()'                                  # desktop Blood Scratch (read-only by default)
 ```
 
-The code never runs in the app until you approve it there (**Read and run** on the page, or **Settings → Extensions**), and each change by the agent waits for you again.
+Brulion ships two AI agent skills alongside `brulion-cli` (`share/brulion/agent-skills/`): **`brulion`** (working with notes, tasks, search, MCP, and app remote control) and **`brulion-extensions`** (creating, testing, auditing, and deploying ABI v2 WebAssembly plugins). A vault plugin note never runs in the app until you approve its exact SHA-256 digest and permissions on that device (**Read and run** on the page, or **Settings → Extensions**), and each update by an agent waits for approval again.
 
 ## Open in the app
 `brulion-cli app open <page>` shows a page in the running app (on the same computer), `app today` — today's journal, and `app capture` opens a quick capture.
@@ -132,7 +136,7 @@ The code never runs in the app until you approve it there (**Read and run** on t
 ## Controlling the running app
 An agent can also control the Brulion window itself: check what is on the screen, go to a view, click, type text, press a shortcut (e.g. Ctrl+K), run a command from the palette and take a screenshot. It comes in handy when the agent is to show you something or check how a page or view looks.
 
-This is **off** by default. You turn it on in **Settings → Application → Remote control (CLI / IPC) → “Allow the CLI and agents to control the app”** — it works right away, without a restart; below the switch you see which socket the app listens on. For a single run you can also turn it on with the `brulion --remote-control` option.
+This is **off** by default. You turn it on in **Settings → System → Remote control (CLI / IPC) → “Allow the CLI and agents to control the app”** — it works right away, without a restart; below the switch you see which socket (or Windows named pipe) the app listens on. For a single run you can also turn it on with the `brulion --remote-control` option.
 
 ```sh
 brulion-cli app state                     # what the app shows
@@ -172,5 +176,5 @@ When you ask an agent to let you know of something, it can: `brulion-cli app cha
 ## For the curious
 - The output of every command is JSON (`--format text` — readable for people), and the exit code tells you what happened: 0 fine, 3 not found, 4 conflict (e.g. the line changed since it was read), 7 refused.
 - You point to tasks and lines with a reference from the output, e.g. `Home.md#L12@3f9a01bc` — if the line has changed in the meantime, the command refuses instead of changing something else.
-- Help (`brulion-cli help`), errors and warnings are in Polish when the system language is set to Polish (e.g. `LANG=pl_PL.UTF-8`), and in English otherwise; `LANGUAGE=en brulion-cli …` forces English. Command and option names, error codes and JSON keys are always English, and an agent using MCP always gets English descriptions and messages.
+- Help (`brulion-cli help`), command and option names, error codes, messages, and JSON keys are in English (the MCP server is always English as well). Use `--lang en|pl|de` to choose the language for natural-language dates and templates.
 - The full technical documentation: `docs/CLI.md` in the repository; the list of commands and options: `brulion-cli help`. Query syntax: [[Queries|Queries]]; tasks: [[Tasks|Tasks]].

@@ -1,25 +1,23 @@
-# Brulion "Code" — a project's files (module `codefiles`, area `codefiles`)
+# Brulion "Code" — a project's files (`brulion-codefiles`)
 
-What T3 Code calls workspace files (its diffs.md "Workspace files", composer.md mentions,
-keybindings.md `mod+p` / `mod+shift+f`): beside an agent's thread the user finds a file of the
-project by name (**the file picker**, Ctrl+P), reads it (**the file viewer**: syntax colours, line
-numbers, pictures, a line marked), searches the project's text (**project search**,
-Ctrl+Shift+F), names files in a message (**@-mentions**), comments on lines (**review comments**,
-into the composer) and follows the files an agent's answer links to (**links in answers**). Two
-layers:
+What T3 Code calls workspace files (`mod+p` / `mod+shift+f`): beside an agent's thread the user
+finds a file of the project by name (**the file picker**, Ctrl+P), reads it (**the file viewer**:
+syntax colours, line numbers, pictures, a line marked), searches the project's text (**project
+search**, Ctrl+Shift+F), names files in a message (**@-mentions**), comments on lines (**review
+comments**, into the composer) and follows the files an agent's answer links to (**links in
+answers**).
 
 | Layer | Where | What |
 |---|---|---|
-| core module `codefiles` | `src/core/codefiles/` (QtCore only, namespace `brulion::codefiles`) | `FileIndex` (`fileindex.h`), the fuzzy matcher (`fuzzy.h`), ripgrep / git grep argument lists and parsers and Brulion's own search (`search.h`), the viewer's reading, file links, @-mentions, review comments (`viewer.h`), syntax colours (`highlight.h`, the languages in `highlight_languages.cpp`) |
-| app area `codefiles` | `src/app/codefiles/` (library `brulion_codefiles`), `src/app/qml/codefiles/` | `FileIndexCache` / `CodeFileIndex`, `CodeFileDocument`, `CodeSearch`, the `CodeFiles` singleton; the panels and the picker |
+| Pure-Rust core crate | `rust/crates/brulion-codefiles/` (`#![forbid(unsafe_code)]`) | `FileIndex`, fuzzy matcher, `rg` / `git grep` / pure-Rust search, file viewer helpers, file links, `@`-mentions, review comments, and line-based syntax highlighting (`highlight.rs`, including Blood via `brulion_syntax::lex_blood_line`) |
+| Desktop Tauri host & React UI | `src-tauri/src/{code_mode,code_tools}.rs`, `src-tauri/src/acp_agents/`, `web/src/views/m10a/code/` | Project file indexing, `code_repo_search`, `code_file_highlight`, `@`-mention `resource_link` resolution, and the picker/viewer/search panels |
 
-Tests: `tests/core/codefiles` (`tst_codefiles`: fuzzy matching, the index, the viewer's helpers,
-mentions, links, review comments, a generated tree of 50 000 files timed; `tst_codefiles_search`:
-the search's arguments and parsers, with real `rg` and `git` where they are on PATH;
-`tst_codefiles_highlight`: every lexer, states over lines, garbage) and `tests/app/codefiles`
-(`tst_codefiles_app`: the index over a real repository and a plain folder, queries off the GUI
-thread, the viewer's model, the three search engines, the QML helpers). `tests/app/shell`
-`tst_shell_agents` (`codeThreads`) checks the links an agent gets for a thread's @-mentions.
+Tests: `cargo test -p brulion-codefiles` (fuzzy matching, index, viewer helpers, mentions, links,
+review comments, search parsers, syntax lexers) and `src-tauri` / `web/` Code-mode tests.
+
+*(Note: detailed algorithm notes below preserve the original design specification; all runtime
+code now lives in the pure-Rust crates, Tauri commands, and React components above rather than
+legacy C++/Qt classes.)*
 
 ## The index
 
@@ -228,8 +226,8 @@ script and GraphQL; lexers of their own do markup (HTML, XML, SVG, Vue and Svelt
 attributes, strings, comments, entities), JSON (keys apart from values), YAML, TOML and INI (keys,
 sections), Markdown (headings, fenced code, inline code, links), diffs, `.gitignore`, shell sessions
 (`console`: a prompt — one word ending in `$`, `%` or `❯` — faint, the command a shell's, output
-plain) and CSS / SCSS / Less; Luau and Lua are core `syntax`'s lexer — the colours of a ```` ```luau ```` block in a
-note. What a line leaves open goes to the next as a small state: block comments, triple-quoted
+plain) and CSS / SCSS / Less; **Blood** is lexed by `brulion_syntax::lex_blood_line` in
+`rust/crates/brulion-codefiles/src/highlight.rs` (legacy Luau highlighting was removed in Stage 2). What a line leaves open goes to the next as a small state: block comments, triple-quoted
 strings, template strings, Go's raw strings, C++ `R"x(…)x"` and Rust `r#"…"#` strings, Nix's `''…''`,
 HTML comments and tags over lines, Markdown's fences. Malformed code never fails; lines past
 10 000 characters get no colours there. The kinds and their colours (`Theme.syntaxPalette`,

@@ -58,7 +58,7 @@ itself, create the page and insert the template into an empty block.
 | `{{week}}` | ISO week number | `42` |
 | `{{end}}` | last day of the period in a [weekly or monthly note](#weekly-and-monthly-note-templates), elsewhere the same as `{{date}}` | `2026-10-18` |
 | `{{end:FORMAT}}` | the same in your own format | `{{end:d MMMM yyyy}}` → `18 October 2026` (Polish: `18 października 2026`) |
-| `{{cursor}}` | nothing — see below | |
+| `{{cursor}}` | stripped from the inserted text and sets the editor cursor there (`cursor_offset`) | |
 | `{{extension/name}}` | what an extension writes there — see [below](#variables-of-extensions) | `{{silownia/plan}}` |
 
 * Case does not matter, and spaces are allowed inside the braces: `{{ Title }}` works like
@@ -72,9 +72,10 @@ itself, create the page and insert the template into an empty block.
 * `{{month}}` is the name for a heading ("październik 2026" in Polish). `{{date:MMMM}}` gives the
   genitive ("14 października"), right in a sentence with a day. In English both are "October".
 
-**`{{cursor}}` does not set the cursor yet.** The variable is removed from the text, and the
-cursor lands where described under [inserting](#inserting-a-template) and under the
-[journal template](#journal-template).
+**`{{cursor}}`** is stripped from the expanded text and `templates.insert` returns its UTF-16
+`cursorOffset` (`rust/crates/brulion-app-shell/src/shell/lifecycle_ops.rs`) so the editor places
+the cursor right where `{{cursor}}` stood. When a template has no `{{cursor}}`, the cursor lands as
+described under [inserting](#inserting-a-template) and under the [journal template](#journal-template).
 
 ### Variables of extensions
 
@@ -103,7 +104,8 @@ Rekord: {{ext:silownia/rekord Przysiad}}
 
 ### Date and time format
 
-The format is a [Qt date pattern](https://doc.qt.io/qt-6/qdatetime.html#toString):
+The format uses classic `yyyy` / `MM` / `dd` / `HH` / `mm` / `ss` date patterns implemented in pure
+Rust (`rust/crates/brulion-dates/`, `rust/crates/brulion-markdown/src/templates.rs`):
 
 | Pattern | Meaning | Example |
 |---|---|---|

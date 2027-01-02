@@ -97,7 +97,7 @@ Das Statusmenü der Aufgabe hat **Timer starten** (und **Timer stoppen**, währe
 
 Die Zeiten sind lokal (wie auf der Uhr). Eine Aufgabe zeigt ihre Gesamtzeit, z. B. „⏱ 1 h 05 min“, und bei laufendem Timer „ab 10:00“. **Aufgewendete Zeit** in der Aufgabenansicht summiert die Zeit der sichtbaren Aufgaben (Filter gelten) für heute, diese Woche, diesen Monat oder insgesamt — nach Tagen, Seiten, Tags oder Aufgaben.
 
-**Statusverlauf** — in den Einstellungen (Editor) kannst du „Statusänderungen von Aufgaben festhalten“ einschalten. Dann fügt jede Statusänderung `:LOGBOOK:` eine Zeile mit der Uhrzeit hinzu, z. B. `State "DONE" from "DOING" [2026-11-03 Tue 10:25]`, und der Status **In Arbeit** startet den Timer und stoppt ihn beim Wechsel zu einem anderen Status — wie in Logseq. Standardmäßig aus.
+**Statusverlauf** — unter *Einstellungen → Editor* kannst du „Statusänderungen von Aufgaben festhalten“ umschalten (standardmäßig eingeschaltet). Jede Statusänderung fügt `:LOGBOOK:` eine Zeile mit der Uhrzeit hinzu, z. B. `State "DONE" from "DOING" [2026-11-03 Tue 10:25]`, und der Status **In Arbeit** startet den Timer und stoppt ihn beim Wechsel zu einem anderen Status — wie in Logseq.
 
 Ein **Import aus Logseq** behält die `:LOGBOOK:`-Schubladen der Aufgaben, sodass ihre Zeit und ihr Statusverlauf mitkommen. Ein **Export nach Obsidian** lässt die Schubladen weg (Obsidian würde sie als Text anzeigen).
 

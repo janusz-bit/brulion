@@ -41,8 +41,9 @@ a notebook in sync ("AI agents for other devices").
   control on (off by default) they drive it: state, input, screenshots ("Remote control" below).
 * `nix run github:janusz-bit/brulion#brulion-cli -- …`, or the CLI-only package
   `packages.<system>.brulion-cli` (no WebKit/WebView or GUI libraries: small and fast to build).
-* An agent skill: `packaging/agent/brulion/SKILL.md`, installed to
-  `share/brulion/agent-skills/brulion/SKILL.md`.
+* Agent skills: `packaging/agent/brulion/SKILL.md` (using Brulion) and
+  `packaging/agent/brulion-extensions/SKILL.md` (creating WASM ABI v2 extensions), installed to
+  `share/brulion/agent-skills/{brulion,brulion-extensions}/`.
 
 ## Usage
 
@@ -829,10 +830,10 @@ line on standard input and output (the stdio transport), tools only. Both eras o
   * 5 host-filesystem WASM/plugin authoring commands (`wasm pack`, `plugin new`, `plugin check`,
     `plugin test`, `plugin apply`).
 * The notebook stays open and indexed across calls: calls after the first reuse the loaded index
-  from the device's index cache (shared with the app) and parse only changed notes on worker
-  threads (10 000 notes on a laptop: ≈ 0.3 s from cache, ≈ 0.35 s full parse). *(Status: automatic
-  rescanning of external filesystem edits made by other programs between consecutive MCP tool calls
-  in `rust/crates/brulion-cli/src/mcp.rs` is tracked as a P0 item in `TODO.md`.)*
+  from the device's index cache (shared with the app), call `refresh_notebook()` before tool
+  execution (`rust/crates/brulion-cli/src/mcp.rs` + `context.rs`) to pick up external edits on disk,
+  and parse only changed notes on worker threads (10 000 notes on a laptop: ≈ 0.3 s from cache,
+  ≈ 0.35 s full parse).
 
 Claude Code (`.mcp.json`):
 
@@ -913,12 +914,12 @@ notebook): the app sees what its tool calls return.
      }
      ```
    * **HTTPS by itself**: `mcp serve --listen 0.0.0.0 --port 8443 --tls-cert fullchain.pem
-     --tls-key privkey.pem --public-url https://notes.example.com:8443`. The certificate and key
-     (PEM; an RSA, ECDSA, or Ed25519 key without a passphrase) are read again when their files
-     change, so a renewal (certbot, ACME) needs no restart. *(Status: direct `rustls` TLS wrapping
-     for `--tls-cert`/`--tls-key` in `rust/crates/brulion-cli/src/commands/serve.rs` is tracked as
-     a P0 item in `TODO.md`; terminating TLS at Tailscale Funnel, Cloudflare Tunnel, Caddy, or
-     nginx works out of the box.)*
+     --tls-key privkey.pem --public-url https://notes.example.com:8443`. Pure-Rust `rustls` (`ring`)
+     TLS wrapping (`rust/crates/brulion-cli/src/commands/serve_tls.rs`, `RustlsTlsLoader` /
+     `PeerStream`) validates the PEM certificate and unencrypted RSA/ECDSA/Ed25519 key pair on
+     startup (failing closed on mismatch) and hot-reloads them when the files change, so renewals
+     (certbot, ACME) need no restart. Terminating TLS at Tailscale Funnel, Cloudflare Tunnel, Caddy,
+     or nginx also works out of the box.
 
    A proxy that serves Brulion under a path keeps or strips the prefix — both work. Behind one
    that rewrites `Host` to something else than the public name or `127.0.0.1:<port>`, name it with
@@ -970,18 +971,11 @@ use, a bad certificate or public URL).
 
 The desktop app exposes a Remote MCP Server control in Settings (`src-tauri/src/services.rs`,
 alongside the shared supervisor state machine in
-`rust/crates/brulion-app-services/src/mcpserver.rs`):
-
-> **Current Tauri app status:** `src-tauri/src/services.rs` currently runs an embedded minimal
-> loopback HTTP listener (`spawn_mcp_http_server`) speaking MCP `2024-11-05` with only 3
-> legacy-named tools (`search_notes`, `list_pages`, `append_daily`) and without OAuth 2.1.
-> Replacing that minimal listener with the full OAuth 2.1, 86/97-tool `brulion-cli mcp serve`
-> engine (`rust/crates/brulion-cli-serve/src/mcpremote.rs`) is tracked as a P0 item in `TODO.md`.
-> Until that lands, run `brulion-cli mcp serve` directly (or the NixOS `services.brulion-mcp`
-> module) for full OAuth 2.1 authentication, protocol `2026-07-28`, and the full notebook tool set.
-
-The intended desktop supervisor contract (already implemented in
-`rust/crates/brulion-app-services/src/mcpserver.rs` and `brulion-cli mcp serve`) covers:
+`rust/crates/brulion-app-services/src/mcpserver.rs`), supervising the real `brulion-cli mcp serve`
+binary (`spawn_mcp_cli_supervisor`) for full OAuth 2.1 authentication, protocol `2026-07-28`, and
+the complete notebook tool set. It passes the configured password via an owner-only `0o600`
+`--password-file` wiped on stop and fails closed with an explicit error state whenever `brulion-cli`
+is unavailable, no notebook is open, or App Lock is active:
 
 * **Connector server** switches it on (off by default) and reports its state (`off`, `starting`,
   `running`, or error/backoff reason).
@@ -1709,9 +1703,10 @@ Automation says.
 
 AI agents and scripts can drive the running app itself: see what it shows, navigate, click, type,
 press shortcuts, run palette commands, wait for the UI and take screenshots — to work with the
-user in the app, or to test the UI. Desktop only: Linux and macOS (screenshots on Linux; the
-Windows app does not serve general remote control yet — it only opens a token-gated loopback port
-`tcp://127.0.0.1:<port>` for scoped agent-sharing grants).
+user in the app, or to test the UI. Desktop only: Linux, macOS (Unix domain socket), and Windows
+(named pipe `\\.\pipe\brulion-<hash>-control` via `WindowsPipeControl`, plus token-gated loopback
+`tcp://127.0.0.1:<port>` via `LoopbackShareControl` for scoped agent-sharing grants; screenshots on
+Linux).
 
 **Off by default.** The app listens only while it runs with `--remote-control` or the device
 setting is on: Settings → System → Remote control (CLI / IPC) → "Allow the CLI and agents to
@@ -1914,17 +1909,23 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `chatScheduleRemove` / `chatScheduleRun` | `id` | `{id, removed}` / the schedule and `path` |
 | `chatRequestSecret` | `label`, `reason`, `placeholder`, `url` (http, https), `delivery` (file \| value), `ms` (300000, at most 900000), `path` (a script's; an agent's grant: its own conversation) | when the user sends it: `{delivery: file, file, note, expiresInMs}` or `{delivery: value, value, note, expiresInMs}`; `refused` (`reason`: cancelled, stopped, ended, closed; an agent's turn not running, another conversation), `timeout`, `busy` (a card waits there), `bad_params` |
 | `chatNotify` | `text`, `title`, `page`, `path` (a script's; an agent's grant: its own conversation) | `{sent, conversation?, opens?}`; `refused` (`reason`: off — the user's setting —, limit with `retryAfterMs`; another conversation of an agent), `not_found` (the page), `bad_params` (no text) |
+| `pluginApply` | `id`, `wasmBase64`, `title?`, `permissions?` | atomically hot-swap a compiled WASM plugin in the running app with rollback on failure (privileged permissions stage for explicit UI approval) |
+| `pluginExport` | `id`, `title?`, `out?`, `raw?`, `link?` | promote an active ephemeral session WASM plugin into a durable vault note under `Plugins/` (never auto-approves in `ext-approvals.json`) |
+| `runtimeInspect` | | `{abiSupported, generation, plugins, effects, ...}` — live Plugin Kernel runtime snapshot (`wasm inspect --app`) |
+| `pluginDocsList` | | embedded `README` and topic documentation summaries for loaded plugins (`wasm docs --app`) |
+| `pluginDocsRead` | `id`, `topic?`, `outline?`, `section?` | read a plugin's embedded README/topic Markdown, heading outline, or single section without executing guest code |
+| `pluginsProfileGet` | `projectId?`, `threadId?`, `presetId?`, `notesAccess?`, `readOnly?`, `restrictedMode?` | resolved 4-layer plugin profile, `switchedTools`, seams, middleware chains, and presets (`wasm profile --app`) |
+| `pluginsToolsetSet` | `scope` (`global` \| `notebook` \| `project` \| `thread`), `scopeId?`, `toolsetKey`, `enabled?` | set or clear a scoped plugin toolset override (`wasm toolset ... --app`) |
+| `agentsPresetsList` | | resolved built-in, notebook, device, and session Agent Presets (`wasm presets --app`) |
+| `chatDelete` | `path` | stop any live agent session for the conversation and delete the thread |
+| `chatRename` | `path`, `title` | rename a conversation thread |
 | `chatHook` | `token`, `text`, `kind` (empty \| text \| json \| form), `bytes`, `cut` | `{status: started \| unknown \| busy \| unavailable, conversation?, retryAfterMs?}` — only for the webhooks' grant (`unauthorized` for every other connection) |
 
-> **Current Tauri server status (`src-tauri/src/ipc_server/`):** All 55 methods above are defined
-> and validated in `rust/crates/brulion-ipc/src/protocol.rs`. In the current desktop shell,
-> core navigation, DOM control (`find`, `click`, `type`, `paste`, `key`, `waitFor`, `inspect`,
-> `setProperty`, `screenshot`), `state`, `eval`, `theme`, `settings`/`set`, and primary `chats` /
-> `chatRead` / `chatStart` / `chatSend` / `chatStop` / `chatWait` / `chatPartners` / `chatLive` /
-> `chatAnswer` / `chatOption` / `chatResume` are active, while `console`, `load`, `unload`,
-> `reload`, `contributions`, `revert`, `events` (`since`/`wait`), `chatSchedules*`,
-> `chatRequestSecret`, `chatNotify`, and `chatHook` are not yet fully wired end to end (tracked as
-> a P0 item in `TODO.md`).
+> **Current Tauri server status (`src-tauri/src/ipc_server/`):** All 63 methods above are defined
+> and validated in `rust/crates/brulion-ipc/src/protocol.rs` and wired end to end in
+> `src-tauri/src/ipc_server/{dispatch,dispatch_chat,dispatch_extensions}.rs`, with the sole
+> exception of `chatRequestSecret`, which currently returns `refused` / `unavailable` over the IPC
+> socket (`src-tauri/src/ipc_server/dispatch_chat.rs`).
 
 ### Live changes
 
@@ -2222,12 +2223,11 @@ curl -fsS -X POST https://home.example.com/brulion/hooks/Xk3d… \
   `rust/crates/brulion-cli-serve/src/hooks.rs` on `rust/crates/brulion-webhook/src/lib.rs`, shared
   with `mcp serve` and `acp serve`: no second parser to keep hardened), it never runs in the
   process that holds the notes on screen, and it ends with the app (`--stop-on-eof`). Each request
-  goes on to the running app over the remote control socket (`chatHook`), which checks the token
-  among the open notebook's schedules — constant time, every one compared in full —, the limits and
-  the conversation, and starts the run. *(Status: standalone `brulion-cli app hooks serve`
-  long-running command dispatch in `rust/crates/brulion-cli/src/run.rs` and `chatHook` execution in
-  `src-tauri/src/ipc_server/` are tracked as P0 items in `TODO.md`; the desktop app currently
-  serves local loopback webhooks directly via `src-tauri/src/automation.rs`.)*
+  goes on to the running app over the remote control socket (`chatHook`, dispatched by
+  `rust/crates/brulion-cli/src/run.rs` → `commands::serve::serve_app_hooks` and executed in
+  `src-tauri/src/ipc_server/dispatch_chat.rs`), which checks the token among the open notebook's
+  schedules — constant time, every one compared in full —, the limits and the conversation, and
+  starts the run.
 * **A request**: `POST` only (`GET` and the rest: 405 with `Allow: POST` — a link preview or a
   browser's prefetch must never start a run); its path ends in `/hooks/<token>`, whatever a proxy
   puts before it. The body — JSON, text or a form; empty is fine — must be UTF-8 (a `charset` other
@@ -2266,7 +2266,7 @@ in-memory uncaught-error log is readable via `window.__BRULION_JS_ERRORS__.snaps
 ### Development
 
 `rust/crates/brulion-ipc/` holds the protocol (`rust/crates/brulion-ipc/src/protocol.rs`: parsing,
-the 55 methods and their parameters, targets, routes), the single-instance message codec
+the 63 methods and their parameters, targets, routes), the single-instance message codec
 (`rust/crates/brulion-ipc/src/appmessage.rs`), the server state machine and grants
 (`rust/crates/brulion-ipc/src/server.rs`), the Unix owner-only socket and `SO_PEERCRED` transport
 (`rust/crates/brulion-ipc/src/transport.rs`), the Windows named-pipe client
@@ -2274,8 +2274,8 @@ the 55 methods and their parameters, targets, routes), the single-instance messa
 `src-tauri/src/ipc_server/windows_pipe.rs`), and the sync/async clients
 (`rust/crates/brulion-ipc/src/client.rs`, `rust/crates/brulion-ipc/src/async_client.rs`, taking
 identity from `BRULION_APP_TOKEN` and `BRULION_APP_CLIENT`). The desktop app's side lives in
-`src-tauri/src/ipc_server/` (wired with `src-tauri/src/remote_threads.rs`,
-`src-tauri/src/acp_agents.rs`, `src-tauri/src/automation.rs`, and
+`src-tauri/src/ipc_server/` (wired with `src-tauri/src/remote_threads/`,
+`src-tauri/src/acp_agents/`, `src-tauri/src/automation.rs`, and
 `src-tauri/src/webview_capture.rs`, alongside shared service state machines in
 `rust/crates/brulion-app-services/src/remotecontrol.rs`), driving the main window's WebView DOM
 through `web/src/shell/ipcDomBridge.ts`, `web/src/shell/ipcUiRequests.ts`,
@@ -2305,7 +2305,7 @@ latest read, and check dates with `date parse` before writing them.
 `rust/crates/brulion-cli/` (library `brulion_cli` + executable `brulion-cli-rs`, installed as
 `brulion-cli` in Nix and releases): `rust/crates/brulion-cli/src/registry/mod.rs`,
 `rust/crates/brulion-cli/src/registry/defs.rs`, `rust/crates/brulion-cli/src/registry/help.rs`, and
-`rust/crates/brulion-cli/src/registry/schema.rs` (the 203-command registry, help, JSON Schema, and
+`rust/crates/brulion-cli/src/registry/schema.rs` (the 219-command registry, help, JSON Schema, and
 shell completions), `rust/crates/brulion-cli/src/args.rs` (argv and JSON argument parsing),
 `rust/crates/brulion-cli/src/context.rs` (notebook discovery, refs, dates, safe writes),
 `rust/crates/brulion-cli/src/commands/` (`rust/crates/brulion-cli/src/commands/app.rs`: the running

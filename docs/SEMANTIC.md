@@ -11,91 +11,43 @@ file, and the measurements behind the choices.
 
 | Piece | Where | What |
 |---|---|---|
-| chunks | `src/core/semantic/chunker.h`, `notes.h` | `chunkNote()`: a note in chunks of ≤ 120 words (blank lines, headings and top-level bullets end parts; frontmatter skipped), each prefixed with the title; `noteChunks()`: encrypted fragments blanked first, at most 256 chunks; `ChunkerVersion` |
-| keys, diff | `notes.h` | `noteKey()` (FNV-1a 64 of the title and the text: a note whose key changed is embedded again), `diffIndex()` (what to embed, what to drop), `passageExcerpt()` (a result's text where its chunk starts) |
-| calibration | `calibration.h` | `Calibration`: subtract the mean query / passage vector and project out the Polish–English direction; `estimate()` from the notebook's own chunks |
-| vector index | `vectorindex.h` | `VectorIndex`: raw unit vectors, brute-force cosine, a note scores as its best chunk; incremental (`set` / `remove` with lazy compaction), the calibrated search without a calibrated copy (below), `save()` / `load()` in half floats |
-| fusion | `fusion.h` | `fuseConvex()`: 0.8 × semantic + 0.2 × full text, each min-max scaled; with `known`: a result without vectors ranks by its words alone; `hybridSearch()`: what the app and the CLI list |
-| models | `models.h` | `semanticModels()`: Multilingual E5 Small, q8_0 GGUF, as an `ai::LocalModel` (URL, SHA-256, size, licence); `queryMeanOf()`: its shipped query mean; `indexFileName()` |
-| plugin interface | `semanticrunner.h` | `SemanticRunner` (passages and queries, each on its own model context and thread), `hasSemanticRunner()` / `loadSemanticRunner()` (`QLibrary`, as the model runner's and the speech recognizer's) |
-| model runner | `embedder.h` (library `brulion_semantic_llama`, plugin `brulion_semantic`) | `Embedder`: GGUF model through the pinned llama.cpp (`3rdparty/llama`), several texts per call; built only with `BRULION_LOCAL_AI` |
-| the app | `src/app/shell/semanticsearch.h` (`Workspace.semantic`), `src/app/content/searchmodel.h`, `qml/shell/ShellSemanticSettings.qml` | the model's download, the setting, the notebook's vectors built and kept, the search view's and the quick switcher's hybrid search |
-| the CLI | `src/cli/commands_index.cpp` | `search --semantic`: the app's vectors of the notebook, the plugin for the query |
+| pure-Rust semantic core | `rust/crates/brulion-semantic/` (`#![forbid(unsafe_code)]`) | chunking (`chunk_note`, `note_chunks` — encrypted fragments blanked first, ≤ 120 words, max 256 chunks), `note_key` / `diff_index`, `Calibration`, `VectorIndex` (cosine + half-float persistence), `fuse_convex` / `hybrid_search`, and `models.rs` (pinned `multilingual-e5-small-q8_0.gguf` catalog) |
+| desktop / app runtime | `src-tauri/src/media_semantic.rs`, `src-tauri/src/local_ai.rs` | builds and queries `.brulion/state/semantic-index.bin` and `.brulion/state/semantic-meta.json` using `"llama-gguf-e5"` (desktop external `llama-server` process), `"openai-embeddings"` (remote OpenAI-compatible embeddings endpoint), or `"local-fallback"` (256-dim deterministic `local-ngram-tfidf-v1` offline vectors) |
+| the UI | `web/src/views/SearchView.tsx`, `web/src/views/SettingsView.tsx` | **Settings → Search → Search by meaning**, model/provider configuration, incremental indexing progress, and hybrid ranking in Search and Quick Switcher |
+| the CLI | `rust/crates/brulion-cli/src/commands/semantic.rs` | `brulion-cli search --semantic`: reuses or builds local `local-ngram-tfidf-v1` semantic vectors (in-memory under `--read-only`, never indexing encrypted notes/fragments) and fuses them with full-text hits |
 | conversion | `scripts/semantic/convert_e5_gguf.py` | Hugging Face e5-style model → GGUF ("The model file") |
-| benchmark | `tests/searchbench` (`brulion-searchbench`) | quality runs (BM25 / semantic / hybrid / the app's `hybridSearch`) and timings on a folder of notes + queries |
-| device benchmark | `scripts/semantic/embedbench`, `nix build .#embedbench-android` | model speed on CPU and GPU, also on a phone |
 
-The core module (`brulion_core_semantic`, deps `ai` and `markdown`) builds on every platform; only
-`brulion_semantic_llama` and the plugin need llama.cpp. Tests: `tst_semantic` (pure logic),
-`tst_content_semantic` (the app with a fake model), `tst_cli_process` (`searchSemantic`: the CLI's
-fallbacks), `tst_semantic_plugin` (the plugin as the app loads it) and `tst_semantic_embedder` (the
-Embedder) — the last two run a real model when `BRULION_SEMANTIC_MODEL` names its GGUF file.
+The core crate (`rust/crates/brulion-semantic/`) compiles across desktop, Android, CLI, and
+Browser WASM (`cargo test -p brulion-semantic`).
 
 ## In the app
 
-* **The model** — Multilingual E5 Small (`intfloat/multilingual-e5-small`, MIT), 8-bit, 126 MB (132 million bytes):
-  downloaded into `<app data>/models/semantic` with `ai::LocalModelFiles` when the user turns the
-  setting on (resumable, checked against its SHA-256, the same UI as the speech models). **Remove**
-  deletes it and every notebook's vectors on the device.
-* **The plugin** — `brulion_semantic` next to llama.cpp's libraries (`<lib>/brulion`, the APK's
-  `lib/<abi>/`), loaded the first time a note or a query is embedded; the app and brulion-cli link no
-  llama.cpp. It loads the processor plugin the model on the device or the speech recognizer loaded
-  already, else the best one this processor runs. The model leaves memory five minutes after its last
-  use (`SemanticRunnerHolder`, shared by the two threads below). The browser and builds without
-  `BRULION_LOCAL_AI` have no plugin: `available` false, search is full text, exactly as before.
-* **Two threads, two model contexts** — notes are embedded on `brulion-semantic`, started with
-  `QThread::IdlePriority` (SCHED_IDLE on Linux; llama.cpp's own threads, started from it, inherit it):
-  4 threads (one fewer than the fast physical cores — `ai::computeCores` — at most 4: 3 on a Pixel 9
-  Pro), up to 16 notes / 8,000 characters per call so a notebook closing or the setting turned off
-  waits for at most a second or two. Queries are embedded on `brulion-semantic-query` at normal
-  priority with a context of their own and one thread: a query never waits for the indexing.
-* **Building the index** — 3 s after the notebook's index is ready: the kept vectors are read on the
-  worker thread, every note's `noteKey` is compared with the stored one (`diffIndex`), the new and
-  changed notes are queued — the newest journal days first, then the pages by path — and notes gone
-  are dropped. Edits follow `VaultIndex::changed` through `changesSince()` 1.5 s after the last change:
-  a changed note is queued first, a deleted one forgotten; an incomplete change log (a config change, a
-  big sync) compares every note again. A note edited while it was being embedded is embedded again.
-* **Kept on the device, never in the notebook** — `<app cache>/semantic/<notebook id>-<model id>.vectors`
-  (`VectorIndex::save`: "BRSV", the format version, the model's id, `ChunkerVersion`, the dimension,
-  then per note its id, key and chunks — line, language, half-precision vector; ~770 bytes a chunk:
-  0.8 MB for a 1,000-chunk notebook). Written when the queue empties, every minute of a long build and
-  when the notebook closes — the first two on the index thread, the last at once, together with a
-  save still waiting there, so nothing older is written after the notebook closed
-  (`SemanticPendingWrite`); read with bounds checks — another model, version or a damaged file is
-  built again.
-* **Calibration** — the shipped query mean of the model (`queryMeanOf`: 519 short training queries of
-  the experiments) with the passage mean and the language direction estimated from the notebook's own
-  chunks whenever the index is up to date after a change; applied to queries of ≤ 5 words. The index
-  keeps only raw vectors: with q′ the calibrated query, P the projection without the language
-  direction d and m the passage mean, a chunk's calibrated cosine is
-  q′·unit(P(v − m)) = (q′·v − q′·m) / ‖P(v − m)‖ (P q′ = q′), so the index keeps one length per chunk
-  instead of a calibrated copy of every vector.
-* **The search** — `SearchResultModel` (the search view and the quick switcher's "Search the notes for
-  …") asks `SemanticSearch::queryVector()` for the query's vector: known (the last 32 are kept) — the
-  hybrid list at once; not yet — it is asked of the query thread and the list waits up to 150 ms
-  (`MeaningWaitMs`), then shows the full-text order and is sorted again when it comes. `hybridSearch`:
-  the full-text hits (notes and attachments, as many as the full-text search lists) fused with the same
-  number of notes closest in meaning (`fuseConvex`, 0.8 meaning; an attachment or a note not embedded
-  yet ranks by its words alone — so a notebook being indexed is searched sensibly); every full-text hit
-  stays, of the notes found by meaning alone the best 20 (`MeaningAloneHits`: a query of words no note
-  has lists a few close notes, not a page of them) — marked "Close in meaning", their line and excerpt
-  where their closest chunk starts. Scopes, folders and `in:` filters apply as before; `in:pdf` asks
-  nothing of the model.
-* **brulion-cli** — `search --semantic` reads the same vectors file (read-only; a note whose key no
-  longer matches is searched by its words alone), loads the plugin and the model for the query (about
-  a second), estimates the calibration and runs the same `hybridSearch`. Without the plugin, the model or
-  the app's vectors it lists the full-text hits with a warning.
+* **Engines & platforms** (`src-tauri/src/media_semantic.rs`):
+  * **Desktop (`llama-gguf-e5`):** downloads Multilingual E5 Small (`intfloat/multilingual-e5-small`, MIT, 8-bit GGUF, ~126 MB, SHA-256 verified) and runs embeddings via the desktop `llama-server` helper (`src-tauri/src/local_ai.rs`).
+  * **Remote embeddings (`openai-embeddings`):** calls a user-configured OpenAI-compatible embeddings endpoint.
+  * **Offline lightweight fallback (`local-fallback`):** 256-dim deterministic `local-ngram-tfidf-v1` vectors in pure Rust — works everywhere without native GGUF binaries.
+  * **Android:** Android builds do **not** bundle `llama.cpp` or run on-device GGUF models (`docs/ANDROID.md`, `docs/PRIVACY.md`); semantic search on Android uses the pure-Rust `local-ngram-tfidf-v1` fallback or a configured remote embeddings provider.
+* **Kept on the device, never in the notebook's synced notes:** `.brulion/state/semantic-index.bin`
+  and `.brulion/state/semantic-meta.json` store the vectors and metadata; encrypted `.mdenc` notes
+  and `%%🔐...🔐%%` fragments are never indexed.
+* **Calibration** — subtracts the query/passage means and projects out the Polish–English language
+  direction (`rust/crates/brulion-semantic/src/calibration.rs`) on short queries (≤ 5 words) while
+  keeping raw unit vectors in the index.
+* **Hybrid fusion** — fuses full-text hits with semantic neighbors (`fuse_convex`, 0.8 semantic +
+  0.2 lexical) so exact matches remain first while semantically close notes appear alongside them;
+  scopes, folders, and `in:` filters apply as usual.
+* **`brulion-cli search --semantic`** — runs pure-Rust `brulion-semantic` hybrid vector search
+  (`local-ngram-tfidf-v1`), reusing or building the local semantic index (or running in memory under
+  `--read-only`).
 
 ## The model file
 
-The app downloads `multilingual-e5-small-q8_0.gguf` — 132,440,544 bytes, SHA-256
+The desktop E5 option downloads `multilingual-e5-small-q8_0.gguf` — 132,440,544 bytes, SHA-256
 `3a98dd889ee152d923991c60df2fad21e39f7441a5ee302a0a050d5137993b60` — from
 https://huggingface.co/janusz-bit/multilingual-e5-small-gguf (with its model card and licence), at
-the commit that added it, `57c0a8f1481a66ca991375e4f87311c9e4bd0cc5` (`kRepository` / `kRevision`
-in `src/core/semantic/models.cpp`; the checksum pins the bytes whatever the repository does). Made
-from `intfloat/multilingual-e5-small` at revision `614241f622f53c4eeff9890bdc4f31cfecc418b3` with
-the llama.cpp release `3rdparty/llama/pin.json` pins (v0.9.0; the dev shell's `llama-quantize` is
-the same release):
+commit `57c0a8f1481a66ca991375e4f87311c9e4bd0cc5` (`rust/crates/brulion-semantic/src/models.rs`;
+the checksum pins the bytes whatever the repository does). Made from `intfloat/multilingual-e5-small`
+at revision `614241f622f53c4eeff9890bdc4f31cfecc418b3` with `llama.cpp` (`llama-quantize`):
 
 ```sh
 rev=614241f622f53c4eeff9890bdc4f31cfecc418b3

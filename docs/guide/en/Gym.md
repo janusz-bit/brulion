@@ -85,4 +85,4 @@ media:: photos/squat-feet.jpg
 
 Files of your notebook (`.mp4`, `.webm`, `.mov`, `.jpg`, `.png`, `.webp` …) play and show right there; an address of a video site opens in the browser; a file the page names but the notebook doesn't have is listed as missing. Only files inside the notebook and `https://` addresses are used. They show in the catalog's details and, during a workout, behind the small photo button on the exercise's row — so a glance at the technique is one tap away.
 
-Everything stays plain Markdown: Obsidian and Logseq show the workouts as an ordinary outline with links and tasks. The gym is Brulion's first extension, written in Luau: its code can become a page of your notebook and be changed there (see [[Extensions]]).
+Everything stays plain Markdown: Obsidian and Logseq show the workouts as an ordinary outline with links and tasks. The gym ships as a compiled built-in WebAssembly plugin (`silownia`) using the same `brulion` API — you can override it with a custom plugin note in `Plugins/` declaring `overrides: silownia` (see [[Extensions]]).

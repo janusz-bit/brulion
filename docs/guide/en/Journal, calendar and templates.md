@@ -55,7 +55,7 @@ Everything about other calendars is kept on this device: another device of the s
 ### Calendar from the tray icon
 On a computer (Windows and Linux) you open a small calendar without bringing up the Brulion window: from Brulion's icon in the system tray, next to the clock. Just click the icon (or choose **Calendar** from its menu, right click). The pop-up shows today's date, the month with dots on days with entries, and the list of tasks and reminders of the selected day. Clicking a task or **Open journal** shows that day in the Brulion window, and at the bottom there are **Open Brulion** and **Quick capture…**. The calendar goes away when you click elsewhere, press Escape or click the icon again.
 
-What a click on the icon does is chosen in *Settings → Application → Click on the tray icon*: **Calendar** (the default) or **Window**. A double click always shows the window. Brulion doesn't replace the calendar of the Windows clock — Windows doesn't allow that — but you can hide the system clock and pin Brulion's icon to the taskbar. How to do that is described in `docs/WINDOWS.md` in the repository (section “Tray calendar”).
+What a click on the icon does is chosen in *Settings → System → Click on the tray icon*: **Calendar** (the default) or **Window**. A double click always shows the window. Brulion doesn't replace the calendar of the Windows clock — Windows doesn't allow that — but you can hide the system clock and pin Brulion's icon to the taskbar. How to do that is described in `docs/WINDOWS.md` in the repository.
 
 See [[Tasks|Tasks]] and [[Reminders and alarms|Reminders and alarms]].
 

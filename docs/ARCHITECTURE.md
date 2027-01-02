@@ -39,10 +39,10 @@ live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 │  src-tauri/ (Linux, Windows, macOS, Android + plugins/brulion-android Kotlin plugin)       │
 │  src-wasm/  (brulion-wasm: MemFs + BrowserClock over wasm-bindgen)                         │
 │  rust/crates/brulion-cli (standalone CLI, MCP, ACP, remote-control client)                 │
-├──── Application layer (rust/crates/brulion-app-*, 16 crates) ──────────────────────────────┤
+├──── Application layer (rust/crates/brulion-app-*, 15 crates) ──────────────────────────────┤
 │  brulion-app-shell · host · editor · ui · io · attachments · code · widgets · terminal ... │
-├──── Core crates (rust/crates/brulion-*, 93 crates total) & plugins/ ───────────────────────┤
-│  markdown · dates · calc · vault · index · search · sync · reminders · crypto · encryption │
+├──── Core crates (rust/crates/brulion-*, 92 crates total) & plugins/ ───────────────────────┤
+│  markdown · dates · calc · vault · index · semantic · sync · reminders · crypto · encr...  │
 │  · drawing · canvas · dataview · views · extensions (host API) · wasm-plugins (wasmi) · .. │
 │  plugins/ (wasm32-unknown-unknown guest SDK + built-in WASM plugins: nawyki, silownia, …)  │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -98,7 +98,7 @@ the browser WebAssembly shell in `docs/WASM.md`; the CLI/MCP/ACP and remote cont
 
 ## Core & application crates (`rust/crates/brulion-*`)
 
-The `rust/` workspace holds 93 `brulion-*` crates (edition 2024, `#![forbid(unsafe_code)]` enforced
+The `rust/` workspace holds 92 `brulion-*` crates (edition 2024, `#![forbid(unsafe_code)]` enforced
 across every crate except `brulion-platform-ffi/src/lib.rs`). Text is UTF-8 and positions are byte
 offsets. Key groups:
 
@@ -109,9 +109,9 @@ offsets. Key groups:
   `brulion-text-offsets`, `brulion-spell`, `brulion-writing`, `brulion-vim`.
 * **Vault, indexing & queries:** `brulion-vault` (`Vault`, `StdFs`, `MemFs`, `History`, `LocalStore`,
   atomic compare-and-swap writes, trash, moves), `brulion-notebook` (page lifecycle, periodic notes,
-  `day_note` encrypted-day protection, clean-up, templates), `brulion-index` (`VaultIndex`, backlinks,
-  tasks, tags, properties, index cache serialization), `brulion-search` (diacritic-folding full-text
-  search), `brulion-semantic`, `brulion-dataview` (Dataview & Bases query engine), `brulion-views`
+  `day_note` encrypted-day protection, clean-up, templates), `brulion-index` (`VaultIndex`,
+  diacritic-folding full-text search, backlinks, tasks, tags, properties, index cache serialization),
+  `brulion-semantic`, `brulion-dataview` (Dataview & Bases query engine), `brulion-views`
   (table/gallery/board cell evaluation), `brulion-stats`, `brulion-schedule`, `brulion-periodic`.
 * **Sync, calendars, publishing & I/O:** `brulion-sync` (WebDAV/Nextcloud sync engine, 3-way merge,
   mass-deletion guards, E2EE `EncryptingTransport`), `brulion-caldav` (`caldav`: CalDAV accounts,
@@ -142,7 +142,7 @@ offsets. Key groups:
   `brulion-rpc-tsgen`), `brulion-app-host` (Tauri-free `HostRuntime`, `HostEventSink`, OS keychain,
   vault path jail, `shell-state.json`, Nocny 2 token export), `brulion-platform-ffi` (C11 ABI
   `contracts/brulion_ffi.h`, including `brulion_session_host_effect`), plus domain app crates
-  (`brulion-app-{attachments,code,diag,editor,extensions,io,notify,pdf,planning,scan,services,terminal,ui,widgets}`).
+  (`brulion-app-{attachments,code,diag,editor,io,notify,pdf,planning,scan,services,terminal,ui,widgets}`).
 * **CLI & servers:** `brulion-cli` (standalone CLI, local/remote MCP, ACP host/agent, live remote
   control, `rustls` TLS in `commands/serve_tls.rs`) and `brulion-cli-serve` (OAuth 2.1 remote MCP,
   ACP HTTP/SSE host, webhooks).
@@ -152,7 +152,7 @@ offsets. Key groups:
 * **Tauri v2 desktop & Android (`src-tauri/`):** Connects `brulion-app-shell` and `brulion-app-host`
   to OS services: recursive watcher (`watch.rs`), sync (`sync.rs`), reminders (`reminders.rs`),
   WASM plugin runtime (`extensions_vm/`, `reactions.rs`), AI & ACP (`ai.rs`, `local_ai.rs`,
-  `acp_agents.rs`, `remote_threads.rs`), Code mode (`code_mode.rs`, `code_tools.rs`, `code_pty.rs`),
+  `acp_agents/`, `remote_threads/`), Code mode (`code_mode.rs`, `code_tools.rs`, `code_pty.rs`),
   remote MCP & hook supervisors (`services.rs`), desktop tray/windows (`tray.rs`,
   `notebook_windows.rs`, `platform_desktop.rs`), local IPC remote control (`ipc_server/`), and
   optional `libbrulion_blood` bridge (`blood_engine.rs`, 12 live contract-exact RPCs).

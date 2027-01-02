@@ -39,7 +39,7 @@
       "match": "e2e_smoke.wasm",
       "partialGap": {
         "todo": "untracked",
-        "reason": "In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm.rs) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
+        "reason": "In the desktop and Android app a command run from an item gets only the page it was used on (ctx.page): ext_vm_run_command (src-tauri/src/extensions_vm/) takes no block, selection, tree row or share yet; the browser edition's commands get them all (brulion-app-shell CommandContext)."
       },
       "fixture": "plugins/e2e-smoke/src/lib.rs",
       "fixtureMatch": "brulion::app::contribute("
@@ -476,7 +476,7 @@
       "name": "brulion.status",
       "status": "gap",
       "todo": "untracked",
-      "reason": "host_raw.on_status is not wired in src-tauri/src/extensions_vm.rs, so status line updates are silently ignored in the desktop app."
+      "reason": "host_raw.on_status is not wired in src-tauri/src/extensions_vm/, so status line updates are silently ignored in the desktop app."
     },
     {
       "name": "brulion.stopTimer",

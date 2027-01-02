@@ -39,6 +39,7 @@ fn json_string_array(items: &[String]) -> String {
 pub(crate) fn rust_plugin_scaffold(id: &str, permissions: &[String]) -> Vec<ScaffoldFile> {
     let crate_name = rust_crate_ident(id);
     let perms_json = json_string_array(permissions);
+    let sdk_version = env!("CARGO_PKG_VERSION");
     let toolset_id = "tools";
 
     let cargo_toml = format!(
@@ -52,7 +53,7 @@ description = "Brulion ABI v2 WebAssembly plugin ({id})"
 crate-type = ["cdylib"]
 
 [dependencies]
-brulion-plugin-sdk = {{ version = "0.58.0" }}
+brulion-plugin-sdk = {{ version = "{sdk_version}" }}
 serde_json = "1"
 
 [profile.release]

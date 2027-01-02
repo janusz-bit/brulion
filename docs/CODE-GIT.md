@@ -1,4 +1,4 @@
-# Brulion "Code" — git (module `gitcli`, area `gitpanel`)
+# Brulion "Code" — git (`brulion-gitcli`, `brulion-codeai`, `brulion-app-code`)
 
 The "Code" mode works on projects that are git repositories: an agent's thread runs in a
 project's folder or in a worktree of its own. This part is the git underneath — the working
@@ -7,12 +7,16 @@ commit), single files and hunks staged, unstaged or thrown away, commits of chos
 pull, branches, worktrees, stashes, merges and rebases stopped on conflicts, pull requests through
 the GitHub CLI (from forks, into any base; the branch's own as a badge), publishing and `git init`,
 and **checkpoints**: a snapshot of the working tree before each agent turn, so the user can see what
-the turn changed and put the files back. It has two layers:
+the turn changed and put the files back.
 
 | Layer | Where | What |
 |---|---|---|
-| core module `gitcli` | `src/core/gitcli/` (QtCore only, namespace `brulion::gitcli`) | parsers of git's machine-readable output (`gitcli.h`) and `Client` (`client.h`), which runs `git` and `gh` asynchronously with QProcess; checkpoints in `checkpoints.cpp` |
-| app area `gitpanel` | `src/app/gitpanel/` (library `brulion_gitpanel`), `src/app/qml/gitpanel/` | `CodeGit` (QML type): one folder's git, kept up to date, as properties and signals; `gitdiffrows.h`: the panel's diff rows, file tree and review comments; the changes panel and its dialogs |
+| Pure-Rust core & app crates | `rust/crates/brulion-gitcli/`, `rust/crates/brulion-codeai/`, `rust/crates/brulion-app-code/` (`#![forbid(unsafe_code)]`) | Machine-readable git output parsers (`status`, `numstat`, `diff`, `worktrees`, `branches`, `log`, `stashes`, `remotes`), checkpoints, AI commit/PR message drafting, and diff row syntax highlighting |
+| Desktop Tauri host & React UI | `src-tauri/src/{code_mode,code_tools}.rs`, `web/src/views/m10a/code/` | Tauri commands (`code_git_remote_op`, `code_git_stash`, `code_git_diff_base`, `code_git_stage_hunk`, `code_git_worktrees`, `code_git_clone`, `code_git_pr`) and React Changes/Diff/PR/Stash dialogs |
+
+*(Note: detailed git-parsing and UX semantics below preserve the original design specification;
+all runtime code now lives in the pure-Rust crates, Tauri commands, and React views above rather
+than legacy C++/Qt/QML/Atrament components, which were retired in Phase 10.)* folder's git, kept up to date, as properties and signals; `gitdiffrows.h`: the panel's diff rows, file tree and review comments; the changes panel and its dialogs |
 
 Tests: `tests/core/gitcli` (`tst_gitcli`: parsers, no git needed; `tst_gitcli_repo`: `Client` with
 real git in temporary repositories), `tests/core/codeai` (`tst_codeai`: the AI's questions and its

@@ -22,7 +22,7 @@ Naciśnij **Sprawdź**: model odpowie „OK” albo zobaczysz, co jest nie tak.
 Klucz zostaje **tylko na tym urządzeniu** (nie w notatniku, nie w synchronizacji, nie w dziennikach zdarzeń). Notatki trafiają do dostawcy tylko wtedy, gdy o to poprosisz, albo gdy zrobi to rozszerzenie zatwierdzone przez Ciebie z uprawnieniem `ai`.
 
 ## Model na tym urządzeniu
-Gdy wybierzesz **Na tym urządzeniu**, model działa w Brulionie — także na telefonie — i nic, o co pytasz, nie opuszcza urządzenia. Wybierz jeden z trzech modeli — własny model Bruliona, zrobiony dla asystenta (domyślny), i dwa firmy Liquid AI: LFM3 1.7B, z którego powstał, oraz LFM3-VL 2B — i naciśnij **Pobierz** (najlepiej przez Wi-Fi; na telefonie pobiera się dalej za inną aplikacją i przy wygaszonym ekranie — powiadomienie pokazuje, ile już jest, i ma **Zatrzymaj**; przerwane pobieranie zacznie się od miejsca, w którym stanęło):
+Gdy wybierzesz **Na tym urządzeniu** w wydaniach desktopowych z lokalnym silnikiem GGUF (Android i wersja przeglądarkowa korzystają zamiast tego z Claude, serwerów zgodnych z OpenAI takich jak Ollama/LM Studio albo agenta na innym komputerze), model działa lokalnie i nic, o co pytasz, nie opuszcza urządzenia. Wybierz jeden z trzech modeli — własny model Bruliona, zrobiony dla asystenta (domyślny), i dwa firmy Liquid AI: LFM3 1.7B, z którego powstał, oraz LFM3-VL 2B — i naciśnij **Pobierz**:
 
 | Model | Rozmiar | W czym dobry |
 |---|---|---|
@@ -44,7 +44,7 @@ Modele należą do Liquid AI, mają własną licencję (LFM Open License v1.0) i
 
 Brulion pisze do niego w jego własnym formacie czatu (ChatML, Llama 3, Gemma, Phi, Mistral, DeepSeek), pozwala myśleć modelowi, który myśli (albo odpowiedzieć od razu), i trzyma jego wywołania narzędzi przy narzędziach asystenta. Własnego modelu nikt nie trenował do pracy z asystentem, więc to loteria: w naszych testach Qwen3 4B zrobił dwie trzecie zadań asystenta, które zrobił LFM3 1.7B, a Gemma 3 4B i Llama 3.2 3B — jedną trzecią; pracę asystenta najlepiej wykonują trzy modele na urządzeniu. Niczego w pliku się nie sprawdza — używaj plików od twórców, którym ufasz.
 
-**Krótsze wyniki dla innych modeli.** Model na urządzeniu inny niż Brulion Assistant (który wytrenowano na narzędziach asystenta) dostaje od asystenta krótsze wyniki narzędzi — długą stronę w częściach — żeby w nich nie utonął. **Ustawienia → AI → Kod asystenta → Ustawienia → Mniej narzędzi dla małych modeli** daje do tego małemu modelowi 8 narzędzi zamiast 12 i krótsze instrukcje: mniej czyta przy pierwszym pytaniu, ale w naszych testach LFM3 1.7B robił tak mniej zadań, więc to jest wyłączone.
+**Krótsze wyniki dla innych modeli.** Model na urządzeniu inny niż Brulion Assistant (który wytrenowano na narzędziach asystenta) dostaje od asystenta krótsze wyniki narzędzi — długą stronę w częściach — żeby w nich nie utonął. **Ustawienia → Rozszerzenia → Asystent AI → Ustawienia → Mniej narzędzi dla małych modeli** daje do tego małemu modelowi 8 narzędzi zamiast 12 i krótsze instrukcje: mniej czyta przy pierwszym pytaniu, ale w naszych testach LFM3 1.7B robił tak mniej zadań, więc to jest wyłączone.
 
 ## Asystent AI
 Włącz go w **Ustawieniach → AI → Asystent AI**. Rozmawiasz z nim w **czacie z AI**, jak w komunikatorze: Twoje wiadomości po prawej, odpowiedzi AI po lewej, i możesz pytać dalej — „A w przyszłym tygodniu?”, „Przesuń czynsz na piątek”. Górny pasek ma przycisk **✨** — także na telefonie — z pozycjami:
@@ -57,13 +57,13 @@ Włącz go w **Ustawieniach → AI → Asystent AI**. Rozmawiasz z nim w **czaci
 
 AI **samo przeszukuje i czyta cały notatnik** — strony, dziennik, zadania z terminami, tagi, przypomnienia — więc możesz zapytać „Co mam do zrobienia w tym tygodniu?”, „Co pisałem o wyjeździe?” albo poprosić „Dopisz mleko do listy zakupów”. **Odpowiedź widać na żywo**, słowo po słowie, a nad nią to, co model myśli, zwinięte do jednej szarej linijki — stuknij, żeby przeczytać całość (model na urządzeniu myśli po angielsku, Brulion Assistant 1.7B odpowiada bez namysłu, a nowsze modele Claude przysyłają streszczenie swojego namysłu). Gdy szuka albo czyta, mówi o tym: „Szukam w notatkach: „wyjazd”…”, „Czytam „Zakupy”…”. **Zatrzymaj** przerywa od razu — model też przestaje pisać, więc kolejne pytanie nie czeka. **Ogląda też obrazki** w notatkach, gdy model widzi (Claude, LFM3-VL na urządzeniu): „Ile zapłaciłem za mleko? Paragon jest w Zakupach.” Brulion Assistant 1.7B i LFM3 1.7B czytają tylko tekst: gdy pobierzesz też LFM3-VL 2B, Brulion wczyta go do obrazka na ich miejsce (kilka sekund dłużej), a potem wraca do wybranego modelu — w pamięci jest zawsze jeden model, więc nie zajmuje jej więcej. To samo jest w palecie (Ctrl+K) jako **AI: nowa rozmowa** i **Czat z AI**.
 
-**Także rozszerzenia.** Poproś o nowe polecenie, widok albo reakcję — „polecenie, które policzy słowa dzisiejszej notatki” — a AI przeczyta, jak się pisze rozszerzenia, wypróbuje kod na Twoich notatkach, niczego nie zmieniając, i zapisze stronę w **Rozszerzenia/**. Potem czeka na Ciebie jak kod z innego urządzenia: przeczytaj stronę i naciśnij **Przeczytaj i uruchom**, gdy zgadzasz się z tym, co robi (zob. [[Rozszerzenia]]).
+**Także rozszerzenia.** Z agentem programistycznym (ACP lub `brulion-cli`) możesz poprosić o nowe polecenie, widok albo zestaw narzędzi — agent wygeneruje, przetestuje, zaudytuje i spakuje wtyczkę WebAssembly do folderu **Wtyczki/** przez `brulion-cli plugin new|test|check|apply`. Potem czeka na Ciebie jak każda wtyczka z innego urządzenia: sprawdź uprawnienia i skrót SHA-256 i naciśnij **Przeczytaj i uruchom**, gdy się zgadzasz (zob. [[Rozszerzenia]]).
 
 **Także sama aplikacja.** Z modelem w sieci (Claude, Twój serwer — nie z modelem na urządzeniu, który zostaje przy narzędziach, na których go wytrenowano) asystent na prośbę zmienia też **samego Bruliona**: „włącz ciemny motyw”, „powiększ czcionkę”, „motyw sepia z morskim akcentem”, „przycisk do kalendarza w górnym pasku”, „otwórz graf”. Sprawdza, jakiego ustawienia albo polecenia potrzebuje, i najpierw pyta, jak przy notatce: **Zgoda** od razu zmienia ustawienie; motyw staje się **stroną motywu** w **Motywy/**, wybraną dla notatnika (Ustawienia → Wygląd → Motywy ją pokazują, a inne urządzenia dostają ją razem z notatnikiem); przycisk staje się małym rozszerzeniem w **Rozszerzenia/**, które pokaże go, gdy naciśniesz **Przeczytaj i uruchom** na jego stronie. Odpowiedź wymienia potem, co zmieniło w aplikacji: `⚙️ W aplikacji: …`.
 
 **Zmiany tylko za Twoją zgodą.** Zanim AI dopisze coś do strony albo dnia, zapisze stronę czy odhaczy zadanie, rozmowa pokazuje, co chce zapisać: **Zgoda**, **Zgoda na wszystkie zmiany tego pytania** albo **Nie**. Tego, na co się nie zgodzisz, AI nie zapisze — i dowie się o tym. Odpowiedź wymienia potem strony, które zmieniło: `✏️ Zmienione: [[…]]`.
 
-**Każda rozmowa to strona** w folderze **AI/**, nazwana od Twojego pierwszego pytania — `AI/2026-11-15 Co mam do zrobienia w tym tygodniu` — a dziennik z tego dnia dostaje wiersz z linkiem do niej. Przeczytasz ją więc później na telefonie, wyszukasz, podlinkujesz albo poprawisz; czat ciągnie się dalej od tego, co jest na stronie. Jej zadania nie trafiają do Twoich list zadań, a przypomnienie w odpowiedzi nigdy nie zadzwoni (strona ma `zadania: ignoruj`). **Otwórz rozmowę jako stronę** (w czacie) pokazuje ją w edytorze.
+**Każda rozmowa jest zapisywana w `.brulion/chats/`** wewnątrz folderu notatnika (starsze rozmowy z `AI/` nadal są odczytywane), więc rozmowy synchronizują się między urządzeniami bez zaśmiecania list zadań i bez wyzwalania przypadkowych przypomnień. Każdą rozmowę można nadal przeglądać lub eksportować jako Markdown.
 
 **Wykresy, diagramy i wzory** w odpowiedzi są narysowane tak jak w notatkach: blok `chart` pod tabelą z odpowiedzi ([[Tabele i wykresy]]), diagram `mermaid` ([[Diagramy]]), wzór `$$…$$` ([[Wzory matematyczne]]). Dotknij go, by zobaczyć go w dużym oknie; **Kopiuj źródło** — tam albo w menu wiadomości — kopiuje blok, który wkleisz do notatki. Twój własny agent AI (niżej) wie, że może tak odpowiadać: poproś go o „diagram tego procesu” albo „wykres tych liczb”.
 
@@ -109,20 +109,7 @@ Znajdziesz je w menu zaznaczonego tekstu (prawy przycisk), w menu bloku, w palec
 Styl (**Krócej**, **Przetłumacz** z **Językiem docelowym** …) i Twoje własne słowa działają razem: do modelu trafia jedno i drugie, Twoje słowa jako dodatek do stylu. **Kontynuuj** i **Streść** w oknie też biorą Twoje słowa. Jeśli zamkniesz okno z wpisaną instrukcją albo niewykorzystaną odpowiedzią, Brulion najpierw zapyta; **Esc** w pytaniu wraca do pracy. W wersji przeglądarkowej strona pyta Twojego dostawcę AI bezpośrednio (Ustawienia → AI); gdy to niemożliwe, dostajesz błąd, nigdy zmyśloną odpowiedź. Jeśli model urwie odpowiedź na limicie długości, notatka mówi, że może być niepełna.
 
 ## Własny rozmówca
-W czacie z AI zamiast Asystenta AI może odpowiadać rozszerzenie: polecenie z `chat = true` dostaje rozmowę (`ctx.messages`) i zwraca swoją odpowiedź. Gdy takie jest, czat pozwala wybrać, **kto odpowiada** w rozmowie (nad jej wiadomościami albo „Odpowiada: …” przed pierwszą); strona rozmowy to zapamiętuje.
-
-```luau
-brulion.command("pirat", function(ctx)
-    if type(ctx.messages) ~= "table" or #ctx.messages == 0 then
-        return "Porozmawiaj ze mną w czacie z AI."
-    end
-    return brulion.ai({
-        system = "Jesteś wesołym piratem. Odpowiadaj najwyżej dwoma zdaniami.",
-        messages = ctx.messages,
-        maxTokens = 400,
-    })
-end, { label = "Pirat", chat = true })
-```
+Wtyczka WebAssembly może zadeklarować w manifeście polecenie z `"chat": true`, aby odpowiadać w czacie z AI (`params.messages` przekazuje historię rozmowy). Szczegóły i aktualną dostępność w aplikacji desktopowej znajdziesz w [[API rozszerzeń]].
 
 ## Własny agent AI (ACP)
 Na komputerze w czacie z AI może też odpowiadać agent AI, którego uruchamiasz sam — **Antigravity** (`agy acp`), **Claude Code**, **Codex**, **Gemini CLI**, **OpenCode** albo dowolny program mówiący protokołem **Agent Client Protocol** (ACP), tym samym, przez który łączą się z nimi edytory takie jak Zed. Agent loguje się sam, więc **działa Twoja subskrypcja**: Antigravity korzysta z konta Google, Claude Code z logowania do Claude Pro/Max, Codex — do ChatGPT.
@@ -191,66 +178,23 @@ Najwyżej raz na minutę i nigdy, gdy jej jedna rozmowa jeszcze odpowiada. Adres
 Zed i środowiska JetBrains rozmawiają z agentami tak samo — a asystent AI Brulionu może być jednym z nich, z Twoimi notatkami i modelem wybranym wyżej: `brulion-cli acp agent` ([[Wiersz poleceń i agenci AI#Asystent Brulionu w edytorze]]).
 
 ## We własnych rozszerzeniach
-Strona rozszerzenia z `ai` wśród uprawnień może pytać model:
+Wtyczka WebAssembly (Blood `v0.0.30` lub Rust, ABI v2), która deklaruje `permissions: [write, ai]` we frontmatterze notatki w `Wtyczki/` oraz `declaredCaps: ["write", "ai"]` w manifeście, może wywoływać `brulion.ai` (Rust SDK: `brulion::ai(...)`; operacja hosta Blood: `"ai"`):
 
-````markdown
----
-tags: [rozszerzenie]
-uprawnienia: [zapis, ai]
----
-```luau
-brulion.command("haiku", function(ctx)
-    local wiersz = brulion.ai({ prompt = "Napisz haiku o dniu " .. brulion.today(), effort = "low" })
-    brulion.appendToJournal(brulion.today(), "- " .. wiersz:gsub("\n", " / "))
-    return wiersz
-end, { label = "Haiku na dziś" })
+```rust
+let today = brulion::today()?;
+let reply = brulion::ai(json!({
+    "prompt": format!("Napisz haiku o dniu {today}"),
+    "effort": "low",
+}))?;
+let poem = reply["text"].as_str().unwrap_or_default().replace('\n', " / ");
+brulion::append_to_journal(&today, &format!("- {poem}"))?;
 ```
-````
 
-`brulion.ai("pytanie")` zwraca tekst; tabela dodaje `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (to, co model myślał, w polu `thoughts` odpowiedzi), `images` (obrazki z notatnika, nazwane tak, jak osadzają je notatki: `images = { "paragon.jpg" }`) albo `messages` dla rozmowy. Gdy model pisze, Brulion działa dalej. W **konsoli Luau** spróbuj `brulion.ai("Ile to 2 + 2?")`. Gdy modelu nie da się zapytać — brak klucza, brak połączenia — polecenie zatrzymuje się z podaniem powodu; `pcall(brulion.ai, "…")` to łapie.
+`brulion.ai` przyjmuje `prompt`, `system`, `model`, `maxTokens`, `effort`, `thoughts: true`, `messages` oraz `tools`. Gdy model odpowiada, Brulion pozostaje responsywny, wstrzymując i wznawiając wywołanie WASM w tle. Gdy dostawca nie jest skonfigurowany albo zapytanie się nie powiedzie, wywołanie hosta zwraca jawny błąd.
 
 ## Narzędzia: model, który sam sprawdza
-Dzięki `tools` model może wywoływać funkcje Twojego kodu — przeszukać notatki, przeczytać stronę — zanim odpowie; tak działa Asystent AI. Narzędzie ma nazwę, opis mówiący, kiedy je wywołać, i kształt danych wejściowych. Odpowiedź, która wywołuje narzędzia, ma `toolCalls`: Twój kod je wykonuje i pyta ponownie, z turą modelu (`raw`, bez zmian) i wszystkimi wynikami w jednej wiadomości, aż przyjdzie odpowiedź bez wywołań.
+Wtyczki mogą rozszerzać agentów AI na dwa sposoby:
+1. **Zestawy narzędzi wtyczek (ABI v2 Stage 4 — zalecane):** Zadeklaruj `toolsets` w `PluginManifest` i obsłuż `kind == "tool"` w `brulion_call`, aby wbudowany asystent i agenci ACP mogli bezpośrednio wywoływać Twoje narzędzia (zgodnie z 4-warstwowym profilem i zakresami `wasm toolset`).
+2. **Bezpośrednia pętla narzędzi przez `brulion.ai`:** Przekaż tablicę `tools` (`name`, `description`, schemat JSON `input`) do `brulion.ai({ messages, tools })`. Gdy odpowiedź zawiera `toolCalls`, wykonaj narzędzia we wtyczce, dopisz turę asystenta (`raw`) i wyniki (`results`) i wywołaj `brulion.ai` ponownie, aż przyjdzie końcowa odpowiedź tekstowa.
 
-```luau
-local narzedzia = {
-    {
-        name = "szukaj_w_notatkach",
-        description = "Wyszukiwanie pełnotekstowe w notatkach użytkownika. "
-            .. "Wywołaj je, zanim odpowiesz na pytanie o notatki.",
-        input = {
-            type = "object",
-            properties = { query = { type = "string", description = "Słowa do wyszukania" } },
-            required = { "query" },
-        },
-    },
-}
-
-brulion.command("zapytaj-notatki", function(ctx)
-    local pytanie = brulion.ask("Zapytaj swoje notatki")
-    if pytanie == "" then
-        return nil
-    end
-    local wiadomosci = { { role = "user", content = pytanie } }
-    for tura = 1, 6 do
-        local tekst, odpowiedz = brulion.ai({ messages = wiadomosci, tools = narzedzia })
-        if not odpowiedz.toolCalls then
-            return tekst
-        end
-        table.insert(wiadomosci, { role = "assistant", raw = odpowiedz.raw })
-        local wyniki = {}
-        for _, wywolanie in odpowiedz.toolCalls do
-            local znalezione = {}
-            for _, trafienie in brulion.search(tostring(wywolanie.input.query), 10) do
-                table.insert(znalezione, `[[{trafienie.page}]]: {trafienie.excerpt}`)
-            end
-            local tresc = #znalezione > 0 and table.concat(znalezione, "\n") or "Nic nie znaleziono."
-            table.insert(wyniki, { id = wywolanie.id, content = tresc })
-        end
-        table.insert(wiadomosci, { role = "user", results = wyniki })
-    end
-    return "Brak odpowiedzi po sześciu turach."
-end, { label = "Zapytaj moje notatki (AI)" })
-```
-
-Strona potrzebuje `uprawnienia: [ai]`; na własnym serwerze wybierz model, który obsługuje narzędzia. [[Przepisy na rozszerzenia]] mają podsumowanie tygodnia pisane przez model, a [[API rozszerzeń]] wymienia resztę tego, co Twój kod może wywołać.
+Notatka wtyczki potrzebuje `permissions: [ai]`; na własnym serwerze wybierz model obsługujący narzędzia. [[Przepisy na rozszerzenia]] zawierają gotowe przepisy Blood i Rust (ABI v2), a [[API rozszerzeń]] wymienia wszystkie operacje hosta.

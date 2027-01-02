@@ -12,15 +12,16 @@ Following the `v0.39.0`–`v0.39.1` cutover and Phase 10 removal of all C++/Qt/C
 
 ### Release Pipeline Workflows
 
-Five GitHub Actions workflows form the release pipeline:
+Six GitHub Actions workflows form the release pipeline:
 
 | Workflow | Role | Triggers | Artifacts Produced |
 |---|---|---|---|
 | `.github/workflows/tauri-desktop.yml` | Builds desktop installers and portable archives across 4 targets (`linux-x86_64` on `ubuntu-22.04`, `linux-aarch64` on `ubuntu-24.04-arm`, `windows-x86_64` on `windows-2022`, `macos-aarch64` on `macos-15`); the Windows portable `.zip` carries the bundled Hunspell dictionaries (`dictionaries/` beside `brulion.exe`), and every package is checked for them with `scripts/check-desktop-dictionaries.py` before upload | `workflow_call`, `workflow_dispatch`, PRs touching `src-tauri/tauri.conf.json`, the bundled dictionaries (`src-tauri/resources/dictionaries/**`), `scripts/check-desktop-dictionaries.py`, `tests/scripts/tst_check_desktop_dictionaries.py` (which its `plan` job runs on PRs), or the workflow | `brulion-tauri-linux-x86_64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-linux-aarch64` (`.deb`, `.AppImage`, `.rpm`), `brulion-tauri-windows-x86_64` (NSIS `.exe`, MSI `.msi`, `brulion-<ver>-windows-x86_64-tauri.zip`), `brulion-tauri-macos-aarch64` (`.dmg`) |
 | `.github/workflows/tauri-android.yml` | Builds signed per-ABI Android APKs (`arm64-v8a` + `armeabi-v7a`, or `arm64-v8a` on PRs) with compressed `.so` + optional universal 4-ABI `.aab` via `scripts/tauri-android-build.sh` in parallel (`prepare` → per-ABI `rust` matrix with dependency-keyed pruned Cargo caches → Gradle `apk` packaging, `brulion-android` Kotlin unit tests, and Android lint); also builds the `x86_64` E2E APK when `e2e: true` | `workflow_call`, `workflow_dispatch`, PRs touching Android packaging/plugin files | `brulion-tauri-android` (`brulion-<ver>-arm64-v8a.apk`, `brulion-<ver>-armeabi-v7a.apk`, optional `brulion-<ver>-tauri.aab`) or `brulion-tauri-android-e2e`; outputs `version`, `signing` (`release` or `throwaway`), `artifact` |
+| `.github/workflows/native-release.yml` | Builds side-by-side platform-native UI packages over the Blood `v0.0.30` engine + audited Rust FFI across Linux GTK4, macOS SwiftUI, Windows WinUI 3, and Android Jetpack Compose (`docs/NATIVE-UI.md`) | `workflow_call` from `tauri-release.yml`, `workflow_dispatch`, PRs touching native packagers or workflow | `brulion-native-linux-x86_64` (`.deb`, `.tar.gz`), `brulion-native-macos-aarch64` (`.dmg`, `.tar.gz`), `brulion-native-windows-x86_64` (`.zip`), `brulion-native-android-arm64-v8a` (`.apk`) |
 | `.github/workflows/wasm-pages.yml` | Builds the relocatable (`BRULION_BASE=./`) Rust+WASM browser edition (`src-wasm/` + `wasm-bindgen` + `web/` Vite) via `scripts/wasm-web-pack.sh` so the same bundle works at `/`, any subpath, and GitHub Pages `app/`; verifies it with a Node 22 ESM smoke test. Its `deploy` input is only for a site without the F-Droid repository (see [GitHub Pages](#github-pages-download-page-f-droid-repository-browser-edition)) | `workflow_call`, `workflow_dispatch`, PRs touching WASM/bundler files | `brulion-wasm-web` (`brulion-web-wasm-<ver>.zip` and unpacked `site/`) |
 | `.github/workflows/fdroid.yml` | The only workflow that deploys GitHub Pages: `scripts/fdroid-repo.sh` builds the download page, Brulion's own F-Droid repository (`repo/`, the last three releases' `arm64-v8a` and `armeabi-v7a` APKs with per-ABI `versionCode`s — `arm64-v8a` only for releases ≤ `0.48.0`), the browser edition (`app/`, the newest release's `brulion-web-wasm-<ver>.zip` unpacked) and `privacy.html` from the **published** releases, and deploys them together | `workflow_call` from `tauri-release.yml` after publishing, `workflow_dispatch`, pushes to `main` touching the site's sources; PRs touching them run `tests/scripts/tst_fdroid_repo.sh` only | the `github-pages` deployment |
-| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching `.github/release-notes.md`, release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows (`tauri-release.yml`, `fdroid.yml`, `wasm-pages.yml`, and `rust.yml` / `tauri-desktop.yml`, whose dictionary guards `tst_pages_workflows.py` checks), or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
+| `.github/workflows/tauri-release.yml` | Unified release orchestrator: hands `v*` tag pushes over to `main` for warm caches (`handoff`), runs `preflight` (version sync, `builtin/SOURCE_SHA256`, `release.sh` syntax, workflow YAML, `tst_pages_workflows.py`, plus `tst_sync_versions.py`, `tst_release.sh`, and `release.sh --dry-run` on PRs), builds desktop + Android + native shells + WASM + standalone `brulion-cli-rs` (4 targets) + source tarball & Web Clipper, aggregates all release assets with `SHA256SUMS.txt`, publishes the GitHub Release, and then calls `fdroid.yml` to rebuild GitHub Pages | `push` of `v*` tags (`handoff` → `workflow_dispatch`), `workflow_dispatch`, PRs touching `.github/release-notes.md`, release scripts, `builtin/SOURCE_SHA256`, release/Pages tests, workflows (`tauri-release.yml`, `native-release.yml`, `fdroid.yml`, `wasm-pages.yml`, and `rust.yml` / `tauri-desktop.yml`, whose dictionary guards `tst_pages_workflows.py` checks), or `docs/RELEASE_TAURI.md` (`preflight` only) | `brulion-cli-<target>` (`brulion-cli-<ver>-<target>.tar.gz`/`.zip`), `brulion-tauri-source` (`brulion-<ver>-source.tar.gz`, `brulion-clipper-<ver>-chrome.zip`, `brulion-clipper-<ver>-firefox.xpi`), `brulion-tauri-release-bundle` (all release files + `SHA256SUMS.txt`, excluding unpacked WASM `site/`) |
 
 ### Continuous Integration Workflows
 
@@ -39,6 +40,9 @@ All other workflows under `.github/workflows/` verify code, packages, metadata, 
 | `.github/workflows/android-e2e.yml` | Real Tauri Android app on an API 34 `x86_64` emulator (`tests/android/` over adb + CDP; nightly, `workflow_dispatch`, PRs labelled `e2e-android`; [docs/TAURI.md](TAURI.md#android-end-to-end-tests)) |
 | `.github/workflows/fastlane-metadata.yml` | `scripts/check-fastlane-metadata.sh`, `tests/scripts/tst_check_fastlane_metadata.sh` against `fastlane/metadata/android/`, and `tests/scripts/tst_android_new_keystore.sh` (`scripts/android-new-keystore.sh` + store doc links/paths) |
 | `.github/workflows/nix-rust.yml` | Nix `pre-commit` (`nixfmt`, `statix`, `deadnix`, `gitleaks`), `nix flake check --no-build` (evaluating `.#brulion`, `.#brulion-gtk4` / `.#brulion-native`, `.#blood-toolchain`, `.#brulion-cli`), `.#blood-toolchain`, `.#brulion-cli`, `.#brulion`, and `.#checks.x86_64-linux.nixos-module` (including `programs.brulion.package = pkgs.brulion-gtk4`); the KVM NixOS VM tests `.#checks.x86_64-linux.{web-vm,acp-vm}` (also nightly) |
+| `.github/workflows/blood.yml` | Blood `v0.0.30` workspace checks/lint/tests, C11 ABI (`libbrulion_blood`), Blood WASM plugins, hybrid Rust FFI bridge, and all four native UI shell test suites |
+| `.github/workflows/publish-e2e.yml` | Password-protected published pages (`tests/web/publish.e2e.mjs`) in headless Chromium and Firefox against a freshly built `brulion-cli` |
+| `.github/workflows/script-tests.yml` | Fast zero-build checks (`tst_ci_coverage.py`, `tst_agent_skills.py`, `tst_docs_integrity.py`, `tst_extensions_manifest.py`, `tst_design_tokens.py`, `tst_ipc_parity.py`, `tst_mobile_qa_manifest.py`, `tst_obsidian_checklist.py`, `tst_recursion_audit.py`, `tst_blood_host_parity.py`, Android unit tests, and app-control scene tests) |
 | `.github/workflows/integration-sync.yml` | Real Radicale (CalDAV) and two-instance Syncthing conflict integration tests (`scripts/caldav-radicale-test.sh`, `scripts/syncthing-conflict-test.sh`) |
 
 `ubuntu-24.04-arm` runners (used for Linux `aarch64` desktop packages and `brulion-cli`) are free for
@@ -63,7 +67,7 @@ public repositories.
   `docs/RELEASE_TAURI.md`. Every non-push `preflight`
   run checks `python3 scripts/sync-versions.py --check`, `sha256sum -c --quiet
   rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` (so stale built-in WASM plugins fail
-  before any release job builds), `bash -n scripts/release.sh`, YAML syntax of the five release
+  before any release job builds), `bash -n scripts/release.sh`, YAML syntax of the six release
   workflows, and `python3 tests/scripts/tst_pages_workflows.py`; pull requests additionally run
   `python3 tests/scripts/tst_sync_versions.py`, `bash tests/scripts/tst_release.sh`, and
   `scripts/release.sh <version> --dry-run`.
@@ -205,7 +209,7 @@ What a real run of `scripts/release.sh` does (on `main` with a clean working tre
    `major >= 210` / `minor >= 1000` / `patch >= 1000` (Android `versionCode` limit). Warns if
    `.github/release-notes.md` or the documentation changelogs have not been updated.
 2. **Version sync, built-in WASM plugins & Fastlane changelogs:**
-   - Runs `python3 scripts/sync-versions.py --set X.Y.Z` across all 12 managed files (6 manifests,
+   - Runs `python3 scripts/sync-versions.py --set X.Y.Z` across all 14 managed files (8 manifests,
      5 lockfiles, and the F-Droid recipe; table below).
    - Rebuilds the built-in WebAssembly plugins via `scripts/build-wasm-plugins.sh` (needs Cargo with
      `wasm32-unknown-unknown`, e.g. `nix develop`) and stages the updated `.wasm` artifacts and
@@ -229,7 +233,7 @@ What a real run of `scripts/release.sh` does (on `main` with a clean working tre
 ### Cross-Manifest Version Synchronization (`scripts/sync-versions.py`)
 
 `scripts/sync-versions.py` (stdlib-only Python 3) keeps a single canonical SemVer (`X.Y.Z`)
-synchronized across all **6 manifests, 5 lockfiles, and 1 F-Droid recipe** (12 files total), with
+synchronized across all **8 manifests, 5 lockfiles, and 1 F-Droid recipe** (14 files total), with
 `rust/Cargo.toml` (`[workspace.package].version`) as the canonical source of truth:
 
 | # | Manifest / Recipe | Paired Lockfile | Tracked Field(s) |
@@ -240,7 +244,9 @@ synchronized across all **6 manifests, 5 lockfiles, and 1 F-Droid recipe** (12 f
 | 4 | `src-wasm/Cargo.toml` | `src-wasm/Cargo.lock` | `[package].version` + local `brulion-wasm` / `brulion-*` packages |
 | 5 | `plugins/Cargo.toml` | `plugins/Cargo.lock` | `[workspace.package].version` + workspace members inheriting `version.workspace = true` |
 | 6 | `web/package.json` | `web/package-lock.json` | top-level `"version"` and `packages[""].version` |
-| 7 | `packaging/fdroid/io.github.januszbit.brulion.yml` | — | latest `Builds` entry (`versionName`, `versionCode`, `commit`), `CurrentVersion` / `CurrentVersionCode`, plus prebuild Rust toolchain (matching `src-tauri/rust-toolchain.toml`) and Android SDK platform/build-tools (matching `src-tauri/plugins/brulion-android/android/build.gradle.kts`) |
+| 7 | `blood/packages/brulion_cabi/package.blood` | — | `version:` field of `brulion_cabi` |
+| 8 | `blood/packages/brulion_cabi/tokens.blood` | — | `BRULION_CABI_VERSION` constant |
+| 9 | `packaging/fdroid/io.github.januszbit.brulion.yml` | — | latest `Builds` entry (`versionName`, `versionCode`, `commit`), `CurrentVersion` / `CurrentVersionCode`, plus prebuild Rust toolchain (matching `src-tauri/rust-toolchain.toml`) and Android SDK platform/build-tools (matching `src-tauri/plugins/brulion-android/android/build.gradle.kts`) |
 
 Nix packages read their versions automatically from `src-tauri/tauri.conf.json`
 (`nix/packages/tauri.nix`) and `rust/Cargo.toml` (`nix/packages/cli-rs.nix` and
@@ -251,10 +257,10 @@ in `web/package-lock.json` to `"0.0.0"`, so routine version bumps require no man
 Common commands:
 
 ```sh
-python3 scripts/sync-versions.py --check         # verify all 12 files match (exit 0 = synced)
-python3 scripts/sync-versions.py --set 0.48.1    # update all 12 files cleanly in place
+python3 scripts/sync-versions.py --check         # verify all 14 files match (exit 0 = synced)
+python3 scripts/sync-versions.py --set 0.48.1    # update all 14 files cleanly in place
 python3 scripts/sync-versions.py --from-cargo    # align all other files to rust/Cargo.toml
-python3 scripts/sync-versions.py --list-files    # print all 12 managed relative paths
+python3 scripts/sync-versions.py --list-files    # print all 14 managed relative paths
 ```
 
 Note: because `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256` hashes `plugins/Cargo.toml`

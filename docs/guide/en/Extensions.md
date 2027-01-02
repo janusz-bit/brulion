@@ -1,158 +1,112 @@
 ---
 tags: [documentation]
-aliases: [Extension, Luau, Luau console, Scripting]
+aliases: [Extension, Plugin, Plugins, WASM, WebAssembly, Blood Scratch, Plugin console]
 brulion: document
 ---
 # Extensions
 
-Brulion can run code that lives in your notebook, as Emacs runs your init file and TiddlyWiki keeps its own code in tiddlers. An **extension** is a page tagged `extension` (or `rozszerzenie`): the code in its `luau` blocks adds commands to the palette, views of its own — on their own, inside a page or in the side panel —, macros that show a value in the text of any note, variables for templates and reactions to saves and changes. The code blocks are shown in Luau's colours. The language is Luau, a small, fast Lua with types; the code reads and writes only the open notebook, with time and memory limits, and never reaches files, the network or other apps.
+Brulion runs **WebAssembly (WASM) plugins** inside a sandboxed pure-Rust `wasmi` runtime across desktop, Android, `brulion-cli`, and the browser edition (Plugin Kernel ABI v2). A plugin adds commands to the palette, interactive views — on their own, embedded in a page, or in the side panel —, typed UI slot contributions and decorators, macros that compute live values inside notes, template variables, reactions to notebook events, and AI agent capability seams (toolsets, prompt sections, importers, exporters, webhook triggers, and bounded middleware).
 
-Brulion's own [[Habits]], [[Gym]], [[Flashcards]], and [[AI|AI assistant]] ship as built-in WebAssembly plugins that use the same `brulion` API: **Settings → Extensions** switches each on or off (the assistant: **Settings → AI**), and you can override their code with a notebook extension page (below).
+Plugins are written in **Blood (`v0.0.30`)** (recommended) or **Rust** (`brulion-plugin-sdk`) and compiled to zero-WASI WebAssembly modules that can only reach the open notebook through the `brulion` host API — with strict fuel, memory, and IPC limits and zero access to the filesystem, network, or other programs. *(Legacy Luau scripting was retired in Plugin Kernel Stage 2.)*
 
-This page shows the way in. [[Extension API]] lists everything the code can call, and [[Extension recipes]] has ready pieces to copy.
+Brulion's own [[Habits]], [[Gym]], [[Flashcards]], and [[AI|AI assistant]] ship as compiled built-in WebAssembly plugins over the same `brulion` API: **Settings → Extensions** switches each on or off (the assistant: **Settings → AI**), and you can override any built-in with a custom plugin note in `Plugins/` (below).
 
-## Your first extension
-**Settings → Extensions → New extension** (or **New extension** in the palette, Ctrl+K) writes a page into the `Extensions` folder with an example and opens it:
+This page shows the way in. [[Extension API]] lists every host operation, UI piece, slot, seam, limit, and error message, and [[Extension recipes]] has ready-to-build Blood and Rust examples.
+
+## Your first plugin
+Use `brulion-cli` (or ask an AI coding agent with Brulion's `brulion-extensions` skill) to scaffold, test, audit, and package a standalone ABI v2 plugin:
+
+```sh
+# 1. Scaffold a Blood (or --lang rust) ABI v2 plugin
+brulion-cli plugin new hello-plugin --lang blood
+
+# 2. Run unit tests, zero-WASI audit, and dry-run wasmi smoke checks
+brulion-cli plugin test ./hello-plugin
+brulion-cli plugin check ./hello-plugin
+
+# 3. Pack into your notebook's Plugins/ folder (never auto-approves)
+brulion-cli --vault ~/Notes plugin apply ./hello-plugin --vault-note
+```
+
+This creates a Markdown plugin note in your notebook's special folder (`Plugins/`, `Wtyczki/`, or `Erweiterungen/`) containing YAML frontmatter (`tags: [plugin, wasm]`, `permissions`, `sha256`), your documentation prose, and an embedded base64 ```` ```wasm+gzip ```` block (or `--raw` for uncompressed ```` ```wasm ````, or `--link` for a sibling `wasm: file.wasm`):
 
 ````markdown
 ---
-tags: [extension]
-description: My first extension.
+tags: [plugin, wasm]
+description: Minimal hello plugin.
+permissions: []
+sha256: <hex-digest>
 ---
-```luau
-brulion.command("hello", function(ctx)
-    return "Hello! Today is " .. brulion.today()
-end, { label = "Hello" })
+# Hello Plugin
+
+```wasm+gzip
+<base64-encoded gzipped .wasm binary>
 ```
 ````
 
-Open the palette and run **Hello**: the text the function returns appears as a message at the bottom. Change the code and the page saves itself — Brulion loads it again **at once**. Everything around the code blocks (headings, notes, examples in other languages) is documentation for you.
+Open the note in Brulion (or open **Settings → Extensions**), review its declared permissions and SHA-256 digest, and click **Read and run** to approve it on this device. Then open the command palette (`Ctrl+K`) and run **Hello (hello-plugin)**. Everything around the ```` ```wasm+gzip ```` block is ordinary Markdown documentation preserved across `plugin apply --vault-note` updates.
 
 ## How it works
-The page's code runs once when it is loaded, from top to bottom, and says what the extension has: `brulion.command` a command, `brulion.view` a view, `brulion.on` a reaction. Afterwards Brulion calls those functions — a command when you choose it, a view when it is shown. Everything the code can do with the notebook is in one table, `brulion`: `brulion.today()`, `brulion.pages()`, `brulion.read("Home")`, `brulion.query("type:tasks status:open")` and the rest of [[Extension API]].
+Every plugin exports a tiny ABI v2 contract (`brulion_abi_version() -> 2`, `brulion_alloc`, `brulion_dealloc`, `brulion_manifest`, `brulion_call`, and optional `brulion_dispose`) and imports only two host functions (`brulion.host_call` and `brulion.host_read_result` — zero WASI imports).
 
-Variables live only until the page is saved again or Brulion is closed. What should stay belongs in your notes.
+1. When Brulion loads the plugin, it calls `brulion_manifest()` once to discover its declared `commands`, `views`, `contributions`, `decorators`, `replaceViews`, `inputRules`, `tagStyles`, `theme`, `hooks`, `middleware`, `macros`, `variables`, `settings`, `toolsets`, `seams`, and embedded `docs`.
+2. When you run a command, open a view, click a view control, or trigger a hook or seam, Brulion calls `brulion_call(req)` with `{ kind, name, action, params }`.
+3. Inside `brulion_call`, the plugin talks to the notebook through the `brulion.*` host API (`today`, `pages`, `read`, `query`, `appendToJournal`, `replaceBlock`, `ui.*`, `app.*`, and more in [[Extension API]]).
 
-## A command about the page on screen
-A command gets `ctx`: `ctx.page` is the name of the page on screen (an empty text when there is none). What the function returns is shown as a message.
+In-memory plugin state lives only until the plugin reloads or Brulion closes. Anything durable belongs in your notes.
 
-```luau
-brulion.command("count-words", function(ctx)
-    if ctx.page == "" then
-        return "Open a page first."
-    end
-    local words = 0
-    for _ in (brulion.read(ctx.page) or ""):gmatch("%S+") do
-        words += 1
-    end
-    return `{ctx.page}: {words} words`
-end, { label = "Count the words of this page" })
-```
-
-With `block = true` after the label, the command works on the block under the cursor: `ctx.block` has its text, its task status and the `ref` that lets the code change it, and the palette offers the command only while you are in a note.
-
-## Asking and changing
-`brulion.ask("…")` asks you for a line of text, `brulion.choose("…", { "A", "B" })` shows a list to pick from, `brulion.form` asks for several things at once — numbers with − and +, lines of text. To change notes, the page needs the permission `write`:
-
-````markdown
----
-tags: [extension]
-permissions: [write]
----
-```luau
-brulion.command("note", function(ctx)
-    local text = brulion.ask("What to note?")
-    if text == "" then
-        return nil
-    end
-    brulion.appendToJournal(brulion.today(), "- " .. os.date("%H:%M") .. " " .. text)
-    return "Noted in today's journal"
-end, { label = "Note with the time" })
-```
-````
-
-`brulion.appendToJournal` adds to a day's note and `brulion.appendToPage` to any page, `brulion.write` makes or replaces a page, `brulion.replaceBlock` changes one line, `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` and `brulion.setProperty` add a block, remove one, tick it off or give it a property — and all of them refuse when the line has changed since the code read it, so a sync that arrives in the middle is never overwritten.
-
-## When something goes wrong
-An error names the **line of the page**: the page's corner shows "Error on line 14: …" with a button to that line, and so do **Settings → Extensions** and the **Luau console**. While you are still typing, the version before the error keeps running — half-written code never takes a working extension away. `print(…)` writes to the Luau console: the quickest way to see what your code has in hand. On a computer and on Android, Brulion also reads the code's **types** every time you save: a function that is not there (`brulion.raed`), a name you never defined, a call with too many arguments show as a warning with its line in the page's corner ("runs · 1 type warning, line 14: …") — before that line ever runs. A warning never stops the code. `--!strict` as the code's first line checks your own type annotations too. The messages you may meet are explained in [[Extension API#Errors]].
-
-## Code from other devices
-Pages arrive from everywhere: a sync, an import, a shared folder. So a page's code runs on a device only after you **approve** it there: the page's corner says "new or changed elsewhere — read it, then run it" with **Read and run**, and so does **Settings → Extensions**. That button shows the code first: what changed since you approved it on this device — the lines added in green, the removed ones in red —, or all of it when it is new here, what it may do and what it asks for that it did not before. **Run this version** approves exactly what you read: if a sync changes the code while you read it, nothing is approved, and the window says so and shows the new version when you ask. The approval covers the whole page (including prose around the code), so editing the page directly in the note editor — as well as changes arriving from sync, import, or another program — asks for approval again before the new version runs; saving through the extension source editor records approval on this device.
-
-What an extension may do beyond reading is written on its page:
+## Permissions and device-local approval
+Notes arrive from everywhere: sync, imports, shared folders, and AI agents. A vault plugin note never runs on a device until you explicitly **approve** its exact SHA-256 digest and permissions on that device:
 
 ```markdown
 ---
-tags: [extension]
+tags: [plugin, wasm]
 permissions: [write]
+sha256: <hex-digest>
 ---
 ```
 
-`write` (`zapis`) lets it change notes, `ai` lets it ask an AI model (see [[AI]]), `app` (`aplikacja`) lets it change Brulion itself — its settings, colours, toolbar and menus (see [[Extension API]], "The app"). Approving a page approves its permissions; asking for more later needs a new approval.
+- **Read-only** (`permissions: []`): reads notes, queries, links, and attachments; cannot modify notes or settings.
+- **`write`** (`zapis`): lets the plugin create or modify notes, blocks, tasks, and properties (every block/line edit uses compare-and-swap `ref`s so concurrent sync edits are never silently overwritten).
+- **`ai`**: lets the plugin call `brulion.ai` using the provider configured in **Settings → AI** (see [[AI]]).
+- **`app`** (`aplikacja`): lets the plugin customize Brulion's theme tokens, settings, UI contributions, typed slot decorators, input rules, tag styles, and replaced views (see [[Extension API#The app]]).
 
-## The Luau console
-**Luau console** in the palette runs one line of Luau at a time with the notebook's API: `brulion.today()`, `#brulion.pages({})` (how many pages), `brulion.blocks({ tag = "project" })`. A value shows below; variables stay for the next line; ↑ and ↓ bring back what you typed. Whatever extensions `print()` shows up there too, with their errors. **Run Luau block** (the palette, the cursor in a `luau` block of any page) runs that block and shows the result as a message.
+When a plugin note is new or changed elsewhere, Brulion marks it **waiting for approval** with **Read and run** showing its SHA-256 digest, metadata, and any newly requested permissions. Approving records the digest locally on this device only (never synced in the notebook, and never written by `brulion-cli`). Any change to the binary or permissions requires fresh approval. Turning on **Restricted mode** in **Settings → Extensions** pauses all non-built-in plugins (and any overridden built-in) at once.
 
-That works in this documentation too: put the cursor in the code of "Count the words of this page" above and choose **Run Luau block** — the command is in the palette until the extensions are loaded again. The examples of [[Extension API]] and [[Extension recipes]] can be tried the same way.
+## Ephemeral testing and the Plugin console (Blood Scratch)
+During development on desktop, you can test plugins without touching your vault yet:
 
-## Views and reactions
-A view is a function that returns what to show, made of Brulion's own pieces (`brulion.ui.heading`, `text`, `link`, `button`, `check`, `stepper`, `menu`, `card`, `month`, `table`, `chart`); with a `label` it is in the palette:
+- **Live ephemeral load**: `brulion-cli app load my-plugin --project ./my-plugin` (or `--wasm file.wasm`) loads the plugin into memory for the current session only (cleared on quit). Read-only plugins activate immediately; privileged permissions (`write`, `ai`, `app`) stage for explicit UI approval. Every live change appears in the top bar's **Live** menu where you can undo it in one click. To keep a session plugin permanently, run `brulion-cli plugin export my-plugin`.
+- **Plugin console / Blood Scratch**: open **Plugin console** from the palette (or run `brulion-cli app eval 'brulion.today()'` on desktop with the Blood toolchain installed) to evaluate one-off Blood expressions against the open notebook. It is **read-only by default** (`--allow-write` opts into writes) and collects `brulion.log` output and plugin errors (`brulion-cli app console`).
 
-```luau
-brulion.view("projects", function(params)
-    local links = {}
-    for _, name in brulion.pages({ tag = "project" }) do
-        table.insert(links, brulion.ui.link(name))
-    end
-    return brulion.ui.column({ brulion.ui.heading("Projects"), brulion.ui.column(links) })
-end, nil, { label = "Projects" })
-```
+## Views, slots, decorators, and reactions
+- **Views**: a view returns a declarative UI tree (`column`, `card`, `heading`, `text`, `link`, `button`, `check`, `stepper`, `menu`, `month`, `table`, `chart`, `heatmap`, `input`, `select`, `slider`, `date`, `toggle`, `progress`, `header`, `tabs`, `timerBanner`, `pager`, `builtinSlot`). Buttons and controls fire named **actions**, and the view redraws automatically whenever notes change.
+- **Typed UI slots & decorators**: plugins can contribute items to 15 UI places (`toolbar`, `statusbar`, `sidebar`, `pageMenu`, `blockMenu`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `keyboardToolbar`, `share`, `page.header`, `page.footer`, `agents.composer.controls`, `agents.composer.below`) and register typed decorators (`single`, `list`, `keyed`, `chain`, `wrap`) — including `agents.toolCard`, `note.blockRenderer`, and `agents.mentionProvider`. Wrap decorators embed Brulion's original UI with `brulion.ui.builtinSlot` (up to 4 layers deep, with automatic fallback if a plugin traps); **Settings** and **Extensions** are protected and can never be replaced or wrapped.
+- **Reactions**: declare `hooks` (`save`, `change`, `task`, `journal`, `open`, `day`, `timer`, `route`) in the manifest so Brulion invokes your plugin when notes or tasks change. A hook that fails repeatedly is automatically suspended until reload.
 
-A reaction runs when something happens: `brulion.on("save", function(e) … end)` after this device saved a page (`e.page`), `brulion.on("change", function(e) … end)` after notes changed anywhere — also by another extension (`e.pages`) —, `"task"` when a task is ticked off, `"journal"` when a day's note is made, `"open"`, `"day"` and `"timer"` (all in [[Extension API#Reactions]]). One that keeps failing is switched off until the extension loads again.
+## In your notes: macros, views, and panels
+- **Macros**: `{{ext:silownia/rekord Squat}}` or `{{ext:nawyki/seria Reading}}` renders live values inline in any note (type `{{` to pick one). Unapproved plugins show a lock until approved.
+- **Embedded views**: a `view` code block whose first line names `<plugin-id>/<view-name>` (e.g. `nawyki/month`, `silownia/today`) renders the interactive view right inside a page.
+- **Side panels**: set `panel: "page"`, `"journal"`, `"sidebar"`, or `"true"` on a manifest view to show it beside pages, beside daily journals, or in the left sidebar.
+- **Template variables**: `{{<plugin-id>/<variable>}}` expands Markdown once when a template is applied.
 
-## Settings, shortcuts and timers
-An extension can have **settings** of its own (`brulion.settings`): **Settings → Extensions** shows **Settings** for it, kept on this device. Each of its commands is in **Settings → Keyboard shortcuts**, where you can give it a key. And `brulion.timer` starts a timer of its own, which counts down under the top bar in every view and says what the extension wants when it ends. The details are in [[Extension API]].
+## Seams, toolsets, profiles, and presets
+ABI v2 plugins can extend Brulion's AI workflows and import/export pipelines cleanly:
+- **Capability seams**: `tools` (switchable agent toolsets via `toolsets`), `prompt-sections` (sanitized, untrusted-fenced context blocks), `importer`, `exporter`, and `webhook-trigger`.
+- **Bounded middleware**: ordered `waterfall` hooks (`agent/pre-step`, fail-closed `tools/pre-execute`, `tools/post-execute`, and `agent/turn-stopping` capped at 2 continuations).
+- **4-layer declarative profiles & Agent Presets**: control which toolsets and presets apply per built-in default, notebook (`.brulion/profile.toml` or a ```` ```brulion-plugins ```` block — pure data, never auto-approves code), device/project, or thread (`brulion-cli wasm profile`, `wasm toolset`, `wasm presets`, `wasm seams`).
 
-## In another notebook
-An extension is a page of its notebook. To use it in another one, **Settings → Extensions** has a copy button on its row: choose the notebook, and the page goes there — with the pages of shared code it uses (`brulion.require`) —, approved there on this device. A page there with other text is replaced only after you agree.
+## Built-in plugins: Gym, Habits, Flashcards and Assistant
+[[Gym]] (`silownia`), [[Habits]] (`nawyki`), [[Flashcards]] (`fiszki`), and [[AI|AI assistant]] (`asystent`) ship as compiled WebAssembly plugins inside Brulion. Switch each on or off in **Settings → Extensions** (or `brulion-cli wasm toggle <id> --enable|--disable`).
 
-## In your notes: macros, views and panels
-- A **macro** shows what an extension computes right in the text of any note, always current: `{{ext:silownia/rekord Squat}}` shows your best squat, `{{ext:nawyki/seria Reading}}` a habit's streak. Type `{{` to pick one. A macro of an extension that has not run on this device shows a lock; a click asks to run it.
-- A **view inside a page**: a `view` code block whose first line names a view — `nawyki/month`, `silownia/today` — draws it in the page, working as it does on its own. The slash menu's **View: …** writes one.
-- A **panel**: a view can be a section of the side panel beside pages or days of the journal — the [[Habits]] show the day's checks there.
-- A **template variable** fills a template when it is used: `{{silownia/plan Legs}}` writes a plan's workout.
-[[Extension API]] shows how to write them.
+To customize or replace a built-in plugin, pack your own compiled `.wasm` note into `Plugins/` with `overrides: <id>` in frontmatter (for example `brulion-cli wasm pack my_gym.wasm --overrides silownia --permissions write`) and approve it on your device. Removing or disabling your override note restores the built-in plugin immediately.
 
-## Written by AI
-Ask the [[AI|AI assistant]] for one — in a new conversation of the AI chat (✨ → **New conversation**), "a command that counts the words of today's note". It reads how extensions are written, tries its code on your notes without changing anything, and with your yes writes the page into **Extensions/**. An agent such as Claude Code does the same through [[Command line and AI agents|the command line]]: it reads the API (`brulion-cli extension docs`), tries its code (`extension eval`, `extension run` — what the code would write comes back as a diff) and writes the page (`extension write`). Either way the code waits for you like code from another device: read the page, and press **Read and run** when you agree with what it does. Every later change by the AI waits again.
-
-## The code of the gym, the habits, the flashcards and the assistant
-The [[Gym]], the [[Habits]], the [[Flashcards]] and the [[AI|AI assistant]] are extensions too. **Settings → Extensions → The gym's code** (or **The habits' code**, **The flashcards' code**, or under AI **The assistant's code**) **→ Edit the code** writes the source into a page of your notebook (`Extensions/Gym`, `Extensions/Habits`, `Extensions/Flashcards`, `Extensions/AI assistant`), one section per heading, and from then on it runs **from that page**: change it, save, and the change works. **Restore** puts the page in the trash and the built-in code runs again.
-
-## WebAssembly (WASM) plugins
-Alongside quick Luau scripts in notes, Brulion runs binary **WebAssembly (WASM)** plugins inside a pure-Rust `wasmi` sandbox (across desktop, Android, `brulion-cli`, and the browser WASM edition) using the same `brulion` API and `brulion.ui` view tree. All four built-in modules (**Gym**, **Habits**, **Flashcards**, **AI assistant**) ship as compiled WASM plugins.
-
-A custom WASM plugin lives in your notebook **as a Markdown note inside the special folder** `Plugins/` (or `Wtyczki/` / `Erweiterungen/`), carrying frontmatter (`tags: [plugin, wasm]`, `permissions: [write]`, `sha256`), optional documentation, and either an embedded base64 ```` ```wasm+gzip ```` / ```` ```wasm ```` block or a companion `wasm: file.wasm` link in the same folder.
-
-To compile and pack a WASM plugin (in Rust with `plugins/brulion-plugin-sdk`, or TinyGo, Zig, C, or AssemblyScript):
-
-```bash
-# 1. Build for wasm32-unknown-unknown
-cargo build --release --target wasm32-unknown-unknown
-
-# 2. Pack the .wasm binary into a Markdown note in Plugins/
-brulion-cli --vault ~/Notes wasm pack target/wasm32-unknown-unknown/release/my_plugin.wasm \
-  --title "My Plugin" --permissions write
-
-# 3. Validate and test in a dry-run sandbox
-brulion-cli --vault ~/Notes wasm check "Plugins/My Plugin.md"
-brulion-cli --vault ~/Notes wasm run "Plugins/My Plugin.md" hello
-```
-
-Full ABI v1 documentation and multi-language examples live in `docs/WASM-PLUGINS.md`.
+## Built with an AI agent
+Any AI coding agent (Claude Code, Codex, Antigravity, or an ACP agent) can read Brulion's API and embedded plugin docs (`brulion-cli extension docs`, `brulion-cli plugin docs`, `brulion-cli wasm inspect --app`), scaffold a Blood or Rust plugin (`plugin new`), verify unit tests and sandbox compliance (`plugin test`, `plugin check`), dry-run it without touching notes (`wasm run`), and package it into `Plugins/` (`plugin apply --vault-note`). Brulion also ships a dedicated **`brulion-extensions`** agent skill alongside `brulion-cli`. Every plugin written or updated by an agent still waits for your explicit approval in Brulion before running.
 
 ## Learn more
-- [[Extension API]] — every function of `brulion`, what a block looks like, the limits and the error messages.
-- [[Extension recipes]] — commands, views and reactions to copy.
-- [[AI]] — `brulion.ai`: asking a model from your own code.
-- For those who build Brulion: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md` and `docs/SYNTAX.md` §13 in the source code.
+- [[Extension API]] — every `brulion.*`, `brulion.app.*`, and `brulion.ui.*` operation, manifest fields, seams, limits, and errors.
+- [[Extension recipes]] — ready-to-build Blood and Rust ABI v2 plugin examples.
+- [[AI]] — `brulion.ai` and plugin toolsets for AI agents.
+- [[Command line and AI agents]] — `brulion-cli plugin …` and `wasm …` commands.
+- For contributors: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md`, `docs/PLUGIN-KERNEL.md`, and `docs/SYNTAX.md` §13 in the repository.

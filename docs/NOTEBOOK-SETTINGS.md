@@ -1,7 +1,7 @@
 # Notebook settings in a note, and the layout as text
 
-Design (TODO.md "Notebook settings in notes", "A small language for the interface layout"). What is
-built is marked **(done)**; the rest is the plan the implementation follows, in this order.
+Design and implementation reference for notebook-level settings notes, text-based interface
+layouts, and declarative plugin profiles (all items 1–8 below are shipped).
 
 ## Why
 
@@ -23,8 +23,9 @@ linked from the journal ("changed the week to start on Sunday, see [[Notebook se
 * **Format**: the frontmatter holds exactly the keys of `config.json` (docs/SYNTAX.md §1:
   `journalsFolder`, `journalFileFormat`, … `flashcards` as a nested mapping, `themePage`, `agentHosts`
   …), YAML instead of JSON, read by the same parser as every page's properties
-  (`markdown/frontmatter.h`) and checked by the same rules as config.json (`parseVaultConfig()` over a
-  QJsonObject made of the YAML mapping: one code path, one set of warnings). The page's text is free:
+  (`rust/crates/brulion-markdown/src/frontmatter.rs`) and checked by the same rules as `config.json`
+  (`brulion-vault/src/settingsnote.rs` + `VaultConfig::from_json`: one code path, one set of
+  warnings). The page's text is free:
   the template written by the migration explains each key in the notebook's language, and the user
   may write anything else there (it is never read for settings — only the ` ```brulion-layout `
   block below).
@@ -50,7 +51,7 @@ linked from the journal ("changed the week to start on Sunday, see [[Notebook se
   cannot reset the notebook. Unknown keys are kept in both (a newer Brulion's keys survive an older
   one's save).
 * **Writing** (Settings → Notebook, `brulion.app.set`, the CLI): while the note exists, a changed key is
-  written into its frontmatter in place (`setFrontmatterValue()`: the other keys, comments and text
+  written into its frontmatter in place (`brulion_vault::settingsnote::with_setting`: the other keys, comments and text
   untouched, its line endings kept) **and** into config.json, so a Brulion older than this design —
   which reads only config.json — keeps seeing the same settings. Without the note: config.json only,
   as today.
@@ -63,7 +64,7 @@ linked from the journal ("changed the week to start on Sunday, see [[Notebook se
   adopted from `.obsidian/`) migrates the adopted values the same way.
 * **Removing the note** (to the trash): config.json still holds the same values (every write went to
   both), so nothing changes but where they are edited.
-* **What stays a device setting** (AppSettings, never in the note): everything that is about this
+* **What stays a device setting** (device-local settings in `shell-state.json`, never in the note): everything that is about this
   device or about trust — the theme and fonts, the editor's switches, the layout's own choice of
   following the notebook (below), sync accounts and folders, AI keys and providers, the app lock,
   backups, notifications, the remote control, links out of the notebook, Code mode's projects (paths
@@ -86,17 +87,16 @@ item hidden where it would be by default.
 #bottom(journals, tasks, search, calendar, allPages)
 ```
 
-* **Places** (`uilayout::defaultVocabulary()`): `rail` (the icon bar: `journals`, `calendar`, `tasks`,
+* **Places** (`rust/crates/brulion-uilayout/`): `rail` (the icon bar: `journals`, `calendar`, `tasks`,
   `habits`, `gym`, `flashcards`, `allPages`, `tags`, `graph`, `search`), `panel` (the pages panel's
   sections and tabs: `pages`, `favorites`, `recent`; desktop `sidebarWidth` stays device-local in
-  `200..=420` px, default `248` px, and is never synced in `.brulion/config.json`), `bottom` (the phone's bottom navigation: the views of
-  `AppSettings::bottomNavViews()`, at most five), `tabs` (`bar`: the tab bar of a wide window,
-  `#tabs(-bar)` hides it — `AppSettings.tabBar`, key `ui/tabs/bar`, also Settings → Appearance → Layout →
+  `200..=420` px, default `248` px, and is never synced in `.brulion/config.json`), `bottom` (the phone's bottom navigation, at most five destinations), `tabs` (`bar`: the tab bar of a wide window,
+  `#tabs(-bar)` hides it — `showTabBar`, also Settings → Appearance → Layout →
   "Show the tab bar"; the top bar's tab switcher then shows the tabs), `more` (the top bar's "More" menu:
   `favorite`, `rename`, `move`, `history`, `find`, `replace`, `newTab`, `newWindow`, `splitView`,
   `sidePanel`, `otherApp`, `reveal`, `qrCode`, `pictureText`, `addProperty`, `ignoreTasks`, `noteMode`,
   `noteOptions`, `notifications`, `importNotes`, `trash` — `-id` hides an entry, its order stays the
-  app's; `AppSettings.moreHidden`, key `ui/more/hidden`; the ids left out keep their state). A place left
+  app's; `moreHidden`; the ids left out keep their state). A place left
   out keeps the app's own layout.
 * **Items**: the ids the app already has for them, plus `|` (a group's end) and `-id` (hidden); `//`
   starts a comment line. An unknown place or item, a second call of a place, an item twice, a sixth
@@ -112,31 +112,13 @@ item hidden where it would be by default.
 * **Parsing**: a pure core function (text in → `LayoutSpec` + warnings out), no evaluation — the
   calls are a fixed set, the arguments names; the editor shows the warnings under the block.
 
-## Order of work
+## Implemented milestones
 
-1. **(done)** Core: `settingsnote` (`src/core/vault/settingsnote.h`, `tst_settingsnote`) — the note found (names, `brulion: settings`), its frontmatter → QJsonObject
-   → `parseVaultConfig()` merged over config.json's, the migration (pure: config.json + the note's
-   text → the note's new text, idempotent), the write of one key. Tests with Polish text, CRLF,
-   malformed YAML, a note with only some keys.
-2. **(done)** Vault: the note read with config.json (`Vault::settingsNote()`; `configChanged()` when
-   either changes, the note made, renamed or deleted), `saveConfig()` writing the note's changed keys
-   in place and config.json whole (`tst_vault` settingsNote…).
-3. **(done)** Settings → Notebook → "Settings in a note": "Move into a note" (`Workspace.moveSettingsToNote()`:
-   named in the app's language, an ordinary page of that name never taken over — the other name, else
-   an error) and "Open the note" (`Workspace.settingsNote`); guide en/pl.
-4. **(done)** Core `uilayout` (`src/core/uilayout/`, `tst_uilayout`): `parse()` with warnings,
-   `print()` (read back the same), `blockOf()` (a note's first ` ```brulion-layout ` block, ``` or ~~~,
-   CRLF), `shown()`.
-5. **(done)** The app's layout from the text: `AppSettings.layoutText()` prints the settings' layout,
-   `applyLayoutText()` sets them from a text (the icon bar's order and groups — `railOrder`, key
-   `ui/rail/order`; `railViews`, `railGroup()` order and group ShellRail —, `sidebarHidden`,
-   `sidebarSections`, `bottomNavTabs`) and returns the warnings; Settings → Appearance → Layout → "Edit
-   as text…" (`layoutTextDialog`: applied on Apply, what did not read listed under it, the rest
-   applied).
-6. **(done)** The notebook's layout: `Workspace.notebookLayout` (the settings note's ` ```brulion-layout `
-   block, `uilayout::blockOf()`; `Vault::settingsNoteText()`, configChanged() also when only the
-   note's text changed), Settings → Appearance → Layout → "Use the notebook's layout"
-   (`AppSettings.layoutFollowsNotebook`, key `ui/layout/followNotebook`, off by default): AppController
-   applies the block whenever it changes or the switch goes on.
-7. **(done)** `tabs` (the tab bar shown or hidden), `more` (the "More" menu's entries hidden).
+1. **(done)** Core: `rust/crates/brulion-vault/src/settingsnote.rs` — finds the settings note (`Notebook settings.md` / `Ustawienia notatnika.md`, `brulion: settings`), merges its frontmatter over `.brulion/config.json` via `merged_config()`, supports idempotent migration (`migrated_note()`), and updates individual keys in place (`with_setting()`), tested with Polish UTF-8, CRLF, malformed YAML, and partial keys.
+2. **(done)** Vault integration (`rust/crates/brulion-vault/src/vault.rs`): reads the settings note alongside `config.json`, refreshes config when either changes, and saves modified keys to both the note (in place) and `config.json`.
+3. **(done)** Settings → Notebook → "Settings in a note": "Move into a note" and "Open the note" wired via `brulion-app-shell` (`settings.moveToNote` / settings note state), with EN/PL/DE guide documentation.
+4. **(done)** Core `brulion-uilayout` (`rust/crates/brulion-uilayout/`): `parse()` with line-numbered warnings, round-trip `print()`, `block_of()` (first ```` ```brulion-layout ```` or `~~~brulion-layout` fence), and `shown()`.
+5. **(done)** App layout text (`brulion-app-shell` `layout.get` / `layout.set` / `layout.reset` and `web/src/views/SettingsView.tsx`): prints and applies the device layout text (rail order/groups, sidebar sections, bottom navigation tabs) with Settings → Appearance → Layout → "Edit as text…".
+6. **(done)** Notebook layout: reads the settings note's ```` ```brulion-layout ```` block and applies it when Settings → Appearance → Layout → "Use the notebook's layout" (`layoutFollowsNotebook`, off by default) is enabled.
+7. **(done)** `tabs` (tab bar shown or hidden) and `more` ("More" menu entries hidden).
 8. **(done)** Declarative plugin profiles (`docs/PLUGIN-KERNEL.md` Stage 4): `.brulion/profile.toml` (tracked in `NOTEBOOK_SETTINGS_FILES`) and an optional ```` ```brulion-plugins ```` / `~~~brulion-plugins` fenced block in `Notebook settings.md` / `Ustawienia notatnika.md` (`rust/crates/brulion-app-shell/src/plugin_profiles.rs`, iterative zero-recursion TOML-subset parser capped at 64 KiB). Supports `[plugins]`, `[toolsets]`, and `[presets.<id>]`. **Strictly data-only**: approval/trust/toolchain keys (`approved`, `autoApprove`, `hash`, `sha256`, `trusted`, `permissions`, `bloodPath`, `bloodToolchainPath`, `devDirs`, `devPluginDirs`) are explicitly rejected with warnings and never applied; device-local SHA-256 approval in `ext-approvals.json` and explicit device disables always win.

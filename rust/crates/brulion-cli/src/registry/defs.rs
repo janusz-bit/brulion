@@ -3367,8 +3367,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.docs",
-        summary: "The reference for writing extensions (Luau, the b API, recipes)",
-        help: "docs/EXTENSIONS.md as this build has it; `sections` lists the headings.",
+        summary: "The host API reference for writing Brulion WASM extensions (docs/EXTENSIONS.md)",
+        help: "docs/EXTENSIONS.md as this build has it; `sections` lists the headings. Use `plugin docs` / `wasm docs` for embedded plugin documentation.",
         args: &[ArgDef {
             name: "section",
             ty: ArgType::String,
@@ -3389,8 +3389,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.list",
-        summary: "The extension pages of the notebook (their state on this device) and the built-in ones",
-        help: "state: approved (runs in the app), approval (waits for the user to approve this code), off, problem (no ```luau block), duplicate (another page has the id).",
+        summary: "The extension pages of the notebook (their state on this device) and the built-in WASM plugins",
+        help: "state: approved (runs in the app), approval (waits for the user to approve this code), off, problem, duplicate (another page has the id). Use `wasm list` for WASM plugin notes in Plugins/.",
         args: &[],
         writes: false,
         destructive: false,
@@ -3402,8 +3402,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.show",
-        summary: "An extension's code, page and properties (a built-in's source)",
-        help: "`hash` is what extension write --expect-hash needs; for a built-in, `overridePage` is the page that replaces it when written.",
+        summary: "A legacy extension page's metadata and text (built-ins are compiled WASM plugins with no embedded source)",
+        help: "`hash` is what extension write --expect-hash needs; built-in plugins (silownia, nawyki, fiszki, asystent) return WASM metadata and `data` keys.",
         args: &[ArgDef {
             name: "name",
             ty: ArgType::String,
@@ -3424,8 +3424,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.check",
-        summary: "Load an extension in a sandbox: errors with the page's line, or what it registers",
-        help: "Nothing needs approving and nothing is written: the top-level code runs once (as when the app loads it) over the notebook with writes only computed. Exit 6 when it does not load.",
+        summary: "Legacy Luau check (removed in Plugin Kernel Stage 2; returns luau_removed — use `wasm check` or `plugin check`)",
+        help: "Legacy Luau execution was removed in Plugin Kernel Stage 2 and returns `luau_removed` (exit 2). Validate WebAssembly plugins with `wasm check` or `plugin check`.",
         args: &[
             ArgDef {
                 name: "name",
@@ -3458,8 +3458,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.run",
-        summary: "Try an extension's command, view, view action or hook in a sandbox (writes shown as diffs, never made)",
-        help: "A fresh engine each run, as the app's limits (2 s a call). Writes go to `writes` as diffs, and later reads of the run see them; brulion.ai gets an error. Exit 6 when it fails.",
+        summary: "Legacy Luau runner (removed in Plugin Kernel Stage 2; returns luau_removed — use `wasm run`)",
+        help: "Legacy Luau execution was removed in Plugin Kernel Stage 2 and returns `luau_removed` (exit 2). Execute WebAssembly plugins in a dry-run sandbox with `wasm run`.",
         args: &[
             ArgDef {
                 name: "name",
@@ -3592,13 +3592,13 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.eval",
-        summary: "Run Luau code with the notebook's b, as the app's Luau console",
-        help: "Writes are only computed (`writes`), as in extension run.",
+        summary: "Legacy Luau evaluator (removed in Plugin Kernel Stage 2; returns luau_removed — use `app eval` for Blood Scratch)",
+        help: "Legacy Luau evaluation was removed in Plugin Kernel Stage 2 and returns `luau_removed` (exit 2). Use `app eval` for desktop Blood Scratch evaluation.",
         args: &[
             ArgDef {
                 name: "code",
                 ty: ArgType::Text,
-                help: "Luau: an expression gives its value (brulion.today(), #brulion.pages()), statements run",
+                help: "Legacy code argument (rejected with luau_removed)",
                 required: true,
                 positional: true,
                 rest: true,
@@ -3636,8 +3636,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.write",
-        summary: "Write an extension page (checked first; the app runs it once the user approves it)",
-        help: "Refused when the code does not load (exit 6, the error with its line) or when a page of that name is no extension. The old text is kept in the version history. The app never runs code written here before the user approves it there.",
+        summary: "Write a legacy extension page (refuses Luau unless --force; use `wasm pack` or `plugin apply --vault-note` for WASM plugins)",
+        help: "Legacy Luau code is rejected with `luau_removed` unless --force is passed. For WebAssembly plugins, use `wasm pack` or `plugin apply --vault-note`. The app never auto-approves written pages.",
         args: &[
             ArgDef {
                 name: "name",
@@ -3752,8 +3752,8 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "extension.settings",
-        summary: "An extension's settings (brulion.settings) and their values on this device",
-        help: "The extension's code is loaded in a sandbox to know its settings (its writes only computed); the values are this device's, as the app keeps them (never synced).",
+        summary: "Legacy extension settings command (returns luau_removed for legacy pages; WASM plugin settings live in the app)",
+        help: "Legacy Luau extension settings were removed in Plugin Kernel Stage 2 (returns `luau_removed` on legacy pages). Manage built-in and WASM plugin settings in the app.",
         args: &[
             ArgDef {
                 name: "name",
@@ -6820,7 +6820,7 @@ pub(super) static COMMANDS: &[CommandDef] = &[
     },
     CommandDef {
         id: "app.console",
-        summary: "The Luau console's lines of the running app: evaluations, results, print and brulion.log of every extension, errors",
+        summary: "The plugin console's lines of the running app: Blood Scratch evaluations, results, brulion.log of every plugin, errors",
         help: "Lines {n, kind (input, result, print, error, info), text, source}; without --since the newest ones. Pass `next` as --since to read only what is new.",
         args: &[
             ArgDef {

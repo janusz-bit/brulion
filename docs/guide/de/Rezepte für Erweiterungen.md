@@ -1,292 +1,292 @@
 ---
 tags: [dokumentation]
-aliases: [Luau-Rezepte, Skript-Beispiele, Extension recipes]
+aliases: [Plugin-Rezepte, WASM-Rezepte, Blood-Rezepte, Rust-Rezepte, Extension recipes]
 brulion: document
 ---
 # Rezepte für Erweiterungen
 
-Fertige Bausteine für deine eigenen [[Erweiterungen|Erweiterungen]]. Um einen davon zu behalten, leg mit **Neue Erweiterung** (in der Befehlspalette) eine Seite an und füge den Code in ihren `luau`-Block ein; wo ein Rezept **Braucht: write** sagt, ergänze `permissions: [write]` in den Eigenschaften der Seite. Um einen nur auszuprobieren, setz den Cursor hier in seinen Code und wähle **Luau-Block ausführen** — sein Befehl oder seine Ansicht steht dann in der Befehlspalette, bis die Erweiterungen neu geladen werden. Jede hier verwendete Funktion erklärt die [[Erweiterungs-API]].
+Sofort baubare WebAssembly-Plugin-Rezepte (Plugin Kernel ABI v2) für **Blood (`v0.0.30`)** und **Rust (`brulion-plugin-sdk`)**. Jedes Projekt beginnst du mit:
 
-## Das Notizbuch in Zahlen
-Ein Befehl, der nur liest und mit einer Meldung antwortet.
-
-```luau
-brulion.command("numbers", function(ctx)
-    local projects = brulion.pages({ tag = "projekt" })
-    local open = brulion.query("type:tasks status:open", 1)
-    local overdue = brulion.query("type:tasks due:overdue", 1)
-    local tasks = `{open.total} unerledigte Aufgaben ({overdue.total} überfällig)`
-    return `{#brulion.pages()} Seiten, {#projects} Projekte, {tasks}`
-end, { label = "Das Notizbuch in Zahlen" })
+```sh
+brulion-cli plugin new mein-plugin --lang blood   # oder --lang rust
+brulion-cli plugin test ./mein-plugin
+brulion-cli plugin check ./mein-plugin
+brulion-cli --vault ~/Notizen plugin apply ./mein-plugin --vault-note
 ```
 
-## Eine Aufgabe für morgen, eine Aufgabe einen Tag später
-**Braucht: write.** Daten sind Texte, und `brulion.addDays` verschiebt ein Datum um einige Tage (`"2026-11-13"` und 1 ergeben `"2026-11-14"`; das Ende eines Monats und eines Jahres wird richtig behandelt). Der erste Befehl fragt nach einer Aufgabe und schreibt sie ins heutige Journal, fällig morgen; der zweite verschiebt das Fälligkeitsdatum der Aufgabe unter dem Cursor um einen Tag.
+Alle unten verwendeten Host-Operationen und UI-Knoten sind in [[Erweiterungs-API]] erklärt. Wo ein Rezept **Benötigt: write** (oder **app** / **ai**) sagt, gib `--permissions write` an (oder trage die Berechtigung sowohl in `declaredCaps`/`permissions` des Manifests als auch im Frontmatter der Notiz in `Erweiterungen/` ein).
 
-```luau
-brulion.command("tomorrow", function(ctx)
-    local text = brulion.ask("Eine Aufgabe für morgen")
-    if text == "" then
-        return nil
-    end
-    local due = brulion.addDays(brulion.today(), 1)
-    brulion.appendToJournal(brulion.today(), `- [ ] {text} 📅 {due}`)
-    return `Hinzugefügt, fällig am {due}`
-end, { label = "Aufgabe für morgen" })
+## 1. Minimales Blood-v0.0.30-Plugin in ABI v2 (empfohlen)
+Ein Blood-Plugin ohne Systemrechte (`caps: []` in `package.blood`), angelegt mit `brulion-cli plugin new notizbuch-zahlen --lang blood`. Die erzeugte `abi.blood` stellt `host_call_json`, `guest_alloc`, `guest_dealloc`, `read_guest_utf8` und `leak_guest_str` bereit.
 
-brulion.command("postpone", function(ctx)
-    local block = ctx.block
-    local due = block and block.text:match("📅 (%d%d%d%d%-%d%d%-%d%d)")
-    if not due then
-        return "Setz den Cursor in eine Aufgabe mit Fälligkeitsdatum."
-    end
-    local later = brulion.addDays(due, 1)
-    local text = block.text:gsub("📅 %d%d%d%d%-%d%d%-%d%d", "📅 " .. later, 1)
-    brulion.replaceBlock(block.ref, text, block.task)
-    return `Fällig am {later}`
-end, { label = "Aufgabe um einen Tag verschieben", block = true })
-```
+```blood
+namespace brulion_plugin_notizbuch_zahlen
 
-## Eine Notiz aus ein paar Fragen
-**Braucht: write.** Eine Liste zur Auswahl, eine Frage, eine neue Seite in einem Ordner und ein Link darauf im heutigen Journal.
-
-```luau
-local KINDS = {
-    ["Besprechung"] = { folder = "Besprechungen", tag = "besprechung" },
-    ["Buch"] = { folder = "Bücher", tag = "buch" },
-    ["Idee"] = { folder = "Ideen", tag = "idee" },
+pub fn plugin_manifest_json() -> str {
+    "{\"abiVersion\":2,\"id\":\"notizbuch-zahlen\",\"name\":\"Notizbuch in Zahlen\",\"version\":\"0.1.0\",\"sourceLang\":\"blood\",\"declaredCaps\":[],\"permissions\":[],\"commands\":[{\"name\":\"summary\",\"label\":\"Notizbuch in Zahlen\",\"palette\":true}]}"
 }
 
-brulion.command("new-note", function(ctx)
-    local kind = brulion.choose("Was für eine Notiz?", { "Besprechung", "Buch", "Idee" })
-    if kind == nil then
-        return nil
-    end
-    local title = brulion.ask(`{kind}: welcher Titel?`)
-    if title == "" then
-        return nil
-    end
-    local name = `{KINDS[kind].folder}/{title}`
-    if brulion.read(name) ~= nil then
-        return `{name} gibt es schon`
-    end
-    brulion.write(name, table.concat({
-        "---",
-        `tags: [{KINDS[kind].tag}]`,
-        `created: {brulion.today()}`,
-        "---",
-        `# {title}`,
-        "",
-        "- ",
-    }, "\n") .. "\n")
-    brulion.appendToJournal(brulion.today(), `- {kind}: [[{name}]]`)
-    return `Erstellt: {name}`
-end, { label = "Neue Notiz einer Art" })
-```
-
-## Was diese Woche fällig ist, mit Kontrollkästchen
-**Braucht: write.** Eine Ansicht auf Grundlage einer Abfrage. Das Abhaken einer Aufgabe ruft die Aktion mit `ref` und `text` der Aufgabe auf; hat sich die Zeile inzwischen geändert, wird nichts geschrieben, und die Ansicht wird neu gezeichnet.
-
-```luau
-brulion.view("week", function(params)
-    local result = brulion.query("type:tasks status:open due:<=+7d sort:due", 100)
-    if #result.items == 0 then
-        return brulion.ui.empty("Nichts fällig", "Keine unerledigte Aufgabe ist innerhalb einer Woche fällig.")
-    end
-    local lines = { brulion.ui.heading(`Innerhalb einer Woche fällig: {result.total}`) }
-    for _, task in result.items do
-        table.insert(lines, brulion.ui.row({
-            brulion.ui.check(false, "done", { ref = task.ref, text = task.text }),
-            brulion.ui.text(task.text),
-            brulion.ui.link(task.page),
-        }))
-    end
-    return brulion.ui.column(lines)
-end, {
-    done = function(args)
-        brulion.replaceBlock(args.ref, args.text, "x")
-    end,
-}, { label = "Diese Woche fällig", icon = "calendar-check" })
-```
-
-## Projekte in einer Tabelle
-Eine Ansicht mit einer Tabelle: jede Seite mit dem Tag `projekt`, ihre unerledigten Aufgaben und das nächste Fälligkeitsdatum.
-
-```luau
-brulion.view("projects", function(params)
-    local rows = {}
-    for _, name in brulion.pages({ tag = "projekt" }) do
-        local open = brulion.query(`type:tasks status:open page:"{name}" sort:due`, 1)
-        local first = open.items[1]
-        table.insert(rows, { name, tostring(open.total), first and first.due or "—" })
-    end
-    if #rows == 0 then
-        return brulion.ui.empty("Keine Projekte", "Gib einer Seite in ihren Eigenschaften den Tag projekt.")
-    end
-    local lines = {
-        brulion.ui.heading("Projekte"),
-        brulion.ui.table({ "Projekt", "Unerledigt", "Nächste Fälligkeit" }, rows),
+pub fn plugin_dispatch_json(req_json: str) -> str needs { WasmBrulionHost } {
+    if req_json.contains("\"name\":\"summary\"") {
+        let today = host_call_json("today", "{}")
+        let open = host_call_json("query", "{\"query\":\"type:tasks status:open\",\"limit\":1}")
+        return "{\"ok\":true,\"value\":{\"today\":" + today + ",\"openTasks\":" + open + "}}"
     }
-    for _, row in rows do
-        table.insert(lines, brulion.ui.link(row[1]))
-    end
-    return brulion.ui.column(lines)
-end, nil, { label = "Projekte", icon = "folder" })
+    "{\"ok\":false,\"error\":\"unknown call\"}"
+}
+
+@export("brulion_abi_version")
+pub fn brulion_abi_version() -> i32 { ABI_VERSION_V2 }
+
+@export("brulion_alloc")
+pub fn brulion_alloc(len: i32) -> i32 {
+    provide { BloodRtAlloc } { guest_alloc(len) }
+}
+
+@export("brulion_dealloc")
+pub fn brulion_dealloc(ptr: i32, len: i32) {
+    provide { BloodRtAlloc } { guest_dealloc(ptr, len) }
+}
+
+@export("brulion_manifest")
+pub fn brulion_manifest() -> i64 {
+    provide { BloodRtAlloc, std.Unsafe } { leak_guest_str(plugin_manifest_json()) }
+}
+
+@export("brulion_call")
+pub fn brulion_call(req_ptr: i32, req_len: i32) -> i64 {
+    provide { BloodRtAlloc, WasmBrulionHost, std.Unsafe } {
+        let req = read_guest_utf8(req_ptr, req_len)
+        leak_guest_str(plugin_dispatch_json(req))
+    }
+}
+
+@export("brulion_dispose")
+pub fn brulion_dispose() -> i32 { 0i32 }
 ```
 
-## Wörter pro Tag
-Ein Diagramm des Journals: die Tagesnotizen von zwei Wochen über eine Abfrage, ihre Wörter gezählt.
+## 2. Rust ABI v2: Befehl mit `form` und Journaleintrag
+**Benötigt: write.** Nutzt `brulion-plugin-sdk` (`export_plugin_v2!`), um per `brulion::form` einen Spaziergang abzufragen, Zahlen lokalisiert zu formatieren und eine Zeile ans heutige Journal anzuhängen.
 
-```luau
-local function words(text)
-    local n = 0
-    for _ in text:gmatch("%S+") do
-        n += 1
-    end
-    return n
-end
+```rust
+#![forbid(unsafe_code)]
 
-brulion.view("writing", function(params)
-    local days = brulion.query("type:pages date:-13d..today sort:date", 14)
-    local labels, counts = {}, {}
-    for _, day in days.items do
-        table.insert(labels, day.date:sub(6))
-        table.insert(counts, words(brulion.read(day.page) or ""))
-    end
-    if #labels == 0 then
-        return brulion.ui.empty("Keine Tagesnotizen", "In den letzten zwei Wochen wurde nichts geschrieben.")
-    end
-    return brulion.ui.column({
-        brulion.ui.heading("Wörter pro Tag"),
-        brulion.ui.chart({
-            kind = "bar",
-            labels = labels,
-            series = { { name = "Wörter", values = counts } },
-        }),
-    })
-end, nil, { label = "Wörter pro Tag", icon = "chart-column" })
+use brulion_plugin_sdk::prelude::*;
+
+#[derive(Default)]
+struct WalkPlugin;
+
+impl Plugin for WalkPlugin {
+    fn manifest(&mut self) -> Value {
+        json!({
+            "abiVersion": 2,
+            "id": "spaziergang",
+            "name": "Spaziergänge",
+            "version": "0.1.0",
+            "sourceLang": "rust",
+            "declaredCaps": ["write"],
+            "permissions": ["write"],
+            "commands": [
+                { "name": "log-walk", "label": "Spaziergang eintragen", "palette": true }
+            ]
+        })
+    }
+
+    fn call(&mut self, req: CallRequest) -> Result<Value, String> {
+        match (req.kind.as_str(), req.name.as_str()) {
+            ("command", "log-walk") => {
+                let answer = brulion::form(
+                    "Spaziergang",
+                    vec![
+                        json!({ "key": "km", "label": "Strecke", "value": 3, "step": 0.5, "unit": "km" }),
+                        json!({ "key": "min", "label": "Dauer", "value": 40, "step": 5, "unit": "min" }),
+                        json!({ "key": "wo", "label": "Wo", "kind": "text", "value": "", "placeholder": "z. B. im Park" }),
+                    ],
+                )?;
+                if answer.is_null() {
+                    return Ok(Value::Null);
+                }
+                let km = brulion::format_number(answer["km"].as_f64().unwrap_or(0.0), Some(1))?;
+                let min = brulion::format_number(answer["min"].as_f64().unwrap_or(0.0), Some(0))?;
+                let place = answer["wo"].as_str().unwrap_or("").trim();
+                let suffix = if place.is_empty() { String::new() } else { format!(" ({place})") };
+                let today = brulion::today()?;
+                brulion::append_to_journal(&today, &format!("- Spaziergang: {km} km in {min} min{suffix}"))?;
+                Ok(json!("Im heutigen Journal eingetragen"))
+            }
+            _ => Err(format!("unknown call {}/{}", req.kind, req.name)),
+        }
+    }
+}
+
+brulion_plugin_sdk::export_plugin_v2!(WalkPlugin);
 ```
 
-## Zähler mit − und +
-**Braucht: write.** Zeilen wie `- Gläser Wasser 3 #zähler` irgendwo im Notizbuch werden zu einer Ansicht mit je einem Zähler; ein Tippen schreibt die Zahl in ihrer Zeile neu.
+## 3. Interaktive Ansicht mit Kontrollkästchen und Compare-and-Swap
+**Benötigt: write.** Zeigt offene Aufgaben der nächsten 7 Tage und hakt sie über `brulion::set_task` mit Rückgängig-Schaltfläche ab. Durch Übergabe des `ref` in den Aktions-`args` werden gleichzeitige Änderungen sauber abgewiesen (`stale`) statt überschrieben.
 
-```luau
-brulion.view("counters", function(params)
-    local rows = {}
-    for _, block in brulion.blocks({ tag = "zähler" }) do
-        local name, number = block.text:match("^(.-)%s+(%d+)%s+#zähler")
-        if name then
-            table.insert(rows, brulion.ui.row({
-                brulion.ui.text(name),
-                brulion.ui.stepper({
-                    value = tonumber(number),
-                    step = 1,
-                    action = "set",
-                    args = { ref = block.ref, name = name },
-                }),
-            }))
-        end
-    end
-    if #rows == 0 then
-        return brulion.ui.empty("Keine Zähler", "Schreib eine Zeile, die mit einer Zahl und dem Tag zähler endet.")
-    end
-    return brulion.ui.column(rows)
-end, {
-    set = function(args)
-        brulion.replaceBlock(args.ref, `{args.name} {brulion.formatNumber(args.value, 0)} #zähler`)
-    end,
-}, { label = "Zähler", icon = "list-checks" })
+```rust
+// Innerhalb von Plugin::call(&mut self, req: CallRequest)
+("view", "woche", _) => {
+    let res = brulion::query("type:tasks status:open due:<=+7d sort:due", Some(50), None)?;
+    let items = res["items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return Ok(ui::empty("Nichts fällig", "Keine offene Aufgabe ist in den nächsten sieben Tagen fällig.", Some("calendar-check")));
+    }
+    let mut rows = vec![ui::heading(&format!("Diese Woche fällig: {}", res["total"]))];
+    for task in items {
+        let r = task["ref"].as_str().unwrap_or_default();
+        let plain = task["plain"].as_str().unwrap_or_default();
+        let page = task["page"].as_str().unwrap_or_default();
+        rows.push(ui::row(vec![
+            ui::check(false, "set", json!({ "ref": r, "status": "x" }), Some(json!({ "label": plain }))),
+            ui::text(plain, None),
+            ui::link(page, None, None),
+        ]));
+    }
+    Ok(ui::column(rows))
+}
+("action", "woche", "set") => {
+    let r = req.params["ref"].as_str().unwrap_or_default();
+    let status = req.params["status"].as_str().unwrap_or("x");
+    let next_ref = brulion::set_task(r, status)?;
+    Ok(json!({
+        "message": if status == "x" { "Erledigt" } else { "Wieder geöffnet" },
+        "tone": "success",
+        "button": {
+            "label": "Rückgängig",
+            "action": "set",
+            "args": { "ref": next_ref, "status": if status == "x" { " " } else { "x" } }
+        }
+    }))
+}
 ```
 
-## Ein Arbeitsprotokoll, das sich selbst führt
-**Braucht: write.** Eine Reaktion auf das Speichern: Jede Seite, die du bearbeitest, landet einmal als Link im heutigen Journal.
+## 4. Einen UI-Platz mit `brulion.ui.builtinSlot` umhüllen
+**Benötigt: app.** Dekoriert `page.footer` rund um Brulions eingebaute Fußzeile, ohne sie zu verdrängen. Fällt das Plugin aus, zeigt Brulion automatisch wieder die eingebaute Fußzeile.
 
-```luau
-brulion.on("save", function(e)
-    local page = brulion.page(e.page)
-    if not page or page.date then
-        return                          -- inzwischen verschwunden oder selbst ein Tag des Journals
-    end
-    local link = `[[{e.page}]]`
-    local today = brulion.read(brulion.today()) or ""
-    if not today:find(link, 1, true) then
-        brulion.appendToJournal(brulion.today(), `- Gearbeitet an {link}`)
-    end
-end)
+```json
+{
+  "abiVersion": 2,
+  "id": "seiten-wortzahl",
+  "declaredCaps": ["app"],
+  "permissions": ["app"],
+  "views": [{ "name": "footer-wrap" }],
+  "decorators": [
+    {
+      "id": "word-count-wrap",
+      "slot": "page.footer",
+      "cardinality": "wrap",
+      "priority": 10,
+      "view": "footer-wrap"
+    }
+  ]
+}
 ```
 
-## Eine Seite, die sich selbst schreibt
-**Braucht: write.** Eine Reaktion auf Änderungen hält die Seite „Projektübersicht“ im Einklang mit den Seiten mit dem Tag `projekt`. Sie schreibt nur, wenn sich etwas unterscheidet, sodass eine Synchronisierung sonst nichts zu übertragen hat, und was eine Erweiterung schreibt, kommt nie als Änderung zu ihr zurück.
-
-```luau
-local function rebuild()
-    local lines = { "Von einer Erweiterung geschrieben; Änderungen hier werden ersetzt.", "" }
-    for _, name in brulion.pages({ tag = "projekt" }) do
-        local open = brulion.query(`type:tasks status:open page:"{name}"`, 1).total
-        table.insert(lines, `- [[{name}]] — unerledigte Aufgaben: {open}`)
-    end
-    local text = table.concat(lines, "\n") .. "\n"
-    if brulion.read("Projektübersicht") ~= text then
-        brulion.write("Projektübersicht", text)
-    end
-end
-
-brulion.on("change", function(e)
-    rebuild()
-end)
-
-brulion.command("rebuild", function(ctx)
-    rebuild()
-    return "Die Projektübersicht ist aktuell"
-end, { label = "Projektübersicht neu aufbauen" })
+```rust
+("view", "footer-wrap", _) => {
+    let page = req.params["page"].as_str().unwrap_or_default();
+    let words = brulion::read(page)
+        .ok()
+        .flatten()
+        .map(|s| s.split_whitespace().count())
+        .unwrap_or(0);
+    Ok(ui::column(vec![
+        ui::muted_text(&format!("Wörter auf {page}: {words}")),
+        ui::builtin_slot("page.footer", None),
+    ]))
+}
 ```
 
-## Der Wochenrückblick, von der KI
-**Braucht: write, ai** (und ein unter **Einstellungen → KI** gewähltes Modell, siehe [[KI]]). Die diese Woche erledigten Aufgaben gehen an das Modell; seine Antwort kommt ins heutige Journal.
+## 5. Reaktion (`save`-Hook) und Makro im Text
+**Benötigt: write** (für den `save`-Hook; Makros sind immer schreibgeschützt).
 
-```luau
-brulion.command("review", function(ctx)
-    local done = brulion.query("type:tasks status:done done:this-week", 200)
-    if #done.items == 0 then
-        return "Diese Woche wurde keine Aufgabe erledigt."
-    end
-    local lines = {}
-    for _, task in done.items do
-        table.insert(lines, `- {task.text} ({task.page})`)
-    end
-    local answer = brulion.ai({
-        system = "Du schreibst aus einer Liste erledigter Aufgaben einen kurzen, warmherzigen Rückblick auf eine Woche: "
-            .. "drei Sätze, keine Liste.",
-        prompt = table.concat(lines, "\n"),
-        maxTokens = 600,
-    })
-    local line = answer:gsub("%s+", " ")
-    brulion.appendToJournal(brulion.today(), `- Der Wochenrückblick: {line}`)
-    return "Der Rückblick steht im heutigen Journal"
-end, { label = "Meine Woche zusammenfassen (KI)" })
+```json
+{
+  "hooks": ["save"],
+  "macros": [
+    {
+      "name": "fortschritt",
+      "description": "Erledigte und offene Aufgaben einer Seite",
+      "args": ["seite"],
+      "example": "Projekte/Haus"
+    }
+  ]
+}
 ```
 
-## Der Fortschritt eines Projekts in seinem eigenen Text
-Schreib `{{ext:rezepte/progress}}` auf die Seite eines Projekts (oder `{{ext:rezepte/progress Garten}}` an eine beliebige Stelle): Das Makro zeigt, wie viele Aufgaben des Projekts erledigt sind, und geht mit, wenn du sie abhakst. Ersetze `rezepte` durch die ID deiner Erweiterung — den Titel ihrer Seite in Kleinbuchstaben.
-
-```luau
-brulion.macro("progress", function(ctx)
-    local page = ctx.args[1] or ctx.page
-    local open = brulion.query(`type:tasks status:open page:"{page}"`, 1).total
-    local done = brulion.query(`type:tasks status:done page:"{page}"`, 1).total
-    local all = open + done
-    if all == 0 then
-        return brulion.ui.text("keine Aufgaben", { muted = true })
-    end
-    local share = math.floor(done / all * 100 + 0.5)
-    return brulion.ui.text(`{done} von {all} erledigt ({share} %)`, { tone = if open == 0 then "success" else "accent" })
-end, { description = "Wie viele Aufgaben einer Seite erledigt sind", args = { "seite" }, example = "Dom" })
+```rust
+("hook", "save", _) => {
+    let page = req.params["page"].as_str().unwrap_or_default();
+    let info = brulion::page(page)?;
+    if info.is_null() || !info["date"].is_null() {
+        return Ok(Value::Null); // Fehlende Seiten und Journaltage selbst überspringen
+    }
+    let today = brulion::today()?;
+    let link = format!("[[{page}]]");
+    let body = brulion::read(&today)?.unwrap_or_default();
+    if !body.contains(&link) {
+        brulion::append_to_journal(&today, &format!("- Gearbeitet an {link}"))?;
+    }
+    Ok(Value::Null)
+}
+("macro", "fortschritt", _) => {
+    let target = req.params["args"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| req.params["page"].as_str().unwrap_or_default());
+    let open = brulion::query(&format!("type:tasks status:open page:\"{target}\""), Some(1), None)?["total"].as_u64().unwrap_or(0);
+    let done = brulion::query(&format!("type:tasks status:done page:\"{target}\""), Some(1), None)?["total"].as_u64().unwrap_or(0);
+    let all = open + done;
+    if all == 0 {
+        return Ok(ui::muted_text("keine Aufgaben"));
+    }
+    let pct = (done * 100 + all / 2) / all;
+    Ok(ui::text(
+        &format!("{done} von {all} erledigt ({pct}%)"),
+        Some(json!({ "tone": if open == 0 { "success" } else { "accent" } })),
+    ))
+}
 ```
+
+Verwende das Makro in jeder Notiz als `{{ext:mein-plugin/fortschritt}}` oder `{{ext:mein-plugin/fortschritt Projekte/Haus}}`.
+
+## 6. Agenten-Toolset-Seam (ABI v2 Stage 4)
+Stelle eigene Nur-Lese-Werkzeuge für Brulions KI-Assistenten und ACP-Agenten bereit (pro Ebene aktivierbar mit `brulion-cli wasm toolset mein-plugin:tools --scope notebook --enable`):
+
+```json
+{
+  "toolsets": [
+    {
+      "id": "tools",
+      "label": "Projekt-Kennzahlen",
+      "defaultEnabled": false,
+      "tools": [
+        {
+          "name": "projekt_status",
+          "description": "Zählt offene und erledigte Aufgaben einer Projektseite.",
+          "mutates": false,
+          "inputSchema": {
+            "type": "object",
+            "properties": { "page": { "type": "string" } },
+            "required": ["page"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Behandle `("tool", "projekt_status", _)` in `Plugin::call` mit `req.params["args"]["page"]`. Werkzeugausgaben sind auf 64 KiB begrenzt und werden automatisch protokolliert.
 
 ## Gute Gewohnheiten
-- Prüfe, was fehlen kann: `brulion.read` und `brulion.page` geben `nil` für eine Seite, die es nicht gibt, `ctx.block` fehlt außerhalb eines Blocks, `ctx.page` ist außerhalb einer Seite ein leerer Text.
-- Gib in einer Ansicht einem Steuerelement mit, was seine Aktion braucht (`ref`, `text`), statt es erneut nachzuschlagen: Eine Zeile, die sich geändert hat, wird dann abgelehnt statt überschrieben.
-- Frag das Notizbuch nach weniger: Eine Abfrage mit Filtern und einem Limit ist schneller, als jede Seite zu lesen. Was lange zum Berechnen braucht, kann in einer Variablen warten, solange `brulion.revision()` gleich bleibt.
-- Ändere einen einzelnen Block mit den Funktionen für Blöcke (`brulion.insertBlock`, `brulion.setTask`, `brulion.setProperty`, `brulion.removeBlock`) und ergänze eine Seite mit `brulion.appendToPage`, statt mit `brulion.read` und `brulion.write` die ganze Seite zu schreiben: Eine Änderung, die jemand inzwischen an einer anderen Stelle der Seite gemacht hat, bleibt erhalten.
-- Vergleiche Texte mit `brulion.fold` und sortiere sie mit `brulion.sorted`, damit sich Umlaute und andere Buchstaben mit Akzent richtig verhalten.
-- Bewahre, was bleiben muss, in Notizen auf. Variablen sind weg, wenn die Seite erneut gespeichert wird.
+- **Minimale Rechte**: Lass `declaredCaps` / `permissions` leer, solange das Plugin nicht wirklich schreibt (`write`), `brulion.ai` nutzt (`ai`) oder die Oberfläche ändert (`app`). In `package.blood` bleibt immer `caps: []`.
+- **Sicheres Bearbeiten**: Nutze `replaceBlock`, `insertBlock`, `setTask`, `setProperty` und `appendToPage` statt ganze Seiten neu zu schreiben, und reiche den `ref` aus Leseaufrufen an Aktionen weiter, damit Synchronisierungen nie überschrieben werden.
+- **Sprachbewusst arbeiten**: Vergleiche mit `brulion.fold`, sortiere mit `brulion.sorted`, formatiere Zahlen mit `brulion.formatNumber` und teste Umlaute sowie polnische Buchstaben (`äöüß`, `ąćęłńóśźż`) in Unit-Tests.
+- **Schnelle Ansichten**: Filtere mit `brulion.query(..., limit, offset)`, statt jede Seite einzeln einzulesen, und nutze `brulion.revision()` für Caching.
+- **Vor dem Verpacken prüfen**: Führe vor `plugin apply` immer `brulion-cli plugin test .` und `brulion-cli plugin check .` aus.

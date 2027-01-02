@@ -1,6 +1,6 @@
 # RFC: Fast UI Flow Specification & Validation
 
-**Status:** Proposed RFC (requested by the owner on 2026-12-26; gated behind **Post-UI Independent Live QA** P0/P1 convergence in `TODO.md`).
+**Status:** Implemented (Phases **F0–F5** shipped; verified in `.github/workflows/web-e2e.yml` and `tests/desktop/`).
 
 This RFC defines a fast, deterministic, declarative UI flow testing and visual-validation layer for
 Brulion, inspired by high-throughput agent-oriented interface test specs ("hundreds of flows,
@@ -32,7 +32,7 @@ fidelity gap between fast `jsdom` unit tests and slow full-process E2E suites.
 | Layer | Current implementation | Strengths | Measured bottlenecks |
 | --- | --- | --- | --- |
 | **Rust core & shell** | `cargo test --workspace` (`rust/`, `src-wasm/`, `src-tauri/`, `plugins/`) | Fast, real logic over `MemFs` / `FakeClock` | No DOM, CSS, React state, or layout engine |
-| **Frontend unit/integration** | Vitest (`jsdom`) across 440 test files using `web/src/rpc/transports/mock.ts` (11,857 lines) | Fast feedback on React components & store actions | `mock.ts` duplicates Rust backend semantics and can drift from `brulion-app-shell`; `jsdom` has no real CSS layout or paint |
+| **Frontend unit/integration** | Vitest (`jsdom`) across unit/integration specs using modular `web/src/rpc/transports/mock.ts` (`mock/handlers/*.ts`) plus optional Node WASM tests (`npm --prefix web run test:wasm`) | Fast feedback on React components & store actions | `jsdom` has no real CSS layout or paint; `mock/` stays checked against `brulion-app-shell` via Node WASM tests |
 | **Browser WASM E2E** | Playwright headless Chromium against `dist-wasm-web/site` (9 focused specs `tests/web/wasm-app*.e2e.mjs`, shared helpers `tests/web/lib/wasm-app-{config,helpers}.mjs`, `tests/web/wasm-app.config.mjs`) | Real Chromium layout/paint + real Rust `brulion-app-shell` over `MemFs`; sharded and parallelized via `BRULION_WEB_WORKERS` (`1` locally, `4` on CI, `fullyParallel: true`) | Tests still reload pages and rebuild state instead of resetting in memory (Phase F1) |
 | **Desktop Tauri E2E & Scenes** | 113 Node 22 specs in `tests/desktop/` + `scripts/desktop-qa-sweep.mjs` + `scripts/app-control-scenes.mjs` | Real Tauri v2, WebKitGTK/WKWebView/WebView2, `StdFs`, watcher, OS tray/keychain; `app-control-scenes.mjs` reuses one persistent `Control` socket per window size | `tests/desktop/` performs 129 cold app starts (`97` `useApp(` + `32` `App.start(` calls) per run (Phase F4) |
 | **Android Emulator E2E** | `tests/android/` + `scripts/mobile-qa-sweep.mjs` over adb + WebView CDP | Real Android WebView, Kotlin plugin, SAF, AlarmManager | Heavy emulator lane (nightly / `e2e-android` label) |
@@ -43,7 +43,7 @@ Cloud-backed desktop apps must build and maintain a separate local API emulator 
 SQLite) to achieve fast deterministic UI flow validation. Brulion does not:
 
 * **Real in-memory backend already exists:** `src-wasm/src/lib.rs` (`WasmAppShell`) and
-  `src-wasm/src/bridge.rs` (`BrowserShell`) run the exact same 229-method pure-Rust
+  `src-wasm/src/bridge.rs` (`BrowserShell`) run the exact same 243-method pure-Rust
   `brulion-app-shell` over `MemFs` and `BrowserClock`.
 * **Complete in-memory snapshots already exist:** `VaultSnapshot` v1 (`export_snapshot_json` /
   `import_snapshot_json` in `src-wasm/src/bridge.rs`, exposed via `WasmBridge` in
@@ -244,13 +244,12 @@ apply the same warm-session principle directly to the real desktop app:
    Tests that verify cold start, app lock, PIN/restart persistence, profile migration, or exit
    flush stay strictly on isolated single-test processes (`useApp` / `App.start`).
 
-### 4.6 Optional Synergy: Real `brulion-wasm` in Vitest
+### 4.6 Optional Synergy: Real `brulion-wasm` in Vitest (shipped in Phase F5)
 
-Alongside the planned `nativeBridge.ts` / `mock.ts` split in `TODO.md` and `docs/NATIVE-UI.md`
-Phase N1, exposing a lightweight Node-compatible `brulion-wasm` helper (`wasm-pack --target nodejs`)
-allows high-value React/store integration tests to execute against real `brulion-app-shell` over
-`MemFs` rather than duplicating Rust vault/encryption/Bases logic inside the 11,857-line
-`web/src/rpc/transports/mock.ts`.
+Alongside the completed `web/src/rpc/nativeBridge/` and `web/src/rpc/transports/mock/` modular
+splits, `scripts/wasm-node-build.sh` and `npm --prefix web run test:wasm` (`web-e2e.yml`
+`wasm-vitest` job) expose a Node-compatible `brulion-wasm` transport so high-value React/store
+integration tests execute directly against real `brulion-app-shell` over `MemFs`.
 
 ### 4.7 Future Native UI Parity (`docs/NATIVE-UI.md`)
 
@@ -272,11 +271,9 @@ WinUI 3 shells once Phase N3/N4 prototypes begin.
 | WebKitGTK / WKWebView / WebView2 engine-specific rendering & IME quirks | **Out of scope** | **Required** | N/A |
 | Android SAF, AlarmManager, ShareActivity, App Lock lifecycle, `am kill` restoration | **Out of scope** | N/A | **Required (sole truth)** |
 
-## 6. Phased Delivery Plan & Gating
+## 6. Phased Delivery Status (F0–F5 Shipped)
 
-All implementation work waits behind **Post-UI Independent Live QA** P0/P1 convergence in `TODO.md`
-(matching the active feature freeze for **Maintainer consolidation** and **Obsidian Help parity
-checklist**). Each phase lands as its own small, independently verified PR:
+All six phases (F0–F5) have landed and run in CI:
 
 * **Phase F0 — Zero-architecture quick wins (shipped):**
   1. Replaced per-step `spawnSync` CLI calls in `scripts/app-control-scenes.mjs` with a persistent
@@ -285,26 +282,27 @@ checklist**). Each phase lands as its own small, independently verified PR:
      files with shared helpers in `tests/web/lib/wasm-app-{config,helpers}.mjs` and enabled
      parallel workers (`fullyParallel: true`, `BRULION_WEB_WORKERS` defaulting to `1` locally and
      `4` on CI in `tests/web/wasm-app.config.mjs` and `.github/workflows/web-e2e.yml`).
-* **Phase F1 — Deterministic WASM reset, fixed clock & fixture library:**
-  1. Add opt-in fixed-clock control to `WasmAppShell` (`src-wasm/src/{lib,bridge,clock}.rs`) and
+* **Phase F1 — Deterministic WASM reset, fixed clock & fixture library (shipped):**
+  1. Added opt-in fixed-clock control (`set_fixed_clock_utc_ms` in `src-wasm/src/lib.rs`) and
      browser harness `Date` + motion-suppression hooks.
-  2. Add opt-in harness `resetForFlow(snapshotJson)` clearing transient Zustand UI state and
+  2. Added opt-in harness `resetForFlow(snapshotJson)` clearing transient Zustand UI state and
      re-hydrating from `bridge.importSnapshot` in milliseconds without page reload.
-  3. Build the canonical `VaultSnapshot` fixture library on top of `tests/android/lib/qa-vault.mjs`.
-* **Phase F2 — Declarative `flow-spec.v1` runner & coverage gate:**
-  1. Define the `flow-spec.v1` JSON schema, validator, and parallel warm-tab runner with automatic
-     `jsErrorLog`, `layoutProbe`, backend `MemFs`, and step-latency invariants.
-  2. Port core user flows and the 2-way pairwise option matrix into `flow-spec.v1` specs and wire
-     coverage reporting against `tests/android/mobile-surface-manifest.json` into
+  3. Built canonical `VaultSnapshot` fixtures in `tests/web/lib/flow-fixtures.mjs` on top of
+     `tests/android/lib/qa-vault.mjs`.
+* **Phase F2 — Declarative `flow-spec.v1` runner & coverage gate (shipped):**
+  1. Implemented `tests/web/flow-runner.mjs` and `tests/web/lib/flow-{spec,runner,gates}.mjs` with
+     automatic `jsErrorLog`, `layoutProbe`, backend `MemFs`, and step-latency invariants.
+  2. Wired coverage reporting against `tests/android/mobile-surface-manifest.json` into
      `.github/workflows/web-e2e.yml` (registered in `tests/scripts/tst_ci_coverage.py`).
-* **Phase F3 — Scripted ACP browser harness & frame-by-frame visual diffing:**
-  1. Add the opt-in test-harness scripted ACP adapter for browser WASM flows covering `AgentsView`
+* **Phase F3 — Scripted ACP browser harness & frame-by-frame visual diffing (shipped):**
+  1. Added `ScriptedAcpTransport` (`web/src/rpc/nativeBridge/acp.ts`) covering `AgentsView`
      streaming, diffs, permissions, and question cards.
-  2. Add `--frames` / `--visual-diff` mode reusing `tests/desktop/lib/{png,scenes}.mjs` with HTML
-     filmstrip output and on-failure ring-buffer capture.
-* **Phase F4 — Real desktop E2E warm-process pooling:**
-  1. Add an opt-in vault-switch/reset fixture for stateless `tests/desktop/` suites to reduce cold
-     Tauri launches per CI run while keeping cold-start/lock/restart/crash tests isolated.
-* **Phase F5 — Optional Node WASM harness for Vitest:**
-  1. Provide a real `brulion-wasm` transport helper for Vitest integration tests alongside the
-     `mock.ts` split in `TODO.md`.
+  2. Added `--frames` / `--visual-diff` and `tests/web/lib/flow-filmstrip.mjs` reusing
+     `tests/desktop/lib/{png,scenes}.mjs`.
+* **Phase F4 — Real desktop E2E warm-process pooling (shipped):**
+  1. Added opt-in pooled vault reset (`tests/desktop/lib/pool.mjs`, `BRULION_DESKTOP_POOL=1`,
+     `command test-pool-reset`) for stateless `tests/desktop/` suites while keeping
+     cold-start/lock/restart/crash tests isolated.
+* **Phase F5 — Node WASM harness for Vitest (shipped):**
+  1. Added `scripts/wasm-node-build.sh`, `npm --prefix web run wasm:build:node`, and
+     `npm --prefix web run test:wasm` (`wasm-vitest` job in `.github/workflows/web-e2e.yml`).

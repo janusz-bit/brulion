@@ -131,7 +131,7 @@ only a link or a screenshot can be clipped.
 The extension reads the page in its own isolated world after your click (`activeTab`: no access to
 any page before), runs Readability on a copy of the document, makes the addresses absolute and
 picks the address a lazily loaded picture would load. Brulion's host converts the HTML with the
-same converter as imports and pasting (`io::htmlToMarkdown`, QTextDocument: nothing in the HTML is
+same pure-Rust converter as imports and pasting (`rust/crates/brulion-io/`, `rust/crates/brulion-clipper/src/article.rs`: nothing in the HTML is
 ever loaded or run):
 
 * headings, paragraphs, **bold**, *italic*, ~~strike~~, ==highlights==, `code`, quotes, rules,
@@ -159,7 +159,7 @@ BOM stay as they were.
 
 A formula of a page becomes what the notebook writes: `$…$` inside a line and `$$…$$` as a paragraph
 of its own (docs/SYNTAX.md §11), with the TeX source — the rendering the page shows (HTML, SVG, a
-picture) is dropped, not saved twice. The host reads the page's HTML by tags (`io/htmlmath.cpp`, no
+picture) is dropped, not saved twice. The host reads the page's HTML by tags (`rust/crates/brulion-io/`, no
 script and no DOM), so every source below works the same in an article, a selection and a whole
 page:
 
@@ -317,7 +317,7 @@ journal, and the browser version's share target does the same (docs/WASM.md "Bro
 
 For a `brulion://` address (an app handling such links, when there is one): the clip is the JSON
 object of the host's `clip` message below, and `brulion-cli clip save` takes the same fields as
-options — a handler converts it with the same code (`src/core/clipper`), nothing in the extension
+options — a handler converts it with the same code (`rust/crates/brulion-clipper/`), nothing in the extension
 changes but its delivery (`clipper/lib/clip.js`, `saveClip()`).
 
 ## The host
@@ -327,7 +327,7 @@ The browser starts the program a host manifest names — `brulion-cli` with the 
 and the extension's id; brulion-cli recognises both and serves the clipper (also through the app's
 binary: `brulion chrome-extension://…`); `brulion-cli clip host` does the same by hand. It talks over
 standard input and output in **frames**: a 32-bit length in the machine's byte order, then that
-many bytes of UTF-8 JSON (`src/core/clipper/nativemessaging.h`).
+many bytes of UTF-8 JSON (`rust/crates/brulion-clipper/src/nativemessaging.rs`).
 
 Every request is an object with a `type` and an `id` the answer repeats; `vault` chooses the
 notebook — one of those `hello` lists (the app's current and recent notebooks, `BRULION_VAULT`),
@@ -351,8 +351,8 @@ screenshot (data:image/…;base64), pictureUrl, linkUrl, linkText, tags (a list 
 page|journal|heading, folder, page, heading, journalLink}, template: {builtin | page | text},
 downloadPictures}`.
 
-**Everything from a page is hostile.** The host runs nothing of it (the HTML is parsed by
-QTextDocument, which loads no resource); a message over **64 MiB** ends the session (a browser sends
+**Everything from a page is hostile.** The host runs nothing of it (HTML is parsed by Brulion's
+pure-Rust converter, which loads no resources); a message over **64 MiB** ends the session (a browser sends
 no more), an answer never exceeds 1 MiB (a browser's limit); HTML is limited to 24 MiB, a selection
 to 8 MiB, a screenshot to 40 MiB, titles to 300 characters, tags to 32; folders and pages with `..`,
 `.`, hidden parts (`.git`, `.brulion`, also as `GIT~1`), a leading `/` or a drive (`C:`) or a backslash
@@ -384,13 +384,13 @@ makes `dist-clipper/brulion-clipper-<version>-chrome.zip` (with the `key`: unzip
 `…-firefox.xpi` (unsigned) and with `--store` `…-chrome-store.zip` (without the `key`: the Chrome Web
 Store gives an id of its own — `clip install --extension-id <id>` then lets it in). Each gets its
 browser's manifest (Chromium: the service worker, no Firefox settings; Firefox: background scripts,
-no `key`), the version of CMakeLists.txt, sorted entries with fixed times. `--lint` runs Mozilla's
+no `key`), the version from `rust/Cargo.toml` (`[workspace.package]`), sorted entries with fixed times. `--lint` runs Mozilla's
 `web-ext lint` (web-ext on `PATH`, else the flake's nixpkgs#web-ext): no errors; the two warnings
 are Readability's own `innerHTML`. CI runs it in `clipper.yml`.
 Firefox's manifest asks for Firefox 140 (`data_collection_permissions`; 142 on Android, where native
 messaging is missing anyway). Publishing in the stores (signing for Firefox) is not done.
 
-**Where the packages are:** every release (`release.yml`, its source job) runs `scripts/clipper-pack.sh`
+**Where the packages are:** every release (`.github/workflows/tauri-release.yml`, its `source` job) runs `scripts/clipper-pack.sh`
 with the release's version and attaches `brulion-clipper-<version>-chrome.zip` (the Chromium
 browsers) and `brulion-clipper-<version>-firefox.xpi` to the GitHub release beside the other files,
 with their lines in `SHA256SUMS.txt`. The Firefox package is **unsigned** — Mozilla has not signed it
@@ -402,19 +402,9 @@ say so. The store package (`--store`) is not attached: it belongs to the store l
 
 ## Tests
 
-* `tst_clipper` (src/core/clipper): frames in any pieces, malformed and oversized ones; requests
-  (hostile values refused or cleaned); templates (YAML, left-out lines, the built-ins, Polish); a
-  Polish article (`tests/core/clipper/fixtures/artykul.html` → `artykul.md`) and one with formulas of
-  every source (`wzory.html` → `wzory.md`; `BRULION_CLIPPER_UPDATE_FIXTURES=1` rewrites both) and HTML pieces (figures, code, links, players,
-  scripts); pictures from a server on 127.0.0.1 (limits, private hosts, a silent server); manifests
-  and their places on Linux, macOS and Windows; installing, reading and removing them in a private
-  home (another program's file of the same name stays); the browsers' launch arguments.
-* `tst_cli_clip`: brulion-cli as a process — clips into a page (its picture saved), the journal and
-  a heading's section with CRLF kept, previews and dry runs writing nothing, refusals, the host's
-  frames (every request, another notebook, an unknown one, malformed and oversized frames), the
-  browsers' arguments, `clip install` / `status` / `uninstall` / `manifest` in a private home.
-* `tst_io_html`: the converter's article rows and the math formulas of every source (KaTeX, MathJax 2
-  and 3, Wikipedia, plain MathML, Pandoc; the MathML → TeX table; the text around a formula; limits).
+* `rust/crates/brulion-clipper/` unit & fixture tests (`cargo test -p brulion-clipper`): frames in any pieces, malformed and oversized ones; requests (hostile values refused or cleaned); templates (YAML, left-out lines, the built-ins, Polish); article and formula HTML→Markdown fixtures; pictures from a local server (limits, private hosts, a silent server); native messaging manifests and browser launch arguments.
+* `rust/crates/brulion-cli/tests/clip.rs` (`cargo test -p brulion-cli --test clip`): `brulion-cli` clip into a page (its picture saved), the journal and a heading's section with CRLF kept, previews and dry runs writing nothing, refusals, native host framing, and `clip install` / `status` / `uninstall` / `manifest` in a private home.
+* `rust/crates/brulion-io/` HTML/math tests (`cargo test -p brulion-io`): article rows and math formulas (KaTeX, MathJax 2/3, Wikipedia, plain MathML, Pandoc; MathML → TeX; limits).
 * `node --test clipper/test/*.test.mjs` (the files named: Node 22 takes no folder) — the clip
   request, settings, templates, the manifest's ids and the host's name against the host's
   (`rust/crates/brulion-clipper/src/nativehost.rs`), which translation a browser's language gets

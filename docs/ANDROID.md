@@ -854,7 +854,7 @@ builds (`Binaries:`) are configured so F-Droid verifies and redistributes the re
 | `src-tauri/tauri.conf.json`, `src-tauri/tauri.android.conf.json` | Tauri v2 app identifier (`io.github.januszbit.brulion`), `minSdkVersion: 24`, Android resource overrides |
 | `src-tauri/src/` | Native Tauri v2 backend wrapping `brulion-app-shell` (`StdFs`, `legacy_qt.rs`, `reminders.rs`, `sync.rs`, `keychain.rs`, `platform_desktop.rs`) |
 | `src-tauri/plugins/brulion-android/src/` | Rust side of `brulion-android` plugin (`command_names.rs`, `commands.rs`, `mobile.rs`, `desktop.rs`, `models.rs`) |
-| `src-tauri/plugins/brulion-android/android/` | Kotlin plugin sources (`BrulionAndroidPlugin.kt`, `AlarmScheduler.kt`, `AlarmActivity.kt`, `ReminderNotifier.kt`, `ReminderSounds.kt`, `BackgroundCheck*.kt`, `ShareActivity.kt`, `Automation*.kt`, `Widgets.kt`, `QuickAdd*.kt`, `QuickTiles.kt`, `AppLock.kt`, `AgentService.kt`, `TreeFolder.kt`, `AndroidInsetsObserver.kt`, `AndroidBackHandler.kt`, `CameraPhotos.kt`, `AudioEncoder.kt`, `OpenWith.kt`, `PdfPrint.kt`, `SpellCheck.kt`), Android manifest, resources, and 12 JVM unit test suites |
+| `src-tauri/plugins/brulion-android/android/` | Kotlin plugin sources (`BrulionAndroidPlugin.kt`, `AlarmScheduler.kt`, `AlarmActivity.kt`, `ReminderNotifier.kt`, `ReminderSounds.kt`, `BackgroundCheck*.kt`, `ShareActivity.kt`, `Automation*.kt`, `Widgets.kt`, `QuickAdd*.kt`, `QuickTiles.kt`, `AppLock.kt`, `AgentService.kt`, `TreeFolder.kt`, `AndroidInsetsObserver.kt`, `AndroidBackHandler.kt`, `CameraPhotos.kt`, `AudioEncoder.kt`, `OpenWith.kt`, `PdfPrint.kt`, `SpellCheck.kt`), Android manifest, resources, and 27 JVM unit test suites |
 | `android/play/AndroidManifest.xml`, `android/beside/AndroidManifest.xml` | Manifest overlays merged by `scripts/tauri-android-build.sh` for Google Play (`BRULION_ANDROID_PLAY=1`) and side-by-side (`BRULION_ANDROID_ID_SUFFIX`) builds |
 | `web/src/shell/AndroidPlatformBridge.tsx`, `web/src/shell/AndroidShareSheet.tsx`, `web/src/rpc/nativeBridge.ts` | Frontend bridge for Android widgets, share intake, deep links, background checks, `FLAG_SECURE`, shortcuts, and `AgentService` |
 | `scripts/tauri-android-build.sh`, `scripts/tauri-android-helpers.py`, `scripts/tauri-android-signing.py` | Staged APK/AAB builder, per-ABI `versionCode` & verification helpers, Gradle release-signing patcher |
@@ -863,7 +863,7 @@ builds (`Binaries:`) are configured so F-Droid verifies and redistributes the re
 
 ### Unit tests, lint & script checks
 
-* **Kotlin plugin JVM unit tests & Android lint** (10 test suites covering alarms, wall-clock
+* **Kotlin plugin JVM unit tests & Android lint** (27 test suites covering alarms, wall-clock
   shifts, ring timeouts, share/automation parsing, widgets, inbox/journal appending, insets, Back
   handling, and audit regressions):
   ```sh

@@ -5,11 +5,13 @@ The repository is a Nix flake. It provides:
 | Output | What it is |
 |---|---|
 | `packages.<system>.brulion` (= `default`, alias `brulion-tauri`) | the Tauri v2 desktop app (React 19 + Vite frontend over the pure-Rust `brulion-app-shell`, zero Qt): `bin/brulion`, `.desktop` entry, hicolor icons (`nix/packages/tauri.nix`; skips Rust unit tests on install — `checks.<system>.brulion` enables them) |
-| `packages.<system>.brulion-cli` (alias `brulion-cli-rs`) | standalone pure-Rust command line (`nix/packages/cli-rs.nix`, zero Qt): `bin/brulion-cli`, compatibility symlink `bin/brulion-cli-rs`, agent skill (`SKILL.md`), and Web Clipper native messaging host manifests |
+| `packages.<system>.brulion-cli` (alias `brulion-cli-rs`) | standalone pure-Rust command line (`nix/packages/cli-rs.nix`, zero Qt): `bin/brulion-cli`, compatibility symlink `bin/brulion-cli-rs`, agent skills (`share/brulion/agent-skills/{brulion,brulion-extensions}/`), and Web Clipper native messaging host manifests |
+| `packages.<system>.brulion-gtk4` (alias `brulion-native`) | native Linux GTK4 / Libadwaita desktop shell (`nix/packages/native-gtk4.nix`) over `libbrulion_blood` + audited Rust `libbrulion_platform_ffi`, shipped side by side with Tauri v2 (`docs/NATIVE-UI.md`) |
+| `packages.<system>.blood-toolchain` | pinned `anomalyco/blood` `v0.0.30` offline compiler toolchain (`nix/packages/blood-toolchain.nix`) |
 | `packages.<system>.brulion-android-sign` | runtime Android APK/AAB signing helper (`nix/packages/android-sign.nix`) for builds from `scripts/tauri-android-build.sh` |
 | `packages.<system>.rust-toolchain` | pinned Rust toolchain from `rust/rust-toolchain.toml` (via `rust-overlay`) with Linux, Android, Windows, and `wasm32-unknown-unknown` targets |
 | `nixosModules.default` (alias `nixosModules.brulion`) | NixOS module (`modules.nixos.{options,desktop,web,mcp,acp}`): `programs.brulion` (the desktop app, `brulion-cli`, Web Clipper manifests, autostart in the tray), `services.brulion-web` (the Rust+WASM browser edition through nginx), `services.brulion-mcp` (the remote MCP server for claude.ai and ChatGPT), and `services.brulion-acp` (AI agents of this machine for the app on a phone) |
-| `overlays.default` | adds `pkgs.brulion`, `pkgs.brulion-tauri`, `pkgs.brulion-cli`, and `pkgs.brulion-cli-rs` (built with the nixpkgs of whoever uses the overlay) |
+| `overlays.default` | adds `pkgs.brulion`, `pkgs.brulion-tauri`, `pkgs.brulion-gtk4`, `pkgs.brulion-native`, `pkgs.brulion-cli`, and `pkgs.brulion-cli-rs` (built with the nixpkgs of whoever uses the overlay) |
 | `devShells.<system>.default` | developer environment (pinned Rust toolchain with all targets, `cargo-deny`, `nodejs_22`, `pkg-config`, Linux Tauri/WebKitGTK/GTK3 libraries from `nix/packages/tauri.nix`, and `git-hooks-nix` pre-commit hooks: `gitleaks`, `nixfmt`, `statix`, `deadnix`) |
 | `checks.<system>.*` | `brulion` (Tauri v2 desktop package + Rust workspace tests + `.desktop` validation), `brulion-cli` (CLI package + end-to-end `installCheckPhase`), `nixos-module` (module evaluation + nginx/systemd/autostart checks), `pre-commit` (`gitleaks`, `nixfmt`, `statix`, `deadnix`), and `web-vm` and `acp-vm` (x86_64-linux NixOS VM tests) |
 | `formatter.<system>` | `nix fmt` (`nixfmt-tree` for all `.nix` files) |
@@ -73,7 +75,7 @@ Updating to the latest version from GitHub: `nix flake update brulion` in `/etc/
 | Option | Default | Description |
 |---|---|---|
 | `enable` | `false` | installs the Brulion desktop app (`package`) and pure-Rust `brulion-cli` (`cliPackage`) in `environment.systemPackages` |
-| `package` | `brulion.packages.<system>.default` | the Tauri v2 desktop package (`nix/packages/tauri.nix`), e.g. `pkgs.brulion` from the overlay or your own build |
+| `package` | `brulion.packages.<system>.default` | the desktop package (`nix/packages/tauri.nix`, or `pkgs.brulion-gtk4` / `pkgs.brulion-native` for the native GTK4/Libadwaita shell), e.g. `pkgs.brulion` from the overlay or your own build |
 | `cliPackage` | `brulion.packages.<system>.brulion-cli` | standalone pure-Rust `brulion-cli` package (`nix/packages/cli-rs.nix`), installed alongside the desktop app and used for the Web Clipper's native messaging host manifests |
 | `autostart` | `false` | an entry `/etc/xdg/autostart/io.github.januszbit.brulion.desktop` that runs `brulion --hidden` at login: the app starts hidden in the system tray |
 | `webClipper` | `true` | connects Chromium, Chrome, Edge, Brave and `programs.firefox` to the Web Clipper extension using the native messaging host manifests from `cliPackage` ([below](#web-clipper-browser-extension)) |
@@ -93,7 +95,7 @@ The packages alone (the flake input passed to the modules through `specialArgs =
 ```
 
 or the overlay: `nixpkgs.overlays = [ brulion.overlays.default ];` and `pkgs.brulion` (alias
-`pkgs.brulion-tauri`) / `pkgs.brulion-cli` (alias `pkgs.brulion-cli-rs`).
+`pkgs.brulion-tauri`), `pkgs.brulion-gtk4` (alias `pkgs.brulion-native`), or `pkgs.brulion-cli` (alias `pkgs.brulion-cli-rs`).
 Trying it out without installing:
 
 ```sh
@@ -192,9 +194,10 @@ offers the commands as MCP tools. It is installed automatically alongside the de
 environment.systemPackages = [ brulion.packages.${pkgs.stdenv.hostPlatform.system}.brulion-cli ];
 ```
 
-The package ships `bin/brulion-cli`, a `bin/brulion-cli-rs` compatibility symlink, the agent skill
-at `share/brulion/agent-skills/brulion/SKILL.md`, and the Web Clipper native messaging host
-manifests. Or run it without installing:
+The package ships `bin/brulion-cli`, a `bin/brulion-cli-rs` compatibility symlink, the agent skills
+at `share/brulion/agent-skills/brulion/SKILL.md` (using Brulion) and
+`share/brulion/agent-skills/brulion-extensions/SKILL.md` (creating WASM ABI v2 extensions), and the
+Web Clipper native messaging host manifests. Or run it without installing:
 `nix run github:janusz-bit/brulion#brulion-cli -- --vault ~/Notatki task list`.
 
 An agent on a different computer than the app gets the notes as a **synced folder** —
@@ -230,8 +233,9 @@ You add the `Brulion` folder in the Syncthing panel on both computers (on the Pi
 commands (replacing a whole page, moving, deleting) appear only with
 `--allow-destructive`. Every change by the agent goes into the version history with the description
 "Replaced from the command line (agent)" — on the device where `brulion-cli` runs (device state in the
-agent user's `~/.local/share/Brulion/Brulion/vaults/<id>`). A guide for the agent (agentskills
-format) is in the package: `share/brulion/agent-skills/brulion/SKILL.md`.
+agent user's `~/.local/share/Brulion/Brulion/vaults/<id>`). Guides for AI agents (Agent Skills
+format) are in the package: `share/brulion/agent-skills/brulion/SKILL.md` (using Brulion) and
+`share/brulion/agent-skills/brulion-extensions/SKILL.md` (authoring WASM extensions).
 
 **Reminders** added by the agent ring where the app runs: on the computer (in the
 tray, `autostart = true`) and on the phone, once the app sees the change. `brulion-cli` itself
@@ -603,7 +607,7 @@ What `nix flake check` checks (also verified in CI by `.github/workflows/nix-rus
 | Check | What it does |
 |---|---|
 | `brulion` | builds the Tauri v2 desktop app (`nix/packages/tauri.nix`) with `doCheck = true`, runs `cargo test --workspace` (including IPC checks against `docs/TAURI.md`), and runs `desktop-file-validate` on the installed `.desktop` file |
-| `brulion-cli` | builds the pure-Rust CLI (`nix/packages/cli-rs.nix`) and runs `installCheckPhase`: `brulion-cli` / `brulion-cli-rs` version, `init`, natural-date `capture`, `info`, `help`, agent `SKILL.md`, and Firefox/Chromium Web Clipper native messaging manifests |
+| `brulion-cli` | builds the pure-Rust CLI (`nix/packages/cli-rs.nix`) and runs `installCheckPhase`: `brulion-cli` / `brulion-cli-rs` version, `init`, natural-date `capture`, `info`, `help`, agent skills (`brulion` and `brulion-extensions`), and Firefox/Chromium Web Clipper native messaging manifests |
 | `nixos-module` | evaluates minimal NixOS configurations with `programs.brulion` (+ autostart & Web Clipper), `services.brulion-web` (+ Nextcloud proxy, `basePath`, `release`, `frameAncestors`, missing-package assertion), `services.brulion-mcp`, and `services.brulion-acp`; validates `nginx.conf` (`gixy`), the autostart entry (`desktop-file-validate`), systemd units, and admin wrappers |
 | `pre-commit` | runs `git-hooks-nix` hooks: `nixfmt`, `statix`, `deadnix`, and `gitleaks` |
 | `web-vm` (x86_64 only, needs KVM) | boots a NixOS VM testing `services.brulion-web` (MIME types, gzip/brotli precompression, cache headers & ETag, `basePath` redirect, Nextcloud WebDAV proxy with Polish paths, cookie stripping, and large `PUT`), `programs.brulion` (`brulion`, `brulion-cli`, desktop/autostart files), and `services.brulion-mcp` (hardened systemd service, password, OAuth sign-in, write tool call, revoke) |
@@ -625,12 +629,15 @@ stick to lightweight checks locally (`nix fmt`, `nix flake check --no-build`) an
 | `nix/packages/tauri.nix` | Tauri v2 desktop app (`packages.<system>.brulion`, `default`, `brulion-tauri`; reads version from `src-tauri/tauri.conf.json`) |
 | `nix/packages/tauri-npm-deps.nix` | fixed-output npm dependency cache for `web/package-lock.json` (updated with `scripts/update-nix-npm-hash.sh`) |
 | `nix/packages/cli-rs.nix` | standalone pure-Rust `brulion-cli` (`packages.<system>.brulion-cli`, `brulion-cli-rs`; reads version from `rust/Cargo.toml`) |
+| `nix/packages/blood-toolchain.nix` | pinned `anomalyco/blood` `v0.0.30` offline compiler toolchain (`packages.<system>.blood-toolchain`) |
+| `nix/packages/native-gtk4.nix` | native Linux GTK4 / Libadwaita shell (`packages.<system>.brulion-gtk4`, `brulion-native`) |
+| `nix/packages/ci-app.nix`, `ci-app-wrap.nix`, `desktop-runtime-inputs.nix` | CI desktop binary Nix wrapper and shared Linux runtime library list |
 | `nix/packages/rust-sources.nix` | filters `rust/` without the superseded `atrament-*` workspace |
 | `nix/packages/android-sign.nix` | `packages.<system>.brulion-android-sign`: runtime APK/AAB signing helper (keystores never enter the Nix store) |
 | `nix/packages/web-release.nix` | fetches `brulion-web-wasm-<version>.zip` from a GitHub release |
 | `nix/packages/web-site.nix` | copies a Rust+WASM browser build with precompressed `.gz`/`.br` files |
 | `nix/tests/` | `module-eval.nix`, `web-vm.nix`, `acp-vm.nix`, `fake-web-build.nix` (stand-in Rust+WASM site for tests), `mcp-flow.py`, `acp-flow.py` |
-| `packaging/` | `io.github.januszbit.brulion.desktop`, `.metainfo.xml`, 256 px PNG icon, `agent/brulion/SKILL.md` (guide for AI agents) |
+| `packaging/` | `io.github.januszbit.brulion.desktop`, `.metainfo.xml`, 256 px PNG icon, `agent/brulion/` and `agent/brulion-extensions/` (AI agent skills) |
 
 The PNG icon is generated from `assets/logo.svg`; after a logo change:
 
