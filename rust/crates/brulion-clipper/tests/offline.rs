@@ -3,9 +3,10 @@ use brulion_clipper::offline::{
     classify_offline_url, clippings_folder_for_language, extract_bluesky_at_uri_from_html,
     extract_readable_html, parse_bluesky_thread_json, parse_oembed_payload, parse_reddit_post_json,
     parse_verified_social_oembed_html, parse_verified_x_oembed_html, parse_webpage_preview,
-    parse_x_syndication_json, render_bluesky_offline_blockquote, render_embed_markdown,
-    render_reddit_offline_blockquote, render_webpage_archive_note, render_webpage_inline_summary,
-    render_x_offline_blockquote, sanitize_archive_title,
+    parse_x_enrichment_json, parse_x_syndication_json, render_bluesky_offline_blockquote,
+    render_embed_markdown, render_reddit_offline_blockquote, render_webpage_archive_note,
+    render_webpage_inline_summary, render_x_offline_blockquote, sanitize_archive_title,
+    x_image_fallback_url,
 };
 use brulion_markdown::socialembed::{SocialEmbedProvider, parse_social_embed_html};
 use brulion_markdown::xembed::parse_x_embed_html;
@@ -76,15 +77,22 @@ fn builds_allowlisted_fetch_plans_for_each_kind() {
     assert!(
         xp.primary
             .url
-            .starts_with("https://publish.twitter.com/oembed?url=")
+            .starts_with("https://publish.x.com/oembed?url=")
     );
     assert!(xp.primary.url.contains("omit_script=true"));
     assert!(xp.primary.url.contains("dnt=true"));
+    assert_eq!(
+        xp.enrichment.as_ref().unwrap().url,
+        "https://api.fxtwitter.com/status/12345"
+    );
+    let steps = xp.enrichment_steps();
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[0].url, "https://api.fxtwitter.com/status/12345");
+    assert_eq!(steps[1].url, "https://api.vxtwitter.com/i/status/12345");
     assert!(
-        xp.enrichment
-            .unwrap()
+        steps[2]
             .url
-            .starts_with("https://cdn.syndication.twimg.com/tweet-result?id=12345")
+            .starts_with("https://cdn.syndication.twimg.com/tweet-result?id=12345&lang=en&token=")
     );
 
     let bsky = classify_offline_url(
@@ -322,4 +330,224 @@ fn extracts_readable_html_and_formats_archive_and_summary() {
         append_saved_images(&media, &["![[thumb.jpg]]".to_owned()]),
         format!("{media}\n\n![[thumb.jpg]]")
     );
+}
+
+#[test]
+fn fxtwitter_v1_and_v2_extract_photos_video_thumbs_and_reject_errors_and_bad_hosts() {
+    let fx_v1 = r#"{
+        "code": 200,
+        "tweet": {
+            "id": "440322224407314432",
+            "text": "Skrot",
+            "raw_text": { "text": "Zażółć gęślą jaźń — ąćęłńóśźż!" },
+            "lang": "pl",
+            "created_at": "Mon Mar 03 03:06:13 +0000 2014",
+            "author": { "name": "Anna Żółć", "screen_name": "anna_dev" },
+            "media": {
+                "photos": [
+                    { "url": "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=orig" },
+                    { "url": "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg" },
+                    { "url": "https://evil.example/tracker.jpg" },
+                    { "url": "http://127.0.0.1/ssrf.png" }
+                ],
+                "all": [
+                    { "type": "photo", "url": "https://pbs.twimg.com/media/SecondPhoto.png?name=orig" },
+                    { "type": "video", "url": "https://video.twimg.com/ext_tw_video/1.mp4", "thumbnail_url": "https://pbs.twimg.com/ext_tw_video_thumb/1/img/thumb.jpg" }
+                ],
+                "videos": [
+                    { "thumbnail_url": "https://pbs.twimg.com/tweet_video_thumb/gif_thumb.jpg" }
+                ]
+            }
+        }
+    }"#
+    .as_bytes();
+    let enr_v1 = parse_x_enrichment_json(fx_v1).expect("fx v1");
+    assert_eq!(
+        enr_v1.text.as_deref(),
+        Some("Zażółć gęślą jaźń — ąćęłńóśźż!")
+    );
+    assert_eq!(enr_v1.author_name.as_deref(), Some("Anna Żółć"));
+    assert_eq!(enr_v1.author_handle.as_deref(), Some("anna_dev"));
+    assert_eq!(enr_v1.lang.as_deref(), Some("pl"));
+    assert_eq!(
+        enr_v1.image_urls,
+        vec![
+            "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=orig",
+            "https://pbs.twimg.com/media/SecondPhoto.png?name=orig",
+            "https://pbs.twimg.com/ext_tw_video_thumb/1/img/thumb.jpg",
+            "https://pbs.twimg.com/tweet_video_thumb/gif_thumb.jpg",
+        ]
+    );
+
+    // FxTwitter v2 status shape + article cover_media + card fallback excluded when photos exist.
+    let fx_v2 = r#"{
+        "code": 200,
+        "status": {
+            "type": "status",
+            "text": "Artykuł",
+            "author": { "name": "Jan", "screen_name": "jan" },
+            "created_at": "2026-12-30",
+            "lang": "pl",
+            "media": {
+                "photos": [
+                    { "url": "https://pbs.twimg.com/media/V2Photo.jpg?name=orig" }
+                ]
+            },
+            "article": {
+                "cover_media": {
+                    "media_info": { "original_img_url": "https://pbs.twimg.com/media/ArticleCover.jpg" }
+                }
+            },
+            "card": {
+                "image": { "url": "https://pbs.twimg.com/card_img/123.jpg" }
+            }
+        }
+    }"#
+    .as_bytes();
+    let enr_v2 = parse_x_enrichment_json(fx_v2).expect("fx v2");
+    assert_eq!(
+        enr_v2.image_urls,
+        vec![
+            "https://pbs.twimg.com/media/V2Photo.jpg?name=orig",
+            "https://pbs.twimg.com/media/ArticleCover.jpg",
+        ]
+    );
+
+    // FxTwitter v2 thread[0] shape + card image fallback when no media/article images exist.
+    let fx_thread = r#"{
+        "code": 200,
+        "thread": [
+            {
+                "type": "status",
+                "text": "Wątek",
+                "author": { "name": "Marek", "screen_name": "marek" },
+                "card": {
+                    "image": { "url": "https://pbs.twimg.com/card_img/999.jpg" }
+                }
+            }
+        ]
+    }"#
+    .as_bytes();
+    let enr_thread = parse_x_enrichment_json(fx_thread).expect("fx v2 thread");
+    assert_eq!(
+        enr_thread.image_urls,
+        vec!["https://pbs.twimg.com/card_img/999.jpg"]
+    );
+
+    // Error envelopes and tombstones are rejected so callers fall back to the next endpoint.
+    let err_404 = br#"{"code":404,"message":"NOT_FOUND"}"#;
+    assert!(parse_x_enrichment_json(err_404).is_none());
+    let err_with_tweet = br#"{"code":404,"tweet":{"text":"stale"}}"#;
+    assert!(parse_x_enrichment_json(err_with_tweet).is_none());
+    let tombstone = br#"{"code":200,"status":{"type":"tombstone","reason":"deleted"}}"#;
+    assert!(parse_x_enrichment_json(tombstone).is_none());
+}
+
+#[test]
+fn vxtwitter_extracts_images_and_video_thumbs_and_skips_mp4_hosts() {
+    let vx = r#"{
+        "user_name": "The Ellen Show",
+        "user_screen_name": "TheEllenShow",
+        "date": "Mon Mar 03 03:06:13 +0000 2014",
+        "lang": "en",
+        "text": "If only Bradley's arm was longer. Best photo ever. #oscars",
+        "mediaURLs": [
+            "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg",
+            "https://video.twimg.com/ext_tw_video/clip.mp4",
+            "https://evil.example/photo.jpg"
+        ],
+        "media_extended": [
+            {
+                "type": "image",
+                "url": "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=orig",
+                "thumbnail_url": "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg"
+            },
+            {
+                "type": "video",
+                "url": "https://video.twimg.com/ext_tw_video/clip.mp4",
+                "thumbnail_url": "https://pbs.twimg.com/ext_tw_video_thumb/clip.jpg"
+            },
+            {
+                "type": "gif",
+                "url": "https://video.twimg.com/tweet_video/loop.mp4",
+                "thumbnail_url": "https://pbs.twimg.com/tweet_video_thumb/loop.jpg"
+            }
+        ]
+    }"#
+    .as_bytes();
+    let enr = parse_x_enrichment_json(vx).expect("vxtwitter");
+    assert_eq!(enr.author_name.as_deref(), Some("The Ellen Show"));
+    assert_eq!(enr.author_handle.as_deref(), Some("TheEllenShow"));
+    assert_eq!(
+        enr.image_urls,
+        vec![
+            "https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=orig",
+            "https://pbs.twimg.com/ext_tw_video_thumb/clip.jpg",
+            "https://pbs.twimg.com/tweet_video_thumb/loop.jpg",
+        ]
+    );
+}
+
+#[test]
+fn x_image_fallback_url_downgrades_orig_to_large_on_pbs_only() {
+    assert_eq!(
+        x_image_fallback_url("https://pbs.twimg.com/media/ABC.jpg?name=orig"),
+        Some("https://pbs.twimg.com/media/ABC.jpg?name=large".to_owned())
+    );
+    assert_eq!(
+        x_image_fallback_url("https://pbs.twimg.com/media/ABC?format=jpg&name=orig"),
+        Some("https://pbs.twimg.com/media/ABC?format=jpg&name=large".to_owned())
+    );
+    assert_eq!(
+        x_image_fallback_url("https://pbs.twimg.com/media/ABC.jpg?name=medium"),
+        None
+    );
+    assert_eq!(
+        x_image_fallback_url("https://pbs.twimg.com/media/ABC.jpg"),
+        None
+    );
+    assert_eq!(
+        x_image_fallback_url("https://evil.example/media/ABC.jpg?name=orig"),
+        None
+    );
+    assert_eq!(
+        x_image_fallback_url("http://pbs.twimg.com/media/ABC.jpg?name=orig"),
+        None
+    );
+}
+
+#[test]
+fn long_x_note_tweet_prefers_untruncated_enrichment_text() {
+    let oembed_json = r#"{
+        "author_name": "Autor",
+        "html": "<blockquote class=\"twitter-tweet\"><p lang=\"pl\" dir=\"ltr\">Krótki początek długiego wpisu…</p>&mdash; Autor (@autor) <a href=\"https://x.com/autor/status/999\">30 grudnia 2026</a></blockquote>"
+    }"#
+    .as_bytes();
+    let verified = parse_verified_x_oembed_html(
+        parse_oembed_payload(oembed_json)
+            .unwrap()
+            .html
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    let long_body = "Zażółć gęślą jaźń — ".repeat(22);
+    assert!(long_body.chars().count() > 280);
+    let enr = brulion_clipper::offline::SocialEnrichment {
+        text: Some(long_body.clone()),
+        author_name: Some("Autor".to_owned()),
+        author_handle: Some("autor".to_owned()),
+        date_label: Some("30 grudnia 2026".to_owned()),
+        lang: Some("pl".to_owned()),
+        ..Default::default()
+    };
+    let bq = render_x_offline_blockquote(
+        "https://x.com/autor/status/999",
+        Some(&verified),
+        Some(&enr),
+    );
+    assert!(bq.contains(long_body.trim()));
+    assert!(!bq.contains("Krótki początek długiego wpisu…"));
+    let rt = parse_x_embed_html(&bq).expect("roundtrip long note tweet");
+    assert_eq!(rt.status_id, "999");
 }

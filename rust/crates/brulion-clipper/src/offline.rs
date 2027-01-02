@@ -7,7 +7,7 @@
 //!   (public `http://` / `https://` only; rejects userinfo credentials, control chars, >2048 bytes,
 //!   and loopback/RFC1918/link-local/CGNAT/ULA/local-DNS hosts).
 //! * Fetch plans point solely to allowlisted public unauthenticated endpoints (official oEmbed,
-//!   public syndication / ATProto / Reddit JSON enrichment, or the target page itself).
+//!   public FxTwitter / VxTwitter / syndication / ATProto / Reddit JSON enrichment, or the target page itself).
 //! * Zero raw untrusted network HTML is ever emitted into Markdown: social blockquotes are parsed
 //!   through `brulion-markdown::{xembed,socialembed}` and re-serialized strictly HTML-escaped with
 //!   zero `<script>` tags so they safely round-trip back through the offline parsers.
@@ -119,6 +119,21 @@ pub struct FetchStep {
 pub struct OfflineFetchPlan {
     pub primary: FetchStep,
     pub enrichment: Option<FetchStep>,
+    pub enrichment_fallbacks: Vec<FetchStep>,
+}
+
+impl OfflineFetchPlan {
+    /// Ordered enrichment steps to try until one yields parsed metadata/images.
+    pub fn enrichment_steps(&self) -> Vec<&FetchStep> {
+        let mut out = Vec::with_capacity(1 + self.enrichment_fallbacks.len());
+        if let Some(step) = &self.enrichment {
+            out.push(step);
+        }
+        for step in &self.enrichment_fallbacks {
+            out.push(step);
+        }
+        out
+    }
 }
 
 /// Parsed social/media payload extracted from allowlisted enrichment JSON.
@@ -284,25 +299,48 @@ pub fn build_fetch_plan(target: &OfflineTarget) -> OfflineFetchPlan {
     let enc_url = percent_encode_query(&target.canonical_url);
     match target.kind {
         OfflineArchiveKind::XPost => {
-            let enrichment = target.item_id.as_deref().map(|id| FetchStep {
-                url: format!(
-                    "https://cdn.syndication.twimg.com/tweet-result?id={}&lang=en",
-                    percent_encode_query(id)
-                ),
-                format: FetchFormat::Json,
-                max_bytes: MAX_SOCIAL_JSON_BYTES,
-                accept: "application/json",
-            });
+            let (enrichment, enrichment_fallbacks) = match target.item_id.as_deref() {
+                Some(id) => {
+                    let enc_id = percent_encode_query(id);
+                    let token = x_syndication_token(id);
+                    (
+                        Some(FetchStep {
+                            url: format!("https://api.fxtwitter.com/status/{enc_id}"),
+                            format: FetchFormat::Json,
+                            max_bytes: MAX_SOCIAL_JSON_BYTES,
+                            accept: "application/json",
+                        }),
+                        vec![
+                            FetchStep {
+                                url: format!("https://api.vxtwitter.com/i/status/{enc_id}"),
+                                format: FetchFormat::Json,
+                                max_bytes: MAX_SOCIAL_JSON_BYTES,
+                                accept: "application/json",
+                            },
+                            FetchStep {
+                                url: format!(
+                                    "https://cdn.syndication.twimg.com/tweet-result?id={enc_id}&lang=en&token={token}"
+                                ),
+                                format: FetchFormat::Json,
+                                max_bytes: MAX_SOCIAL_JSON_BYTES,
+                                accept: "application/json",
+                            },
+                        ],
+                    )
+                }
+                None => (None, Vec::new()),
+            };
             OfflineFetchPlan {
                 primary: FetchStep {
                     url: format!(
-                        "https://publish.twitter.com/oembed?url={enc_url}&omit_script=true&dnt=true"
+                        "https://publish.x.com/oembed?url={enc_url}&omit_script=true&dnt=true"
                     ),
                     format: FetchFormat::Json,
                     max_bytes: MAX_OEMBED_RESPONSE_BYTES,
                     accept: "application/json",
                 },
                 enrichment,
+                enrichment_fallbacks,
             }
         }
         OfflineArchiveKind::BlueskyPost => {
@@ -315,6 +353,7 @@ pub fn build_fetch_plan(target: &OfflineTarget) -> OfflineFetchPlan {
                     accept: "application/json",
                 },
                 enrichment,
+                enrichment_fallbacks: Vec::new(),
             }
         }
         OfflineArchiveKind::RedditPost => {
@@ -351,6 +390,7 @@ pub fn build_fetch_plan(target: &OfflineTarget) -> OfflineFetchPlan {
                     accept: "application/json",
                 },
                 enrichment,
+                enrichment_fallbacks: Vec::new(),
             }
         }
         OfflineArchiveKind::YouTube => OfflineFetchPlan {
@@ -361,6 +401,7 @@ pub fn build_fetch_plan(target: &OfflineTarget) -> OfflineFetchPlan {
                 accept: "application/json",
             },
             enrichment: None,
+            enrichment_fallbacks: Vec::new(),
         },
         OfflineArchiveKind::Media => {
             let endpoint = match target.provider.as_str() {
@@ -387,6 +428,7 @@ pub fn build_fetch_plan(target: &OfflineTarget) -> OfflineFetchPlan {
                     accept: "application/json",
                 },
                 enrichment: None,
+                enrichment_fallbacks: Vec::new(),
             }
         }
         OfflineArchiveKind::Developer | OfflineArchiveKind::WebPage => OfflineFetchPlan {
@@ -397,8 +439,53 @@ pub fn build_fetch_plan(target: &OfflineTarget) -> OfflineFetchPlan {
                 accept: "text/html,application/xhtml+xml",
             },
             enrichment: None,
+            enrichment_fallbacks: Vec::new(),
         },
     }
+}
+
+/// Computes the deterministic `react-tweet`-style token for `cdn.syndication.twimg.com/tweet-result`.
+fn x_syndication_token(status_id: &str) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let Ok(id) = status_id.trim().parse::<f64>() else {
+        return "x".to_owned();
+    };
+    if !id.is_finite() || id <= 0.0 {
+        return "x".to_owned();
+    }
+    let val = (id / 1e15) * std::f64::consts::PI;
+    if !val.is_finite() || val < 0.0 {
+        return "x".to_owned();
+    }
+
+    let mut int_part = val.trunc() as u64;
+    let mut frac_part = val.fract();
+    let mut out = String::with_capacity(20);
+
+    let mut int_digits = Vec::new();
+    while int_part > 0 {
+        int_digits.push(DIGITS[(int_part % 36) as usize] as char);
+        int_part /= 36;
+    }
+    for ch in int_digits.into_iter().rev() {
+        if ch != '0' {
+            out.push(ch);
+        }
+    }
+
+    for _ in 0..12 {
+        frac_part *= 36.0;
+        let digit = (frac_part.trunc() as usize).min(35);
+        frac_part -= digit as f64;
+        if digit != 0 {
+            out.push(DIGITS[digit] as char);
+        }
+        if frac_part == 0.0 {
+            break;
+        }
+    }
+
+    if out.is_empty() { "x".to_owned() } else { out }
 }
 
 /// Builds the Bluesky ATProto public thread fetch step for a validated `at://` post URI.
@@ -546,53 +633,156 @@ pub fn parse_oembed_payload(bytes: &[u8]) -> Option<ParsedOEmbed> {
     Some(out)
 }
 
-/// Parses X's public syndication JSON (`cdn.syndication.twimg.com/tweet-result`) strictly
-/// extracting fallback post text/author/date and up to [`MAX_POST_IMAGES`] allowlisted
-/// `https://pbs.twimg.com/...` photo/poster URLs.
-pub fn parse_x_syndication_json(bytes: &[u8]) -> Option<SocialEnrichment> {
-    if bytes.is_empty() || bytes.len() > MAX_SOCIAL_JSON_BYTES {
+/// Allowed X image CDN hosts (strictly HTTPS raster images; never `video.twimg.com`).
+const ALLOWED_X_IMAGE_HOSTS: &[&str] = &["pbs.twimg.com"];
+
+/// Returns a lower-resolution `pbs.twimg.com` fallback URL when `url` requests `?name=orig`
+/// (replacing `name=orig` with `name=large`), so oversized original uploads can still be archived
+/// offline. Returns `None` for non-`pbs.twimg.com` hosts or URLs without `name=orig`.
+pub fn x_image_fallback_url(url: &str) -> Option<String> {
+    if !is_allowed_host_or_sub(url, ALLOWED_X_IMAGE_HOSTS) {
         return None;
     }
-    let root = parse_json(bytes).ok()?;
+    let (without_frag, frag) = match url.split_once('#') {
+        Some((before, f)) => (before, Some(f)),
+        None => (url, None),
+    };
+    let (base, query) = without_frag.split_once('?')?;
+    let mut changed = false;
+    let mut rebuilt = String::with_capacity(query.len() + 4);
+    for (idx, part) in query.split('&').enumerate() {
+        if idx > 0 {
+            rebuilt.push('&');
+        }
+        if part == "name=orig" {
+            rebuilt.push_str("name=large");
+            changed = true;
+        } else {
+            rebuilt.push_str(part);
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let mut out = format!("{base}?{rebuilt}");
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    Some(out)
+}
+
+fn canonical_x_image_dedup_key(url: &str) -> String {
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    if let Some((scheme, rest)) = without_query.split_once("://") {
+        let (host, path) = match rest.split_once('/') {
+            Some((h, p)) => (h, p),
+            None => (rest, ""),
+        };
+        format!(
+            "{}://{}/{}",
+            scheme.to_ascii_lowercase(),
+            host.to_ascii_lowercase(),
+            path
+        )
+    } else {
+        without_query.to_owned()
+    }
+}
+
+fn push_unique_x_image_url(out: &mut Vec<String>, candidate: &str) {
+    if out.len() >= MAX_POST_IMAGES {
+        return;
+    }
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() || !is_allowed_host_or_sub(trimmed, ALLOWED_X_IMAGE_HOSTS) {
+        return;
+    }
+    let key = canonical_x_image_dedup_key(trimmed);
+    if !out
+        .iter()
+        .any(|existing| canonical_x_image_dedup_key(existing) == key)
+    {
+        out.push(trimmed.to_owned());
+    }
+}
+
+fn parse_fxtwitter_status(root: &JsonValue, status: &JsonValue) -> Option<SocialEnrichment> {
+    if json_non_empty_str(status, "type").is_some_and(|t| t.eq_ignore_ascii_case("tombstone")) {
+        return None;
+    }
+    // Check explicit numeric error codes when present on the envelope (`code: 404`, etc.).
+    let code_val = root.get("code");
+    if code_val.is_double() && code_val.to_integer_or(200) != 200 {
+        return None;
+    }
+
+    let raw_text_val = status.get("raw_text");
+    let text = json_non_empty_str(raw_text_val, "text")
+        .or_else(|| json_non_empty_str(status, "text"))
+        .map(ToOwned::to_owned);
+    let author = status.get("author");
     let mut out = SocialEnrichment {
-        text: json_non_empty_str(&root, "text").map(ToOwned::to_owned),
-        date_label: json_non_empty_str(&root, "created_at").map(ToOwned::to_owned),
-        lang: json_non_empty_str(&root, "lang").map(ToOwned::to_owned),
+        text,
+        author_name: json_non_empty_str(author, "name").map(ToOwned::to_owned),
+        author_handle: json_non_empty_str(author, "screen_name").map(ToOwned::to_owned),
+        date_label: json_non_empty_str(status, "created_at").map(ToOwned::to_owned),
+        lang: json_non_empty_str(status, "lang").map(ToOwned::to_owned),
         ..SocialEnrichment::default()
     };
 
-    if let Some(user) = root.as_object().and_then(|o| {
-        let v = o.value("user");
-        v.as_object().map(|_| v)
-    }) {
-        out.author_name = json_non_empty_str(user, "name").map(ToOwned::to_owned);
-        out.author_handle = json_non_empty_str(user, "screen_name").map(ToOwned::to_owned);
-    }
-
-    const ALLOWED: &[&str] = &["pbs.twimg.com"];
-    if let Some(photos) = root.as_object().and_then(|o| o.value("photos").as_array()) {
+    let media = status.get("media");
+    if let Some(photos) = media.get("photos").as_array() {
         for photo in photos {
             if let Some(url) = json_non_empty_str(photo, "url") {
-                push_unique_url(&mut out.image_urls, url, ALLOWED, MAX_POST_IMAGES);
+                push_unique_x_image_url(&mut out.image_urls, url);
             }
         }
     }
-    if let Some(details) = root
-        .as_object()
-        .and_then(|o| o.value("mediaDetails").as_array())
-    {
-        for item in details {
-            if let Some(url) = json_non_empty_str(item, "media_url_https") {
-                push_unique_url(&mut out.image_urls, url, ALLOWED, MAX_POST_IMAGES);
+    if let Some(all) = media.get("all").as_array() {
+        for item in all {
+            match json_non_empty_str(item, "type") {
+                Some("photo") => {
+                    if let Some(url) = json_non_empty_str(item, "url") {
+                        push_unique_x_image_url(&mut out.image_urls, url);
+                    }
+                }
+                Some("video" | "gif") => {
+                    if let Some(thumb) = json_non_empty_str(item, "thumbnail_url") {
+                        push_unique_x_image_url(&mut out.image_urls, thumb);
+                    }
+                }
+                _ => {}
             }
         }
     }
-    if let Some(video) = root.as_object().and_then(|o| {
-        let v = o.value("video");
-        v.as_object().map(|_| v)
-    }) && let Some(poster) = json_non_empty_str(video, "poster")
+    if let Some(videos) = media.get("videos").as_array() {
+        for video in videos {
+            if let Some(thumb) = json_non_empty_str(video, "thumbnail_url") {
+                push_unique_x_image_url(&mut out.image_urls, thumb);
+            }
+        }
+    }
+
+    let article = status.get("article");
+    if let Some(cover_url) = json_non_empty_str(
+        article.get("cover_media").get("media_info"),
+        "original_img_url",
+    ) {
+        push_unique_x_image_url(&mut out.image_urls, cover_url);
+    }
+    if let Some(entities) = article.get("media_entities").as_array() {
+        for entity in entities {
+            if let Some(url) = json_non_empty_str(entity.get("media_info"), "original_img_url") {
+                push_unique_x_image_url(&mut out.image_urls, url);
+            }
+        }
+    }
+
+    if out.image_urls.is_empty()
+        && let Some(card_img) = json_non_empty_str(status.get("card").get("image"), "url")
     {
-        push_unique_url(&mut out.image_urls, poster, ALLOWED, MAX_POST_IMAGES);
+        push_unique_x_image_url(&mut out.image_urls, card_img);
     }
 
     if out.text.is_none()
@@ -603,6 +793,149 @@ pub fn parse_x_syndication_json(bytes: &[u8]) -> Option<SocialEnrichment> {
         return None;
     }
     Some(out)
+}
+
+fn parse_vxtwitter_status(root: &JsonValue) -> Option<SocialEnrichment> {
+    let mut out = SocialEnrichment {
+        text: json_non_empty_str(root, "text").map(ToOwned::to_owned),
+        author_name: json_non_empty_str(root, "user_name").map(ToOwned::to_owned),
+        author_handle: json_non_empty_str(root, "user_screen_name").map(ToOwned::to_owned),
+        date_label: json_non_empty_str(root, "date").map(ToOwned::to_owned),
+        lang: json_non_empty_str(root, "lang").map(ToOwned::to_owned),
+        ..SocialEnrichment::default()
+    };
+
+    if let Some(extended) = root.get("media_extended").as_array() {
+        for item in extended {
+            match json_non_empty_str(item, "type") {
+                Some("image") => {
+                    if let Some(url) = json_non_empty_str(item, "url")
+                        .or_else(|| json_non_empty_str(item, "thumbnail_url"))
+                    {
+                        push_unique_x_image_url(&mut out.image_urls, url);
+                    }
+                }
+                Some("video" | "gif") => {
+                    if let Some(thumb) = json_non_empty_str(item, "thumbnail_url") {
+                        push_unique_x_image_url(&mut out.image_urls, thumb);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(urls) = root.get("mediaURLs").as_array() {
+        for val in urls {
+            if let Some(url) = val.as_str() {
+                push_unique_x_image_url(&mut out.image_urls, url);
+            }
+        }
+    }
+
+    if out.text.is_none()
+        && out.author_name.is_none()
+        && out.author_handle.is_none()
+        && out.image_urls.is_empty()
+    {
+        return None;
+    }
+    Some(out)
+}
+
+fn parse_legacy_x_syndication(root: &JsonValue) -> Option<SocialEnrichment> {
+    let mut out = SocialEnrichment {
+        text: json_non_empty_str(root, "text").map(ToOwned::to_owned),
+        date_label: json_non_empty_str(root, "created_at").map(ToOwned::to_owned),
+        lang: json_non_empty_str(root, "lang").map(ToOwned::to_owned),
+        ..SocialEnrichment::default()
+    };
+
+    let user = root.get("user");
+    if user.is_object() {
+        out.author_name = json_non_empty_str(user, "name").map(ToOwned::to_owned);
+        out.author_handle = json_non_empty_str(user, "screen_name").map(ToOwned::to_owned);
+    }
+
+    if let Some(photos) = root.get("photos").as_array() {
+        for photo in photos {
+            if let Some(url) = json_non_empty_str(photo, "url") {
+                push_unique_x_image_url(&mut out.image_urls, url);
+            }
+        }
+    }
+    if let Some(details) = root.get("mediaDetails").as_array() {
+        for item in details {
+            if let Some(url) = json_non_empty_str(item, "media_url_https") {
+                push_unique_x_image_url(&mut out.image_urls, url);
+            }
+        }
+    }
+    if let Some(poster) = json_non_empty_str(root.get("video"), "poster") {
+        push_unique_x_image_url(&mut out.image_urls, poster);
+    }
+
+    if out.text.is_none()
+        && out.author_name.is_none()
+        && out.author_handle.is_none()
+        && out.image_urls.is_empty()
+    {
+        return None;
+    }
+    Some(out)
+}
+
+/// Parses X post enrichment JSON from any supported unauthenticated endpoint:
+/// FxTwitter v1 (`root.tweet`), FxTwitter v2 (`root.status` or `root.thread[0]`),
+/// VxTwitter (top-level `user_screen_name` / `media_extended` / `mediaURLs`),
+/// or legacy X Syndication (`user` / `photos` / `mediaDetails` / `video.poster`).
+///
+/// Strictly extracts up to [`MAX_POST_IMAGES`] allowlisted `https://pbs.twimg.com/...` URLs
+/// (never `video.twimg.com` or private/arbitrary hosts), deduplicated by canonical path.
+pub fn parse_x_enrichment_json(bytes: &[u8]) -> Option<SocialEnrichment> {
+    if bytes.is_empty() || bytes.len() > MAX_SOCIAL_JSON_BYTES {
+        return None;
+    }
+    let root = parse_json(bytes).ok()?;
+    let root_obj = root.as_object()?;
+
+    // 1. FxTwitter v1 (`tweet`), v2 (`status`), or v2 thread (`thread[0]`).
+    let fx_status = if root_obj.value("tweet").is_object() {
+        Some(root_obj.value("tweet"))
+    } else if root_obj.value("status").is_object() {
+        Some(root_obj.value("status"))
+    } else {
+        root_obj
+            .value("thread")
+            .as_array()
+            .and_then(|arr| arr.first())
+            .filter(|v| v.is_object())
+    };
+    if let Some(status) = fx_status {
+        return parse_fxtwitter_status(&root, status);
+    }
+
+    // Error envelope without tweet/status object (e.g. `{"code":404,"message":"NOT_FOUND"}`).
+    let code_val = root_obj.value("code");
+    if code_val.is_double() && code_val.to_integer_or(200) != 200 {
+        return None;
+    }
+
+    // 2. VxTwitter shape.
+    if root_obj.contains_key("user_screen_name")
+        || root_obj.contains_key("user_name")
+        || root_obj.contains_key("media_extended")
+        || root_obj.contains_key("mediaURLs")
+    {
+        return parse_vxtwitter_status(&root);
+    }
+
+    // 3. Legacy X Syndication shape.
+    parse_legacy_x_syndication(&root)
+}
+
+/// Backward-compatible alias for [`parse_x_enrichment_json`].
+pub fn parse_x_syndication_json(bytes: &[u8]) -> Option<SocialEnrichment> {
+    parse_x_enrichment_json(bytes)
 }
 
 /// Parses Bluesky's public `app.bsky.feed.getPostThread` JSON strictly extracting post
@@ -971,6 +1304,29 @@ fn render_social_runs_html(
     out
 }
 
+fn x_runs_plain_char_len(paragraphs: &[Vec<XEmbedRun>]) -> usize {
+    let mut len = 0usize;
+    for (idx, runs) in paragraphs.iter().enumerate() {
+        if idx > 0 {
+            len += 2;
+        }
+        for run in runs {
+            match run {
+                XEmbedRun::Text(t) => len += t.chars().count(),
+                XEmbedRun::Link { label, href } => {
+                    len += if label.is_empty() {
+                        href.chars().count()
+                    } else {
+                        label.chars().count()
+                    };
+                }
+                XEmbedRun::Break => len += 1,
+            }
+        }
+    }
+    len
+}
+
 /// Renders a canonical, strictly HTML-escaped, zero-`<script>` X post `<blockquote>`
 /// guaranteed to round-trip back through `brulion-markdown::xembed::parse_x_embed_html`.
 pub fn render_x_offline_blockquote(
@@ -997,11 +1353,20 @@ pub fn render_x_offline_blockquote(
         .or_else(|| enrichment.and_then(|e| e.date_label.as_deref()))
         .unwrap_or("x.com");
 
+    let enr_text = enrichment.and_then(|e| e.text.as_deref());
     let body_html = if let Some(p) = parsed
         && !p.paragraphs.is_empty()
     {
-        render_x_runs_html(&p.paragraphs, lang, dir)
-    } else if let Some(text) = enrichment.and_then(|e| e.text.as_deref()) {
+        let oembed_len = x_runs_plain_char_len(&p.paragraphs);
+        if let Some(full) = enr_text
+            && full.chars().count() > 280
+            && full.chars().count() > oembed_len
+        {
+            render_plain_text_paragraphs_html(full, lang, dir)
+        } else {
+            render_x_runs_html(&p.paragraphs, lang, dir)
+        }
+    } else if let Some(text) = enr_text {
         render_plain_text_paragraphs_html(text, lang, dir)
     } else {
         String::new()

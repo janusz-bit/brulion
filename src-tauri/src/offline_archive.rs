@@ -36,9 +36,9 @@ use brulion_clipper::offline::{
     clippings_folder_for_language, extract_bluesky_at_uri_from_html, extract_readable_html,
     parse_bluesky_thread_json, parse_oembed_payload, parse_reddit_post_json,
     parse_verified_social_oembed_html, parse_verified_x_oembed_html, parse_webpage_preview,
-    parse_x_syndication_json, render_bluesky_offline_blockquote, render_embed_markdown,
+    parse_x_enrichment_json, render_bluesky_offline_blockquote, render_embed_markdown,
     render_reddit_offline_blockquote, render_webpage_archive_note, render_webpage_inline_summary,
-    render_x_offline_blockquote, sanitize_archive_title,
+    render_x_offline_blockquote, sanitize_archive_title, x_image_fallback_url,
 };
 use brulion_qt::base64;
 use brulion_qurl::{ParsingMode, Url as QUrl};
@@ -411,14 +411,33 @@ async fn download_and_save_images<R: Runtime>(
             failed += 1;
             continue;
         }
-        match download_raster_image(client, url).await {
-            Ok((bytes, fmt)) => {
+        let downloaded = match download_raster_image(client, url).await {
+            Ok(res) => Ok((url.clone(), res)),
+            Err(err) => {
+                if let Some(fallback) = x_image_fallback_url(url) {
+                    download_raster_image(client, &fallback)
+                        .await
+                        .map(|res| (fallback, res))
+                } else {
+                    Err(err)
+                }
+            }
+        };
+        match downloaded {
+            Ok((effective_url, (bytes, fmt))) => {
                 if total_bytes.saturating_add(bytes.len()) > MAX_ARCHIVE_TOTAL_IMAGE_BYTES {
                     results.push(None);
                     failed += 1;
                     continue;
                 }
-                match save_attachment_to_vault(app, backend, url, &bytes, fmt, for_page_id) {
+                match save_attachment_to_vault(
+                    app,
+                    backend,
+                    &effective_url,
+                    &bytes,
+                    fmt,
+                    for_page_id,
+                ) {
                     Ok((_path, embed)) => {
                         total_bytes = total_bytes.saturating_add(bytes.len());
                         saved += 1;
@@ -558,7 +577,7 @@ pub async fn offline_archive_url<R: Runtime>(
                 &client,
                 &target,
                 &plan.primary,
-                plan.enrichment.as_ref(),
+                &plan.enrichment_steps(),
                 for_page_id,
             )
             .await
@@ -611,7 +630,7 @@ async fn archive_x_post<R: Runtime>(
     client: &reqwest::Client,
     target: &OfflineTarget,
     primary: &FetchStep,
-    enrichment_step: Option<&FetchStep>,
+    enrichment_steps: &[&FetchStep],
     for_page_id: Option<&str>,
 ) -> Result<OfflineArchiveResultDto, String> {
     let oembed = fetch_step(client, primary)
@@ -622,14 +641,15 @@ async fn archive_x_post<R: Runtime>(
         .as_ref()
         .and_then(|o| o.html.as_deref())
         .and_then(parse_verified_x_oembed_html);
-    let enrichment: Option<SocialEnrichment> = if let Some(step) = enrichment_step {
-        fetch_step(client, step)
-            .await
-            .ok()
-            .and_then(|(_, bytes)| parse_x_syndication_json(&bytes))
-    } else {
-        None
-    };
+    let mut enrichment: Option<SocialEnrichment> = None;
+    for step in enrichment_steps {
+        if let Ok((_, bytes)) = fetch_step(client, step).await
+            && let Some(parsed) = parse_x_enrichment_json(&bytes)
+        {
+            enrichment = Some(parsed);
+            break;
+        }
+    }
 
     if parsed_bq.is_none() && enrichment.is_none() {
         return Ok(OfflineArchiveResultDto::error(
@@ -1088,5 +1108,34 @@ mod tests {
         assert!(classify_offline_url("http://192.168.0.1/status").is_none());
         assert!(classify_offline_url("https://user:pass@x.com/u/status/1").is_none());
         assert!(classify_offline_url("https://x.com/user/status/123456").is_some());
+    }
+
+    #[test]
+    fn x_plan_has_multi_step_enrichment_and_pbs_fallback_helper() {
+        let target = classify_offline_url("https://x.com/TheEllenShow/status/440322224407314432")
+            .expect("x post");
+        let plan = build_fetch_plan(&target);
+        let steps = plan.enrichment_steps();
+        assert_eq!(steps.len(), 3);
+        assert_eq!(
+            steps[0].url,
+            "https://api.fxtwitter.com/status/440322224407314432"
+        );
+        assert_eq!(
+            steps[1].url,
+            "https://api.vxtwitter.com/i/status/440322224407314432"
+        );
+        assert!(
+            steps[2].url.starts_with(
+                "https://cdn.syndication.twimg.com/tweet-result?id=440322224407314432"
+            )
+        );
+        assert!(steps[2].url.contains("&token="));
+
+        assert_eq!(
+            x_image_fallback_url("https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=orig"),
+            Some("https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=large".to_owned())
+        );
+        assert!(x_image_fallback_url("https://evil.example/a.jpg?name=orig").is_none());
     }
 }
