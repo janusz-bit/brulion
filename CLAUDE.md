@@ -23,6 +23,9 @@ NixOS/Linux, Windows, macOS, Android, and the browser.
   typed RPC contract, and the live app remote-control surface complete and up to date whenever
   adding or changing capabilities — see `docs/CLI.md`, `docs/TAURI.md`, and
   `.agents/skills/app-control/`).
+* **Blood-first rule:** All new code must be written in Blood (`blood/`, `v0.0.30`) unless
+  technically impossible or covered by an explicit exception in `.claude/rules/blood.md` (audited
+  Rust crypto/TLS TCB, thin UI/OS shell chrome, external native runtimes, build/CI glue).
 
 Read before changing code:
 
@@ -45,6 +48,7 @@ Read before changing code:
   normative for every value), `PRODUCT.md` (who Brulion is for, its principles) and
   `docs/REDESIGN.md` (screens and flows).
 * `.claude/rules/design.md` — which component, token and layout band to use, with each rule's test.
+* `.claude/rules/blood.md` — the Blood-first rule for all new code, explicit exceptions, and required verification commands.
 * `docs/UX-BENCHMARK.md` — the task-based UX benchmark against Obsidian and T3 Code
   (`scripts/ux-bench/run-round.sh`), its rubric, each round's scores and Brulion's ranked gaps.
 * `docs/UI-FLOW-SPEC.md` — RFC for fast declarative UI flow specs (`flow-spec.v1`), deterministic

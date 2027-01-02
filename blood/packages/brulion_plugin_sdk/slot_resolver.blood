@@ -1,0 +1,514 @@
+namespace brulion_plugin_sdk
+
+// =============================================================================
+// Pure-Blood 5-Cardinality Typed UI Slot Resolver
+// (1:1 parity with `rust/crates/brulion-app-shell/src/slot_resolver.rs`)
+// Zero ambient authority (`caps: []`), zero `std.crypto`, zero green stubs.
+// =============================================================================
+
+/// Maximum nested `wrap` decorator layers applied around a built-in UI slot.
+pub const MAX_WRAP_DEPTH: u64 = 4u64
+
+/// Default sort order for `list` decorators without an explicit `order`.
+pub const DEFAULT_LIST_ORDER: i32 = 100i32
+
+/// Canonical slot cardinality across the Plugin Kernel ABI v2 UI slot tree.
+@derive(Copy, Eq, Show)
+pub enum SlotCardinality {
+    Single
+    List
+    Keyed
+    Chain
+    Wrap
+}
+
+/// Per-extension and total item caps for a slot.
+@derive(Copy, Eq, Show)
+pub struct SlotLimits {
+    pub per_extension: u64
+    pub total: u64
+}
+
+/// Normalized decorator registration consumed by the 5-cardinality resolver.
+@derive(Eq, Show)
+pub struct SlotDecorator {
+    pub extension: str
+    pub extension_title: str = ""
+    pub generation: u64 = 1u64
+    pub id: str
+    pub slot: str
+    pub cardinality: SlotCardinality = .Wrap
+    pub priority: i32 = 0i32
+    pub order: Option<i32> = .None
+    pub entry_key: str = ""
+    pub view: str
+    pub params: std.json.Value = std.json.Value.Null
+}
+
+/// Filtering policy applied by every cardinality resolver.
+@derive(Eq, Show)
+pub struct SlotResolvePolicy {
+    /// When `true`, Restricted Mode suppresses all non-built-in plugin slots (and any built-in
+    /// currently overridden in `replaced_builtins`).
+    pub restricted_mode: bool = false
+    /// Optional allowlist of enabled + approved/live extension IDs. When `.None`, every extension
+    /// in the input slice is eligible subject to `restricted_mode` and protected-slot guards.
+    pub allowed_extensions: Option<Vec<str>> = .None
+    /// Optional list of built-in extension IDs whose code was overridden by a vault note or live
+    /// load (suppressed in Restricted Mode).
+    pub replaced_builtins: Option<Vec<str>> = .None
+}
+
+/// Result of resolving a `wrap` slot outer-to-inner with cycle detection and `MAX_WRAP_DEPTH`.
+@derive(Eq, Show)
+pub struct WrapResolution {
+    /// Ordered outer-to-inner decorator chain, truncated to at most `MAX_WRAP_DEPTH` entries.
+    pub chain: Vec<SlotDecorator>
+    /// Number of valid, non-cyclic decorators dropped because `chain.len() == MAX_WRAP_DEPTH`.
+    pub truncated: u64
+    /// Number of duplicate `(extension, view)` entries skipped by the cycle guard.
+    pub cycles_skipped: u64
+}
+
+/// Parse a wire cardinality string (`"single" | "list" | "keyed" | "chain" | "wrap"`).
+pub fn parse_slot_cardinality(raw: str) -> SlotCardinality {
+    let s = raw.trim()
+    if s == "single" {
+        return .Single
+    }
+    if s == "list" {
+        return .List
+    }
+    if s == "keyed" {
+        return .Keyed
+    }
+    if s == "chain" {
+        return .Chain
+    }
+    .Wrap
+}
+
+/// Formats a `SlotCardinality` to its canonical ABI v2 wire string.
+pub fn SlotCardinality.as_str(c: SlotCardinality) -> str {
+    match c {
+        .Single => "single"
+        .List => "list"
+        .Keyed => "keyed"
+        .Chain => "chain"
+        .Wrap => "wrap"
+    }
+}
+
+/// Canonical slot ID normalizer (`journals` -> `journal`, `mobileBar` -> `keyboardToolbar`).
+pub fn normalize_slot_id(slot: str) -> str {
+    let s = slot.trim()
+    if s == "journals" {
+        return "journal"
+    }
+    if s == "mobileBar" {
+        return "keyboardToolbar"
+    }
+    s.clone()
+}
+
+/// Normalizes replaceable built-in view ID aliases (`journals` -> `journal`).
+pub fn normalize_replaceable_view_id(raw: str) -> str {
+    let s = raw.trim()
+    if s == "journals" {
+        return "journal"
+    }
+    s.clone()
+}
+
+/// Normalizes legacy or alias built-in extension IDs onto the canonical extension ID.
+pub fn canonical_extension_id(raw: str) -> str {
+    let s = raw.trim()
+    if s == "ext-gym" || s == "gym" || s == "silownia" || s == "siłownia" {
+        return "silownia"
+    }
+    if s == "ext-habits" || s == "habits" || s == "nawyki" {
+        return "nawyki"
+    }
+    if s == "ext-flashcards" || s == "flashcards" || s == "fiszki" {
+        return "fiszki"
+    }
+    if s == "ext-assistant" || s == "assistant" || s == "asystent" {
+        return "asystent"
+    }
+    s.clone()
+}
+
+/// Returns `true` when `raw` refers to one of the four built-in extensions.
+pub fn is_builtin_extension_id(raw: str) -> bool {
+    let c = canonical_extension_id(raw)
+    c == "silownia" || c == "nawyki" || c == "fiszki" || c == "asystent"
+}
+
+/// Returns `true` for protected built-in views/slots (`settings`, `extensions`).
+pub fn is_protected_view_or_slot(slot: str) -> bool {
+    let trimmed = slot.trim()
+    if is_protected_slot(trimmed) {
+        return true
+    }
+    let norm = normalize_replaceable_view_id(trimmed)
+    norm == "settings" || norm == "extensions"
+}
+
+/// Per-extension and total item caps for `slot` (exact parity with `slot_resolver.rs::slot_limits`).
+pub fn slot_limits(slot: str) -> SlotLimits {
+    let norm = normalize_slot_id(slot)
+    if norm == "bottomNav" {
+        return SlotLimits { per_extension: 2u64, total: 2u64 }
+    }
+    if norm == "keyboardToolbar" {
+        return SlotLimits { per_extension: 4u64, total: 8u64 }
+    }
+    if norm == "share" {
+        return SlotLimits { per_extension: 4u64, total: 8u64 }
+    }
+    if norm == "page.header" || norm == "page.footer" {
+        return SlotLimits { per_extension: 4u64, total: 12u64 }
+    }
+    if norm == "agents.composer.controls" {
+        return SlotLimits { per_extension: 2u64, total: 6u64 }
+    }
+    if norm == "agents.composer.below" {
+        return SlotLimits { per_extension: 2u64, total: 4u64 }
+    }
+    if norm == "agents.toolCard" {
+        return SlotLimits { per_extension: 4u64, total: 16u64 }
+    }
+    if norm == "note.blockRenderer" {
+        return SlotLimits { per_extension: 8u64, total: 32u64 }
+    }
+    if norm == "agents.mentionProvider" {
+        return SlotLimits { per_extension: 4u64, total: 16u64 }
+    }
+    SlotLimits { per_extension: 16u64, total: 64u64 }
+}
+
+/// Lowercases ASCII and Polish/German Latin letters in UTF-8 without losing multi-byte characters.
+priv fn unicode_lower_latin(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let n = s.len()
+    let i = 0u64
+    while i < n {
+        let b0 = s.byte(i)
+        if b0 >= 65u8 && b0 <= 90u8 {
+            out.push_byte(b0 + 32u8)
+            i = i + 1u64
+        } else if (b0 == 0xC3u8 || b0 == 0xC4u8 || b0 == 0xC5u8) && i + 1u64 < n {
+            let b1 = s.byte(i + 1u64)
+            // Polish: Ą(C4 84)->ą(C4 85), Ć(C4 86)->ć(C4 87), Ę(C4 98)->ę(C4 99)
+            //         Ł(C5 81)->ł(C5 82), Ń(C5 83)->ń(C5 84), Ó(C3 93)->ó(C3 B3)
+            //         Ś(C5 9A)->ś(C5 9B), Ź(C5 B9)->ź(C5 BA), Ż(C5 BB)->ż(C5 BC)
+            // German: Ä(C3 84)->ä(C3 A4), Ö(C3 96)->ö(C3 B6), Ü(C3 9C)->ü(C3 BC)
+            if b0 == 0xC4u8 && (b1 == 0x84u8 || b1 == 0x86u8 || b1 == 0x98u8) {
+                out.push_byte(0xC4u8)
+                out.push_byte(b1 + 1u8)
+                i = i + 2u64
+            } else if b0 == 0xC5u8 && (b1 == 0x81u8 || b1 == 0x83u8 || b1 == 0x9Au8 || b1 == 0xB9u8 || b1 == 0xBBu8) {
+                out.push_byte(0xC5u8)
+                out.push_byte(b1 + 1u8)
+                i = i + 2u64
+            } else if b0 == 0xC3u8 && (b1 == 0x84u8 || b1 == 0x93u8 || b1 == 0x96u8 || b1 == 0x9Cu8) {
+                out.push_byte(0xC3u8)
+                out.push_byte(b1 + 0x20u8)
+                i = i + 2u64
+            } else {
+                out.push_byte(b0)
+                out.push_byte(b1)
+                i = i + 2u64
+            }
+        } else {
+            out.push_byte(b0)
+            i = i + 1u64
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn str_vec_contains(items: Vec<str>, needle: str) -> bool {
+    for item in items {
+        if item == needle {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_extension_eligible(ext_id: str, policy: SlotResolvePolicy) -> bool {
+    if policy.restricted_mode {
+        if !is_builtin_extension_id(ext_id) {
+            return false
+        }
+        if policy.replaced_builtins is .Some(replaced) {
+            if str_vec_contains(replaced, ext_id) {
+                return false
+            }
+        }
+    }
+    if policy.allowed_extensions is .Some(allowed) {
+        if !str_vec_contains(allowed, ext_id) {
+            return false
+        }
+    }
+    true
+}
+
+/// Lexicographic UTF-8 byte comparison returning `< 0`, `0`, or `> 0`.
+priv fn cmp_str_asc(a: str, b: str) -> i32 {
+    let la = a.len()
+    let lb = b.len()
+    let m = std.num.min<u64>(la, lb)
+    for i in 0..m {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        if ba < bb {
+            return -1i32
+        }
+        if ba > bb {
+            return 1i32
+        }
+    }
+    if la < lb {
+        return -1i32
+    }
+    if la > lb {
+        return 1i32
+    }
+    0i32
+}
+
+/// Returns `true` iff `a` sorts strictly before `b` by `priority` desc, `extension` asc, `id` asc.
+priv fn prio_desc_before(a: SlotDecorator, b: SlotDecorator) -> bool {
+    if a.priority != b.priority {
+        return a.priority > b.priority
+    }
+    let ext_cmp = cmp_str_asc(a.extension, b.extension)
+    if ext_cmp != 0i32 {
+        return ext_cmp < 0i32
+    }
+    cmp_str_asc(a.id, b.id) < 0i32
+}
+
+/// Returns `true` iff `a` sorts strictly before `b` by `order` asc (default 100), then `prio_desc_before`.
+priv fn list_order_before(a: SlotDecorator, b: SlotDecorator) -> bool {
+    let oa = a.order ?? DEFAULT_LIST_ORDER
+    let ob = b.order ?? DEFAULT_LIST_ORDER
+    if oa != ob {
+        return oa < ob
+    }
+    prio_desc_before(a, b)
+}
+
+priv fn sort_by_prio_desc(mut items: Vec<SlotDecorator>) {
+    let n = items.len()
+    let i = 1u64
+    while i < n {
+        let j = i
+        while j > 0u64 && prio_desc_before(items[j], items[j - 1u64]) {
+            let tmp = items[j - 1u64].clone()
+            items[j - 1u64] = items[j].clone()
+            items[j] = move tmp
+            j = j - 1u64
+        }
+        i = i + 1u64
+    }
+}
+
+priv fn sort_by_list_order(mut items: Vec<SlotDecorator>) {
+    let n = items.len()
+    let i = 1u64
+    while i < n {
+        let j = i
+        while j > 0u64 && list_order_before(items[j], items[j - 1u64]) {
+            let tmp = items[j - 1u64].clone()
+            items[j - 1u64] = items[j].clone()
+            items[j] = move tmp
+            j = j - 1u64
+        }
+        i = i + 1u64
+    }
+}
+
+priv fn eligible_for_slot(
+    decorators: [SlotDecorator],
+    slot: str,
+    cardinality: SlotCardinality,
+    policy: SlotResolvePolicy,
+) -> Vec<SlotDecorator> {
+    let out: Vec<SlotDecorator> = []
+    if is_protected_view_or_slot(slot) {
+        return out
+    }
+    let wanted_slot = normalize_slot_id(slot)
+    if wanted_slot.is_empty() {
+        return out
+    }
+    for dec in decorators {
+        if dec.cardinality == cardinality
+            && !is_protected_view_or_slot(dec.slot)
+            && normalize_slot_id(dec.slot) == wanted_slot
+            && !dec.view.trim().is_empty()
+            && is_extension_eligible(dec.extension, policy)
+        {
+            out.push(dec.clone())
+        }
+    }
+    out
+}
+
+/// Resolve a `single` cardinality slot: highest `priority` desc, then `extension` asc, `id` asc.
+pub fn resolve_single_slot(
+    decorators: [SlotDecorator],
+    slot: str,
+    policy: SlotResolvePolicy,
+) -> Option<SlotDecorator> {
+    let candidates = eligible_for_slot(decorators, slot, .Single, policy)
+    if candidates.is_empty() {
+        return .None
+    }
+    sort_by_prio_desc(mut candidates)
+    .Some(candidates[0u64].clone())
+}
+
+/// Resolve a `list` cardinality slot: `order` asc (default 100), `priority` desc, `extension` asc,
+/// `id` asc, enforcing per-extension and total slot caps.
+pub fn resolve_list_slot(
+    decorators: [SlotDecorator],
+    slot: str,
+    policy: SlotResolvePolicy,
+) -> Vec<SlotDecorator> {
+    let candidates = eligible_for_slot(decorators, slot, .List, policy)
+    sort_by_list_order(mut candidates)
+    let limits = slot_limits(slot)
+    let counts: Vec<(str, u64)> = []
+    let out: Vec<SlotDecorator> = []
+    for dec in candidates {
+        if out.len() >= limits.total {
+            break
+        }
+        let found: Option<u64> = .None
+        let cn = counts.len()
+        for idx in 0..cn {
+            if counts[idx].0 == dec.extension {
+                found = .Some(idx)
+            }
+        }
+        match found {
+            .Some(pos) => {
+                if counts[pos].1 >= limits.per_extension {
+                    continue
+                }
+                counts[pos] = (counts[pos].0.clone(), counts[pos].1 + 1u64)
+            }
+            .None => {
+                if limits.per_extension == 0u64 {
+                    continue
+                }
+                counts.push((dec.extension.clone(), 1u64))
+            }
+        }
+        out.push(dec.clone())
+    }
+    out
+}
+
+/// Resolve a `keyed` cardinality slot for `entry_key`: case-insensitive exact Unicode match first
+/// (including Polish diacritics `ąćęłńóśźż`), falling back to `"*"` wildcard; tie-breaks by
+/// `priority` desc, `extension` asc, `id` asc.
+pub fn resolve_keyed_slot(
+    decorators: [SlotDecorator],
+    slot: str,
+    entry_key: str,
+    policy: SlotResolvePolicy,
+) -> Option<SlotDecorator> {
+    let wanted = unicode_lower_latin(entry_key.trim())
+    let candidates = eligible_for_slot(decorators, slot, .Keyed, policy)
+    let exact: Vec<SlotDecorator> = []
+    let wildcard: Vec<SlotDecorator> = []
+    for dec in candidates {
+        let key = dec.entry_key.trim()
+        if key.is_empty() {
+            continue
+        }
+        if key == "*" {
+            wildcard.push(dec.clone())
+        } else if !wanted.is_empty() && unicode_lower_latin(key) == wanted {
+            exact.push(dec.clone())
+        }
+    }
+    if !exact.is_empty() {
+        sort_by_prio_desc(mut exact)
+        return .Some(exact[0u64].clone())
+    }
+    if !wildcard.is_empty() {
+        sort_by_prio_desc(mut wildcard)
+        return .Some(wildcard[0u64].clone())
+    }
+    .None
+}
+
+/// Resolve a `chain` cardinality slot into an ordered candidate chain (`priority` desc,
+/// `extension` asc, `id` asc).
+pub fn resolve_chain_slot(
+    decorators: [SlotDecorator],
+    slot: str,
+    policy: SlotResolvePolicy,
+) -> Vec<SlotDecorator> {
+    let candidates = eligible_for_slot(decorators, slot, .Chain, policy)
+    sort_by_prio_desc(mut candidates)
+    candidates
+}
+
+/// Evaluate a resolved `chain` candidate list in order and return the first `.Some(...)` result.
+pub fn eval_chain<T>(chain: [SlotDecorator], f: (SlotDecorator) -> Option<T>) -> Option<T> {
+    for dec in chain {
+        if f(dec) is .Some(val) {
+            return .Some(val)
+        }
+    }
+    .None
+}
+
+priv fn seen_pair_contains(seen: Vec<(str, str)>, ext_id: str, view_name: str) -> bool {
+    for pair in seen {
+        if pair.0 == ext_id && pair.1 == view_name {
+            return true
+        }
+    }
+    false
+}
+
+/// Resolve a `wrap` cardinality slot outer-to-inner (`priority` desc, `extension` asc, `id` asc)
+/// with a `(extension, view)` cycle guard and hard truncation at `MAX_WRAP_DEPTH` (4).
+pub fn resolve_wrap_slot(
+    decorators: [SlotDecorator],
+    slot: str,
+    policy: SlotResolvePolicy,
+) -> WrapResolution {
+    let candidates = eligible_for_slot(decorators, slot, .Wrap, policy)
+    sort_by_prio_desc(mut candidates)
+    let seen: Vec<(str, str)> = []
+    let chain: Vec<SlotDecorator> = []
+    let truncated = 0u64
+    let cycles_skipped = 0u64
+    for dec in candidates {
+        if seen_pair_contains(seen, dec.extension, dec.view) {
+            cycles_skipped = cycles_skipped + 1u64
+            continue
+        }
+        seen.push((dec.extension.clone(), dec.view.clone()))
+        if chain.len() >= MAX_WRAP_DEPTH {
+            truncated = truncated + 1u64
+            continue
+        }
+        chain.push(dec.clone())
+    }
+    WrapResolution {
+        chain: move chain
+        truncated
+        cycles_skipped
+    }
+}

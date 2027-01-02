@@ -263,7 +263,7 @@ enum class BrulionRpcMethod(
 
     companion object {
         const val CANONICAL_COUNT: Int = 243
-        const val NATIVE_BLOOD_COUNT: Int = 218
+        const val NATIVE_BLOOD_COUNT: Int = 231
         const val RUST_CRYPTO_FFI_COUNT: Int = 12
 
         private val byWireName: Map<String, BrulionRpcMethod> =

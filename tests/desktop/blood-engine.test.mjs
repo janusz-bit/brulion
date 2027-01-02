@@ -53,6 +53,7 @@ test('app state exposes Blood engine telemetry with all 12 audited Rust TCB meth
     'io.formats',
     'page.qr',
     'tags.list',
+    'editor.headings',
   ]);
   assert.deepEqual(be.rustTcbPinnedMethods, EXPECTED_RUST_TCB_METHODS);
 

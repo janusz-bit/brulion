@@ -1,0 +1,2312 @@
+namespace brulion_shell
+
+// =============================================================================
+// Plugin Kernel & Agent Presets Handlers (9 NativeBlood methods):
+//   - runtime.inspect
+//   - plugin.docs.list
+//   - plugin.docs.read
+//   - plugins.profile.get
+//   - plugins.profile.setDeviceOverride
+//   - plugins.toolsets.set
+//   - agents.presets.list
+//   - agents.presets.save
+//   - agents.presets.delete
+// =============================================================================
+
+pub const VAULT_PROFILE_PATH: str = ".brulion/profile.toml"
+pub const MAX_PROFILE_BYTES: u64 = 65536u64
+pub const MAX_PRESETS: u64 = 64u64
+pub const MAX_PRESET_ID_CHARS: u64 = 64u64
+
+@derive(Eq, Show, std.Json)
+pub struct PluginDocHeadingDto {
+    pub level: u64
+    pub title: str
+    pub line: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginDocSummaryDto {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub has_readme: bool
+    pub topics: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginDocsListDto {
+    pub plugins: Vec<PluginDocSummaryDto>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginDocsReadDto {
+    pub id: str
+    pub topic: str
+    pub title: str
+    pub content: str
+    pub outline: Vec<PluginDocHeadingDto>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginManifestToolDto {
+    pub name: str
+    pub description: str
+    pub mutates: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginManifestToolsetDto {
+    pub id: str
+    pub label: str
+    pub default_enabled: bool
+    pub tools: Vec<PluginManifestToolDto>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginManifestSeamDto {
+    pub seam: str
+    pub key: str
+    pub label: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginEffectDto {
+    pub plugin_id: str
+    pub generation: u64
+    pub kind: str
+    pub key: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RuntimePluginInspectDto {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub generation: u64
+    pub abi_version: i64
+    pub ephemeral: bool
+    pub source_lang: str
+    pub declared_caps: Vec<str>
+    pub permissions: Vec<str>
+    pub r#requires: Vec<str>
+    pub missing_requires: Vec<str>
+    pub status: str
+    pub error: Option<str>
+    pub effects: Vec<PluginEffectDto>
+    pub docs_topics: Vec<str>
+    pub toolset_ids: Vec<str>
+    pub toolsets: Vec<PluginManifestToolsetDto>
+    pub seam_keys: Vec<str>
+    pub seams: Vec<PluginManifestSeamDto>
+    pub middleware: Vec<str>
+    pub middleware_priority: i64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RegisteredSeamDto {
+    pub plugin_id: str
+    pub plugin_name: str
+    pub generation: u64
+    pub seam: str
+    pub key: str
+    pub label: str
+    pub enabled: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MiddlewareChainEntryDto {
+    pub stage: str
+    pub plugin_id: str
+    pub plugin_name: str
+    pub generation: u64
+    pub priority: i64
+    pub active: bool
+    pub capped: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RuntimeInspectDto {
+    pub runtime: str
+    pub abi_supported: Vec<i64>
+    pub plugins: Vec<RuntimePluginInspectDto>
+    pub seams: Vec<RegisteredSeamDto>
+    pub middleware_chains: Vec<MiddlewareChainEntryDto>
+    pub active_preset_id: Option<str>
+    pub profile_warnings: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentPresetDto {
+    pub id: str
+    pub label: str
+    pub description: str
+    pub mode: Option<str>
+    pub model: Option<str>
+    pub notes_access: Option<bool>
+    pub toolsets: Map<str, bool>
+    pub prompt_sections: Vec<str>
+    pub middleware: Vec<str>
+    pub source: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginProfileLayerSummaryDto {
+    pub layer: str
+    pub label: str
+    pub source_path: Option<str>
+    pub plugin_overrides: Map<str, bool>
+    pub toolset_overrides: Map<str, bool>
+    pub preset_ids: Vec<str>
+    pub warnings: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EffectivePluginEntryDto {
+    pub id: str
+    pub name: str
+    pub enabled: bool
+    pub built_in: bool
+    pub approved: bool
+    pub source: str
+    pub locked_reason: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EffectiveToolsetEntryDto {
+    pub key: str
+    pub plugin_id: str
+    pub toolset_id: str
+    pub label: str
+    pub enabled: bool
+    pub source: str
+    pub locked_reason: Option<str>
+    pub tools: Vec<PluginManifestToolDto>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ResolvedPluginProfileDto {
+    pub layers: Vec<PluginProfileLayerSummaryDto>
+    pub effective_plugins: Vec<EffectivePluginEntryDto>
+    pub effective_toolsets: Vec<EffectiveToolsetEntryDto>
+    pub presets: Vec<AgentPresetDto>
+    pub seams: Vec<RegisteredSeamDto>
+    pub middleware: Vec<MiddlewareChainEntryDto>
+    pub active_preset_id: Option<str>
+    pub warnings: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PluginsToolsetsSetResultDto {
+    pub profile: ResolvedPluginProfileDto
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentsPresetsListDto {
+    pub presets: Vec<AgentPresetDto>
+    pub warnings: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DevicePluginProfileState {
+    pub plugins: Map<str, bool>
+    pub toolsets: Map<str, bool>
+    pub project_toolsets: Map<str, Map<str, bool>>
+    pub presets: Vec<AgentPresetDto>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SessionPluginProfileState {
+    pub preset_id: Option<str>
+    pub plugins: Map<str, bool>
+    pub toolsets: Map<str, bool>
+    pub thread_toolsets: Map<str, Map<str, bool>>
+    pub presets: Vec<AgentPresetDto>
+}
+
+pub fn DevicePluginProfileState.new() -> DevicePluginProfileState {
+    DevicePluginProfileState {
+        plugins: Map.new<str, bool>()
+        toolsets: Map.new<str, bool>()
+        project_toolsets: Map.new<str, Map<str, bool>>()
+        presets: []
+    }
+}
+
+pub fn SessionPluginProfileState.new() -> SessionPluginProfileState {
+    SessionPluginProfileState {
+        preset_id: .None
+        plugins: Map.new<str, bool>()
+        toolsets: Map.new<str, bool>()
+        thread_toolsets: Map.new<str, Map<str, bool>>()
+        presets: []
+    }
+}
+
+priv struct NotebookProfileData {
+    pub plugins: Map<str, bool>
+    pub toolsets: Map<str, bool>
+    pub presets: Map<str, AgentPresetDto>
+}
+
+priv struct ParsedNotebookProfile {
+    pub data: NotebookProfileData
+    pub warnings: Vec<str>
+    pub source_path: Option<str>
+}
+
+priv struct DiscoveredPluginRecord {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub built_in: bool
+    pub approved: bool
+    pub ephemeral: bool
+    pub default_enabled: bool
+    pub enabled_override: Option<bool>
+    pub generation: u64
+    pub toolsets: Vec<PluginManifestToolsetDto>
+    pub seams: Vec<PluginManifestSeamDto>
+    pub middleware: Vec<str>
+    pub middleware_priority: i64
+    pub effects: Vec<PluginEffectDto>
+    pub docs_topics: Vec<str>
+}
+
+priv fn new_notebook_profile_data() -> NotebookProfileData {
+    NotebookProfileData {
+        plugins: Map.new<str, bool>()
+        toolsets: Map.new<str, bool>()
+        presets: Map.new<str, AgentPresetDto>()
+    }
+}
+
+priv fn is_ascii_ws(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+}
+
+/// Validates canonical `<plugin_id>:<toolset_id>` keys.
+priv fn is_valid_toolset_key(key: str) -> bool {
+    let trimmed = key.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    let b: [u8] = trimmed
+    let last_colon = b.len()
+    for i in 0..b.len() {
+        if is_ascii_ws(b[i]) || b[i] == 0u8 {
+            return false
+        }
+        if b[i] == 58u8 {
+            last_colon = i
+        }
+    }
+    last_colon > 0u64 && last_colon + 1u64 < b.len()
+}
+
+/// Validates preset ID (`1..=64` chars matching `[a-zA-Z0-9._-]`).
+priv fn is_valid_preset_id(id: str) -> bool {
+    let trimmed = id.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    let count = 0u64
+    for cp in trimmed.chars() {
+        count += 1u64
+        if count > MAX_PRESET_ID_CHARS {
+            return false
+        }
+        let ok = (cp >= 97u32 && cp <= 122u32)
+            || (cp >= 65u32 && cp <= 90u32)
+            || (cp >= 48u32 && cp <= 57u32)
+            || cp == 46u32
+            || cp == 95u32
+            || cp == 45u32
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn normalize_policy_key(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let b: [u8] = raw.trim()
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 95u8 || ch == 45u8 || ch == 46u8 || ch == 47u8 || ch == 32u8 {
+            continue
+        }
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_forbidden_notebook_profile_key(key: str) -> bool {
+    let norm = normalize_policy_key(key)
+    norm == "approved"
+        || norm == "autoapprove"
+        || norm == "hash"
+        || norm == "sha256"
+        || norm == "trusted"
+        || norm == "permissions"
+        || norm == "bloodpath"
+        || norm == "bloodtoolchainpath"
+        || norm == "devdirs"
+        || norm == "devplugindirs"
+}
+
+// =============================================================================
+// Markdown outline & section extractors (Polish UTF-8 safe, iterative)
+// =============================================================================
+
+priv fn extract_markdown_outline_docs(markdown: str) -> Vec<PluginDocHeadingDto> {
+    let out: Vec<PluginDocHeadingDto> = []
+    let lines = split_doc_lines(markdown)
+    let in_fence = false
+    for idx in 0..lines.len() {
+        let trimmed = lines[idx].trim_start()
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence
+            continue
+        }
+        if in_fence {
+            continue
+        }
+        let b: [u8] = trimmed
+        let hashes = 0u64
+        while hashes < b.len() && hashes < 7u64 && b[hashes] == 35u8 {
+            hashes += 1u64
+        }
+        if hashes >= 1u64 && hashes <= 6u64 && hashes < b.len() && (b[hashes] == 32u8 || b[hashes] == 9u8) {
+            let rest_buf = std.bytes.Bytes.with_capacity(b.len() - hashes)
+            rest_buf.push_bytes(b[hashes..b.len()])
+            let rest = (rest_buf.to_str() ?? "").trim()
+            let rb: [u8] = rest
+            let end = rb.len()
+            while end > 0u64 && rb[end - 1u64] == 35u8 {
+                end -= 1u64
+            }
+            let title_buf = std.bytes.Bytes.with_capacity(end)
+            title_buf.push_bytes(rb[0..end])
+            let title = (title_buf.to_str() ?? "").trim()
+            if !title.is_empty() {
+                out.push(PluginDocHeadingDto {
+                    level: hashes
+                    title
+                    line: idx + 1u64
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn extract_markdown_section_docs(markdown: str, section: str) -> Option<str> {
+    let wanted = brulion_vault.fold_case(section.trim())
+    if wanted.is_empty() {
+        return .None
+    }
+    let outline = extract_markdown_outline_docs(markdown)
+    // Prefer exact case-folded match, then substring match (Unicode/Polish safe).
+    let match_idx: Option<u64> = .None
+    for i in 0..outline.len() {
+        if brulion_vault.fold_case(outline[i].title) == wanted {
+            match_idx = .Some(i)
+            break
+        }
+    }
+    if match_idx.is_none() {
+        for i in 0..outline.len() {
+            if brulion_vault.fold_case(outline[i].title).contains(wanted) {
+                match_idx = .Some(i)
+                break
+            }
+        }
+    }
+    let pos = match match_idx {
+        .Some(p) => p
+        .None => return .None
+    }
+    let start_h = outline[pos].clone()
+    let lines = split_doc_lines(markdown)
+    let start_line = if start_h.line > 0u64 { start_h.line - 1u64 } else { 0u64 }
+    let end_line = lines.len()
+    for i in (pos + 1u64)..outline.len() {
+        if outline[i].level <= start_h.level {
+            end_line = if outline[i].line > 0u64 { outline[i].line - 1u64 } else { lines.len() }
+            break
+        }
+    }
+    if start_line >= lines.len() {
+        return .None
+    }
+    let clamped_end = if end_line < lines.len() { end_line } else { lines.len() }
+    let slice: Vec<str> = []
+    for j in start_line..clamped_end {
+        slice.push(lines[j].clone())
+    }
+    .Some(std.text.join(slice, "\n"))
+}
+
+// =============================================================================
+// Bounded Iterative TOML-subset Parser & Serializer for `.brulion/profile.toml`
+// =============================================================================
+
+priv fn strip_toml_comment(line: str) -> str {
+    let b: [u8] = line
+    let i = 0u64
+    let in_double = false
+    let in_single = false
+    while i < b.len() {
+        let ch = b[i]
+        if in_double {
+            if ch == 92u8 && i + 1u64 < b.len() {
+                i += 2u64
+                continue
+            }
+            if ch == 34u8 {
+                in_double = false
+            }
+        } else if in_single {
+            if ch == 39u8 {
+                in_single = false
+            }
+        } else {
+            if ch == 34u8 {
+                in_double = true
+            } else if ch == 39u8 {
+                in_single = true
+            } else if ch == 35u8 {
+                let out = std.bytes.Bytes.with_capacity(i)
+                out.push_bytes(b[0..i])
+                return out.to_str() ?? ""
+            }
+        }
+        i += 1u64
+    }
+    line.clone()
+}
+
+priv fn parse_toml_basic_string(rest: str) -> Result<(str, str), str> {
+    let b: [u8] = rest
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        if ch == 34u8 {
+            let tail_buf = std.bytes.Bytes.with_capacity(b.len() - i - 1u64)
+            tail_buf.push_bytes(b[(i + 1u64)..b.len()])
+            return .Ok((out.to_str() ?? "", tail_buf.to_str() ?? ""))
+        } else if ch == 92u8 {
+            if i + 1u64 >= b.len() {
+                return .Err("unterminated escape in string")
+            }
+            let esc = b[i + 1u64]
+            if esc == 34u8 {
+                out.push_byte(34u8)
+            } else if esc == 92u8 {
+                out.push_byte(92u8)
+            } else if esc == 110u8 {
+                out.push_byte(10u8)
+            } else if esc == 114u8 {
+                out.push_byte(13u8)
+            } else if esc == 116u8 {
+                out.push_byte(9u8)
+            } else {
+                return .Err("unsupported escape sequence")
+            }
+            i += 2u64
+        } else {
+            out.push_byte(ch)
+            i += 1u64
+        }
+    }
+    .Err("unterminated double-quoted string")
+}
+
+priv fn parse_toml_key(input: str) -> Result<(str, str), str> {
+    let s = input.trim_start()
+    if s.is_empty() {
+        return .Err("expected key")
+    }
+    let b: [u8] = s
+    if b[0u64] == 34u8 {
+        let rest_buf = std.bytes.Bytes.with_capacity(b.len() - 1u64)
+        rest_buf.push_bytes(b[1..b.len()])
+        return parse_toml_basic_string(rest_buf.to_str() ?? "")
+    }
+    if b[0u64] == 39u8 {
+        let end = 1u64
+        while end < b.len() && b[end] != 39u8 {
+            end += 1u64
+        }
+        if end >= b.len() {
+            return .Err("unterminated single-quoted key")
+        }
+        let kb = std.bytes.Bytes.with_capacity(end - 1u64)
+        kb.push_bytes(b[1..end])
+        let tb = std.bytes.Bytes.with_capacity(b.len() - end - 1u64)
+        tb.push_bytes(b[(end + 1u64)..b.len()])
+        return .Ok((kb.to_str() ?? "", tb.to_str() ?? ""))
+    }
+    let end = 0u64
+    while end < b.len() {
+        let ch = b[end]
+        let ok = (ch >= 97u8 && ch <= 122u8)
+            || (ch >= 65u8 && ch <= 90u8)
+            || (ch >= 48u8 && ch <= 57u8)
+            || ch == 95u8
+            || ch == 45u8
+            || ch == 46u8
+            || ch == 58u8
+        if ok {
+            end += 1u64
+        } else {
+            break
+        }
+    }
+    if end == 0u64 {
+        return .Err("expected key")
+    }
+    let kb = std.bytes.Bytes.with_capacity(end)
+    kb.push_bytes(b[0..end])
+    let tb = std.bytes.Bytes.with_capacity(b.len() - end)
+    tb.push_bytes(b[end..b.len()])
+    .Ok((kb.to_str() ?? "", tb.to_str() ?? ""))
+}
+
+priv fn parse_toml_string(input: str) -> Result<str, str> {
+    let s = input.trim()
+    if s.is_empty() {
+        return .Err("expected quoted string")
+    }
+    let b: [u8] = s
+    if b[0u64] == 34u8 {
+        let rest_buf = std.bytes.Bytes.with_capacity(b.len() - 1u64)
+        rest_buf.push_bytes(b[1..b.len()])
+        let pair = match parse_toml_basic_string(rest_buf.to_str() ?? "") {
+            .Ok(p) => p
+            .Err(e) => return .Err(e)
+        }
+        if !pair.1.trim().is_empty() {
+            return .Err("trailing characters after string")
+        }
+        return .Ok(pair.0)
+    }
+    if b[0u64] == 39u8 {
+        let end = 1u64
+        while end < b.len() && b[end] != 39u8 {
+            end += 1u64
+        }
+        if end >= b.len() {
+            return .Err("unterminated literal string")
+        }
+        let tb = std.bytes.Bytes.with_capacity(b.len() - end - 1u64)
+        tb.push_bytes(b[(end + 1u64)..b.len()])
+        if !(tb.to_str() ?? "").trim().is_empty() {
+            return .Err("trailing characters after literal string")
+        }
+        let vb = std.bytes.Bytes.with_capacity(end - 1u64)
+        vb.push_bytes(b[1..end])
+        return .Ok(vb.to_str() ?? "")
+    }
+    .Err("expected quoted string")
+}
+
+priv fn parse_toml_bool(input: str) -> Result<bool, str> {
+    let t = input.trim()
+    if t == "true" {
+        .Ok(true)
+    } else if t == "false" {
+        .Ok(false)
+    } else {
+        .Err("expected boolean true/false")
+    }
+}
+
+priv fn parse_toml_string_array(input: str) -> Result<Vec<str>, str> {
+    let s = input.trim()
+    if !s.starts_with("[") || !s.ends_with("]") {
+        return .Err("expected `[...]` array")
+    }
+    let sb: [u8] = s
+    let inner_buf = std.bytes.Bytes.with_capacity(sb.len() - 2u64)
+    inner_buf.push_bytes(sb[1..(sb.len() - 1u64)])
+    let rest = (inner_buf.to_str() ?? "").trim()
+    let out: Vec<str> = []
+    while !rest.is_empty() {
+        let rb: [u8] = rest
+        let pair = if rb[0u64] == 34u8 {
+            let tail = std.bytes.Bytes.with_capacity(rb.len() - 1u64)
+            tail.push_bytes(rb[1..rb.len()])
+            match parse_toml_basic_string(tail.to_str() ?? "") {
+                .Ok(p) => p
+                .Err(e) => return .Err(e)
+            }
+        } else if rb[0u64] == 39u8 {
+            let end = 1u64
+            while end < rb.len() && rb[end] != 39u8 {
+                end += 1u64
+            }
+            if end >= rb.len() {
+                return .Err("unterminated literal string in array")
+            }
+            let vb = std.bytes.Bytes.with_capacity(end - 1u64)
+            vb.push_bytes(rb[1..end])
+            let tb = std.bytes.Bytes.with_capacity(rb.len() - end - 1u64)
+            tb.push_bytes(rb[(end + 1u64)..rb.len()])
+            (vb.to_str() ?? "", tb.to_str() ?? "")
+        } else {
+            return .Err("array elements must be quoted strings")
+        }
+        out.push(pair.0)
+        let after = pair.1.trim_start()
+        if after.is_empty() {
+            break
+        }
+        if after.starts_with(",") {
+            let ab: [u8] = after
+            let nb = std.bytes.Bytes.with_capacity(ab.len() - 1u64)
+            nb.push_bytes(ab[1..ab.len()])
+            rest = (nb.to_str() ?? "").trim_start()
+        } else {
+            return .Err("expected `,` between array elements")
+        }
+    }
+    .Ok(out)
+}
+
+priv fn parse_toml_bool_inline_table(input: str) -> Result<Map<str, bool>, str> {
+    let s = input.trim()
+    if !s.starts_with("{") || !s.ends_with("}") {
+        return .Err("expected `{ ... }` inline table")
+    }
+    let sb: [u8] = s
+    let inner_buf = std.bytes.Bytes.with_capacity(sb.len() - 2u64)
+    inner_buf.push_bytes(sb[1..(sb.len() - 1u64)])
+    let rest = (inner_buf.to_str() ?? "").trim()
+    let out = Map.new<str, bool>()
+    while !rest.is_empty() {
+        let kp = match parse_toml_key(rest) {
+            .Ok(p) => p
+            .Err(e) => return .Err(e)
+        }
+        let after_key = kp.1.trim_start()
+        if !after_key.starts_with("=") {
+            return .Err("expected `=` in inline table")
+        }
+        let ab: [u8] = after_key
+        let eq_buf = std.bytes.Bytes.with_capacity(ab.len() - 1u64)
+        eq_buf.push_bytes(ab[1..ab.len()])
+        let after_eq = (eq_buf.to_str() ?? "").trim_start()
+        let eb: [u8] = after_eq
+        let comma = eb.len()
+        for i in 0..eb.len() {
+            if eb[i] == 44u8 {
+                comma = i
+                break
+            }
+        }
+        let vb = std.bytes.Bytes.with_capacity(comma)
+        vb.push_bytes(eb[0..comma])
+        let bval = match parse_toml_bool(vb.to_str() ?? "") {
+            .Ok(v) => v
+            .Err(e) => return .Err(e)
+        }
+        out.insert(kp.0, bval)
+        if comma >= eb.len() {
+            break
+        }
+        let nb = std.bytes.Bytes.with_capacity(eb.len() - comma - 1u64)
+        nb.push_bytes(eb[(comma + 1u64)..eb.len()])
+        rest = (nb.to_str() ?? "").trim_start()
+    }
+    .Ok(out)
+}
+
+priv fn escape_toml_str(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 2u64)
+    out.push_byte(34u8)
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch == 34u8 {
+            out.push_str("\\\"")
+        } else if ch == 92u8 {
+            out.push_str("\\\\")
+        } else if ch == 10u8 {
+            out.push_str("\\n")
+        } else if ch == 13u8 {
+            out.push_str("\\r")
+        } else if ch == 9u8 {
+            out.push_str("\\t")
+        } else if ch < 32u8 {
+            continue
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    out.push_byte(34u8)
+    out.to_str() ?? "\"\""
+}
+
+priv fn default_agent_preset(id: str, source: str) -> AgentPresetDto {
+    AgentPresetDto {
+        id: id.clone()
+        label: id.clone()
+        description: ""
+        mode: .None
+        model: .None
+        notes_access: .None
+        toolsets: Map.new<str, bool>()
+        prompt_sections: []
+        middleware: []
+        source: source.clone()
+    }
+}
+
+priv fn parse_notebook_profile_toml(raw: str, source_label: str) -> ParsedNotebookProfile {
+    let data = new_notebook_profile_data()
+    let warnings: Vec<str> = []
+    if raw.len() > MAX_PROFILE_BYTES {
+        warnings.push("${source_label}: profile exceeds ${MAX_PROFILE_BYTES} bytes and was ignored")
+        return ParsedNotebookProfile {
+            data
+            warnings
+            source_path: .Some(source_label.clone())
+        }
+    }
+
+    // Section codes: 0=root, 1=plugins, 2=toolsets, 3=preset, 4=preset_toolsets, 5=ignored
+    let sec_kind = 0u64
+    let sec_preset_id = ""
+    let lines = split_doc_lines(raw)
+    for idx in 0..lines.len() {
+        let line_no = idx + 1u64
+        let stripped = strip_toml_comment(lines[idx]).trim()
+        if stripped.is_empty() {
+            continue
+        }
+        if stripped.starts_with("[") && stripped.ends_with("]") {
+            let sb: [u8] = stripped
+            let inner_b = std.bytes.Bytes.with_capacity(sb.len() - 2u64)
+            inner_b.push_bytes(sb[1..(sb.len() - 1u64)])
+            let header = (inner_b.to_str() ?? "").trim()
+            if header.starts_with("[") {
+                warnings.push("${source_label} line ${line_no}: array-of-tables syntax is not supported")
+                sec_kind = 5u64
+                continue
+            }
+            if header == "plugins" {
+                sec_kind = 1u64
+                sec_preset_id = ""
+            } else if header == "toolsets" {
+                sec_kind = 2u64
+                sec_preset_id = ""
+            } else if header.starts_with("presets.") {
+                let hb: [u8] = header
+                let rest_b = std.bytes.Bytes.with_capacity(hb.len() - 8u64)
+                rest_b.push_bytes(hb[8..hb.len()])
+                match parse_toml_key(rest_b.to_str() ?? "") {
+                    .Ok(pair) => {
+                        let pid = pair.0.trim()
+                        let tail = pair.1.trim()
+                        if !is_valid_preset_id(pid) {
+                            warnings.push("${source_label} line ${line_no}: invalid preset id '${pid}'")
+                            sec_kind = 5u64
+                        } else if !tail.is_empty() && tail != ".toolsets" {
+                            warnings.push("${source_label} line ${line_no}: unknown preset sub-table '${header}'")
+                            sec_kind = 5u64
+                        } else {
+                            if !data.presets.contains(pid) {
+                                if data.presets.len() >= MAX_PRESETS {
+                                    warnings.push("${source_label} line ${line_no}: preset '${pid}' skipped (max ${MAX_PRESETS} presets)")
+                                    sec_kind = 5u64
+                                    continue
+                                }
+                                data.presets.insert(pid.clone(), default_agent_preset(pid, "notebook"))
+                            }
+                            sec_preset_id = pid
+                            sec_kind = if tail == ".toolsets" { 4u64 } else { 3u64 }
+                        }
+                    }
+                    .Err(e) => {
+                        warnings.push("${source_label} line ${line_no}: invalid preset header: ${e}")
+                        sec_kind = 5u64
+                    }
+                }
+            } else if is_forbidden_notebook_profile_key(header) {
+                warnings.push("${source_label} line ${line_no}: security-sensitive table '[${header}]' is forbidden in synced notebook profiles")
+                sec_kind = 5u64
+            } else {
+                warnings.push("${source_label} line ${line_no}: unknown table '[${header}]'")
+                sec_kind = 5u64
+            }
+            continue
+        }
+
+        if sec_kind == 5u64 {
+            continue
+        }
+        let kp = match parse_toml_key(stripped) {
+            .Ok(p) => p
+            .Err(e) => {
+                warnings.push("${source_label} line ${line_no}: ${e}")
+                continue
+            }
+        }
+        let key = kp.0
+        let after_key = kp.1.trim_start()
+        if !after_key.starts_with("=") {
+            warnings.push("${source_label} line ${line_no}: expected '=' after key '${key}'")
+            continue
+        }
+        let ab: [u8] = after_key
+        let val_b = std.bytes.Bytes.with_capacity(ab.len() - 1u64)
+        val_b.push_bytes(ab[1..ab.len()])
+        let val_str = (val_b.to_str() ?? "").trim()
+
+        if is_forbidden_notebook_profile_key(key) {
+            warnings.push("${source_label} line ${line_no}: key '${key}' is forbidden in synced notebook profiles")
+            continue
+        }
+
+        if sec_kind == 0u64 {
+            warnings.push("${source_label} line ${line_no}: top-level key '${key}' ignored")
+        } else if sec_kind == 1u64 {
+            match parse_toml_bool(val_str) {
+                .Ok(bval) => { data.plugins.insert(key, bval) }
+                .Err(e) => warnings.push("${source_label} line ${line_no}: [plugins] '${key}': ${e}")
+            }
+        } else if sec_kind == 2u64 {
+            if !is_valid_toolset_key(key) {
+                warnings.push("${source_label} line ${line_no}: invalid toolset key '${key}'")
+                continue
+            }
+            match parse_toml_bool(val_str) {
+                .Ok(bval) => { data.toolsets.insert(key, bval) }
+                .Err(e) => warnings.push("${source_label} line ${line_no}: [toolsets] '${key}': ${e}")
+            }
+        } else if sec_kind == 3u64 {
+            if data.presets.get_view(sec_preset_id) is .Some(preset) {
+                let updated = preset.to_owned()
+                if key == "label" {
+                    if parse_toml_string(val_str) is .Ok(sv) { updated.label = sv }
+                } else if key == "description" {
+                    if parse_toml_string(val_str) is .Ok(sv) { updated.description = sv }
+                } else if key == "mode" {
+                    if parse_toml_string(val_str) is .Ok(sv) {
+                        let ml = brulion_vault.fold_case(sv.trim())
+                        if ml == "notes" || ml == "plan" || ml == "build" {
+                            updated.mode = .Some(ml)
+                        } else {
+                            warnings.push("${source_label} line ${line_no}: unknown mode '${sv}'")
+                        }
+                    }
+                } else if key == "model" {
+                    if parse_toml_string(val_str) is .Ok(sv) {
+                        let mt = sv.trim()
+                        updated.model = if mt.is_empty() { .None } else { .Some(mt) }
+                    }
+                } else if key == "notesAccess" || key == "notes_access" {
+                    if parse_toml_bool(val_str) is .Ok(bv) { updated.notes_access = .Some(bv) }
+                } else if key == "toolsets" {
+                    match parse_toml_bool_inline_table(val_str) {
+                        .Ok(tm) => {
+                            for tk in tm.keys_view() {
+                                if is_valid_toolset_key(tk) {
+                                    if tm.get_view(tk) is .Some(tv) {
+                                        updated.toolsets.insert(tk.clone(), tv)
+                                    }
+                                } else {
+                                    warnings.push("${source_label} line ${line_no}: invalid toolset key '${tk}'")
+                                }
+                            }
+                        }
+                        .Err(e) => warnings.push("${source_label} line ${line_no}: toolsets: ${e}")
+                    }
+                } else if key == "promptSections" || key == "prompt_sections" {
+                    if parse_toml_string_array(val_str) is .Ok(arr) {
+                        updated.prompt_sections = arr
+                    }
+                } else if key == "middleware" {
+                    if parse_toml_string_array(val_str) is .Ok(arr) {
+                        updated.middleware = arr
+                    }
+                } else {
+                    warnings.push("${source_label} line ${line_no}: unknown key '${key}' in preset '${sec_preset_id}'")
+                }
+                data.presets.insert(sec_preset_id.clone(), move updated)
+            }
+        } else if sec_kind == 4u64 {
+            if !is_valid_toolset_key(key) {
+                warnings.push("${source_label} line ${line_no}: invalid toolset key '${key}' in preset '${sec_preset_id}'")
+                continue
+            }
+            match parse_toml_bool(val_str) {
+                .Ok(bval) => {
+                    if data.presets.get_view(sec_preset_id) is .Some(preset) {
+                        let updated = preset.to_owned()
+                        updated.toolsets.insert(key, bval)
+                        data.presets.insert(sec_preset_id.clone(), move updated)
+                    }
+                }
+                .Err(e) => warnings.push("${source_label} line ${line_no}: [presets.${sec_preset_id}.toolsets] '${key}': ${e}")
+            }
+        }
+    }
+
+    ParsedNotebookProfile {
+        data
+        warnings
+        source_path: .Some(source_label.clone())
+    }
+}
+
+priv fn serialize_notebook_profile_toml(data: NotebookProfileData) -> str {
+    let lines: Vec<str> = [
+        "# Brulion notebook plugin profile (data only — never grants code approvals)"
+    ]
+
+    let pkeys: Vec<str> = []
+    for k in data.plugins.keys_view() {
+        pkeys.push(k.clone())
+    }
+    pkeys.sort()
+    if !pkeys.is_empty() {
+        lines.push("")
+        lines.push("[plugins]")
+        for k in pkeys {
+            if data.plugins.get_view(k) is .Some(v) {
+                let vs = if v { "true" } else { "false" }
+                lines.push("${escape_toml_str(k)} = ${vs}")
+            }
+        }
+    }
+
+    let tkeys: Vec<str> = []
+    for k in data.toolsets.keys_view() {
+        tkeys.push(k.clone())
+    }
+    tkeys.sort()
+    if !tkeys.is_empty() {
+        lines.push("")
+        lines.push("[toolsets]")
+        for k in tkeys {
+            if data.toolsets.get_view(k) is .Some(v) {
+                let vs = if v { "true" } else { "false" }
+                lines.push("${escape_toml_str(k)} = ${vs}")
+            }
+        }
+    }
+
+    let prkeys: Vec<str> = []
+    for k in data.presets.keys_view() {
+        prkeys.push(k.clone())
+    }
+    prkeys.sort()
+    for pid in prkeys {
+        if data.presets.get_view(pid) is .Some(preset) {
+            lines.push("")
+            lines.push("[presets.${pid}]")
+            if !preset.label.is_empty() {
+                lines.push("label = ${escape_toml_str(preset.label)}")
+            }
+            if !preset.description.is_empty() {
+                lines.push("description = ${escape_toml_str(preset.description)}")
+            }
+            if preset.mode is .Some(m) {
+                lines.push("mode = ${escape_toml_str(m)}")
+            }
+            if preset.model is .Some(mod_id) {
+                if !mod_id.trim().is_empty() {
+                    lines.push("model = ${escape_toml_str(mod_id.trim())}")
+                }
+            }
+            if preset.notes_access is .Some(na) {
+                let nas = if na { "true" } else { "false" }
+                lines.push("notesAccess = ${nas}")
+            }
+            let ptkeys: Vec<str> = []
+            for tk in preset.toolsets.keys_view() {
+                ptkeys.push(tk.clone())
+            }
+            ptkeys.sort()
+            if !ptkeys.is_empty() {
+                let pairs: Vec<str> = []
+                for tk in ptkeys {
+                    if preset.toolsets.get_view(tk) is .Some(tv) {
+                        let tvs = if tv { "true" } else { "false" }
+                        pairs.push("${escape_toml_str(tk)} = ${tvs}")
+                    }
+                }
+                lines.push("toolsets = { ${std.text.join(pairs, ", ")} }")
+            }
+            if !preset.prompt_sections.is_empty() {
+                let items: Vec<str> = []
+                for ps in preset.prompt_sections {
+                    items.push(escape_toml_str(ps))
+                }
+                lines.push("promptSections = [${std.text.join(items, ", ")}]")
+            }
+            if !preset.middleware.is_empty() {
+                let items: Vec<str> = []
+                for mw in preset.middleware {
+                    items.push(escape_toml_str(mw))
+                }
+                lines.push("middleware = [${std.text.join(items, ", ")}]")
+            }
+        }
+    }
+
+    join_doc_lines(lines)
+}
+
+priv fn read_notebook_profile(s: AppShell) -> ParsedNotebookProfile needs { std.sys.Fs } {
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return ParsedNotebookProfile {
+            data: new_notebook_profile_data()
+            warnings: []
+            source_path: .None
+        }
+    }
+    let full = "${root}/${VAULT_PROFILE_PATH}"
+    let exists = (try std.sys.Fs.exists(full)).ok() ?? false
+    if !exists {
+        return ParsedNotebookProfile {
+            data: new_notebook_profile_data()
+            warnings: []
+            source_path: .None
+        }
+    }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(full)
+    let raw = match raw_opt {
+        .Some(t) => t
+        .None => return ParsedNotebookProfile {
+            data: new_notebook_profile_data()
+            warnings: ["Failed to read ${VAULT_PROFILE_PATH}"]
+            source_path: .Some(VAULT_PROFILE_PATH.clone())
+        }
+    }
+    parse_notebook_profile_toml(raw, VAULT_PROFILE_PATH)
+}
+
+priv fn write_notebook_profile(root: str, data: NotebookProfileData) -> Result<(), str> needs { std.sys.Fs } {
+    let serialized = serialize_notebook_profile_toml(data)
+    if serialized.len() > MAX_PROFILE_BYTES {
+        return .Err("Notebook profile exceeds ${MAX_PROFILE_BYTES} bytes")
+    }
+    let dir_full = "${root}/.brulion"
+    let _ = std.sys.Fs.make_dir_all(dir_full) catch {
+        std.sys.IoError { .. } => return .Err("Failed to create .brulion directory")
+    }
+    let full = "${root}/${VAULT_PROFILE_PATH}"
+    let _ = atomic_write_text(full, serialized) catch {
+        std.sys.IoError { .. } => return .Err("Failed to write ${VAULT_PROFILE_PATH}")
+    }
+    .Ok(())
+}
+
+// =============================================================================
+// Built-in Presets & Discovered Plugin Records
+// =============================================================================
+
+priv fn builtin_agent_presets() -> Vec<AgentPresetDto> {
+    [
+        AgentPresetDto {
+            id: "notes-writer"
+            label: "Notes writer"
+            description: "Writing and organizing personal Markdown notes and journals."
+            mode: .Some("notes")
+            model: .None
+            notes_access: .Some(true)
+            toolsets: Map.new<str, bool>()
+            prompt_sections: []
+            middleware: []
+            source: "builtin"
+        }
+        AgentPresetDto {
+            id: "researcher"
+            label: "Researcher"
+            description: "Cross-referencing notes, flashcards, and structured knowledge."
+            mode: .Some("plan")
+            model: .None
+            notes_access: .Some(true)
+            toolsets: Map.new<str, bool>()
+            prompt_sections: []
+            middleware: []
+            source: "builtin"
+        }
+        AgentPresetDto {
+            id: "gym-coach"
+            label: "Gym & habits coach"
+            description: "Workout planning, progression tracking, and daily habit reviews."
+            mode: .Some("notes")
+            model: .None
+            notes_access: .Some(true)
+            toolsets: Map.new<str, bool>()
+            prompt_sections: []
+            middleware: []
+            source: "builtin"
+        }
+        AgentPresetDto {
+            id: "code-focused"
+            label: "Code focused"
+            description: "Code Mode sessions isolated from personal notes by default."
+            mode: .Some("build")
+            model: .None
+            notes_access: .Some(false)
+            toolsets: Map.new<str, bool>()
+            prompt_sections: []
+            middleware: []
+            source: "builtin"
+        }
+    ]
+}
+
+priv fn builtin_plugin_toolsets(id: str) -> Vec<PluginManifestToolsetDto> {
+    if id == "nawyki" {
+        return [
+            PluginManifestToolsetDto {
+                id: "core"
+                label: "Habits"
+                default_enabled: true
+                tools: [
+                    PluginManifestToolDto { name: "habits_summary", description: "Summarize habit streaks.", mutates: false }
+                    PluginManifestToolDto { name: "habits_toggle", description: "Toggle habit completion for a day.", mutates: true }
+                ]
+            }
+        ]
+    }
+    if id == "silownia" {
+        return [
+            PluginManifestToolsetDto {
+                id: "core"
+                label: "Gym"
+                default_enabled: true
+                tools: [
+                    PluginManifestToolDto { name: "gym_summary", description: "Summarize tonnage and PRs.", mutates: false }
+                    PluginManifestToolDto { name: "gym_log_set", description: "Log a strength set.", mutates: true }
+                ]
+            }
+        ]
+    }
+    if id == "fiszki" {
+        return [
+            PluginManifestToolsetDto {
+                id: "core"
+                label: "Flashcards"
+                default_enabled: true
+                tools: [
+                    PluginManifestToolDto { name: "flashcards_due", description: "List due FSRS flashcards.", mutates: false }
+                    PluginManifestToolDto { name: "flashcards_review", description: "Submit a flashcard review grade.", mutates: true }
+                ]
+            }
+        ]
+    }
+    if id == "asystent" {
+        return [
+            PluginManifestToolsetDto {
+                id: "core"
+                label: "Assistant"
+                default_enabled: true
+                tools: [
+                    PluginManifestToolDto { name: "vault_summary", description: "Read-only vault overview.", mutates: false }
+                ]
+            }
+        ]
+    }
+    []
+}
+
+priv fn builtin_plugin_effects(id: str, gen: u64) -> Vec<PluginEffectDto> {
+    if id == "nawyki" {
+        return [
+            PluginEffectDto { plugin_id: "nawyki", generation: gen, kind: "command", key: "nawyki.summary" }
+            PluginEffectDto { plugin_id: "nawyki", generation: gen, kind: "view", key: "nawyki.streaks" }
+        ]
+    }
+    if id == "silownia" {
+        return [
+            PluginEffectDto { plugin_id: "silownia", generation: gen, kind: "command", key: "silownia.summary" }
+            PluginEffectDto { plugin_id: "silownia", generation: gen, kind: "view", key: "silownia.analytics" }
+        ]
+    }
+    if id == "fiszki" {
+        return [
+            PluginEffectDto { plugin_id: "fiszki", generation: gen, kind: "command", key: "fiszki.due" }
+            PluginEffectDto { plugin_id: "fiszki", generation: gen, kind: "view", key: "fiszki.stats" }
+        ]
+    }
+    if id == "asystent" {
+        return [
+            PluginEffectDto { plugin_id: "asystent", generation: gen, kind: "command", key: "asystent.summary" }
+        ]
+    }
+    []
+}
+
+priv fn default_builtin_records() -> Vec<DiscoveredPluginRecord> {
+    [
+        DiscoveredPluginRecord {
+            id: "asystent"
+            name: "Asystent (Assistant)"
+            description: "Read-only notebook overview and vault index summary."
+            built_in: true
+            approved: true
+            ephemeral: false
+            default_enabled: true
+            enabled_override: .None
+            generation: 1u64
+            toolsets: builtin_plugin_toolsets("asystent")
+            seams: [PluginManifestSeamDto { seam: "tools", key: "vault_summary", label: "Assistant" }]
+            middleware: []
+            middleware_priority: 0i64
+            effects: builtin_plugin_effects("asystent", 1u64)
+            docs_topics: []
+        }
+        DiscoveredPluginRecord {
+            id: "fiszki"
+            name: "Fiszki (Flashcards)"
+            description: "FSRS-6 spaced-repetition flashcards, due queues, and deck statistics."
+            built_in: true
+            approved: true
+            ephemeral: false
+            default_enabled: true
+            enabled_override: .None
+            generation: 1u64
+            toolsets: builtin_plugin_toolsets("fiszki")
+            seams: [PluginManifestSeamDto { seam: "tools", key: "flashcards", label: "Flashcards" }]
+            middleware: []
+            middleware_priority: 0i64
+            effects: builtin_plugin_effects("fiszki", 1u64)
+            docs_topics: []
+        }
+        DiscoveredPluginRecord {
+            id: "nawyki"
+            name: "Nawyki (Habits)"
+            description: "Habit tracking and consecutive-day streak summaries across daily journals."
+            built_in: true
+            approved: true
+            ephemeral: false
+            default_enabled: true
+            enabled_override: .None
+            generation: 1u64
+            toolsets: builtin_plugin_toolsets("nawyki")
+            seams: [PluginManifestSeamDto { seam: "tools", key: "habits", label: "Habits" }]
+            middleware: []
+            middleware_priority: 0i64
+            effects: builtin_plugin_effects("nawyki", 1u64)
+            docs_topics: []
+        }
+        DiscoveredPluginRecord {
+            id: "silownia"
+            name: "Siłownia (Gym)"
+            description: "Strength training tonnage, ISO-week muscle volume, and personal records."
+            built_in: true
+            approved: true
+            ephemeral: false
+            default_enabled: true
+            enabled_override: .None
+            generation: 1u64
+            toolsets: builtin_plugin_toolsets("silownia")
+            seams: [PluginManifestSeamDto { seam: "tools", key: "gym", label: "Gym" }]
+            middleware: []
+            middleware_priority: 0i64
+            effects: builtin_plugin_effects("silownia", 1u64)
+            docs_topics: []
+        }
+    ]
+}
+
+priv fn discover_plugin_records(s: AppShell) -> Vec<DiscoveredPluginRecord> needs { std.sys.Fs } {
+    let root = match s.vault_root {
+        .Some(r) => r.clone()
+        .None => return default_builtin_records()
+    }
+    let list = match (try brulion_code.extensions_list(root)) {
+        .Ok(v) => v
+        .Err(_) => return default_builtin_records()
+    }
+    let out: Vec<DiscoveredPluginRecord> = []
+    for ext in list {
+        let is_bi = ext.kind is .BuiltIn
+        let gen = if ext.enabled { 1u64 } else { 0u64 }
+        let toolsets = if is_bi { builtin_plugin_toolsets(ext.id) } else { [] }
+        let effects = if is_bi { builtin_plugin_effects(ext.id, gen) } else { [] }
+        let seams: Vec<PluginManifestSeamDto> = if is_bi {
+            [PluginManifestSeamDto { seam: "tools", key: ext.id.clone(), label: ext.name.clone() }]
+        } else {
+            []
+        }
+        out.push(DiscoveredPluginRecord {
+            id: ext.id.clone()
+            name: ext.name.clone()
+            description: ext.description.clone()
+            built_in: is_bi
+            approved: is_bi || ext.approved
+            ephemeral: false
+            default_enabled: is_bi
+            enabled_override: .Some(ext.enabled)
+            generation: gen
+            toolsets
+            seams
+            middleware: []
+            middleware_priority: 0i64
+            effects
+            docs_topics: []
+        })
+    }
+    out
+}
+
+priv fn build_plugin_readme_md(rec: DiscoveredPluginRecord) -> str {
+    let lines: Vec<str> = [
+        "# ${rec.name}"
+        ""
+        rec.description.clone()
+    ]
+    if !rec.effects.is_empty() {
+        lines.push("")
+        lines.push("## Commands")
+        lines.push("")
+        for eff in rec.effects {
+            if eff.kind == "command" {
+                lines.push("- `${eff.key}`")
+            }
+        }
+        let has_views = false
+        for eff in rec.effects {
+            if eff.kind == "view" {
+                has_views = true
+            }
+        }
+        if has_views {
+            lines.push("")
+            lines.push("## Views")
+            lines.push("")
+            for eff in rec.effects {
+                if eff.kind == "view" {
+                    lines.push("- `${eff.key}`")
+                }
+            }
+        }
+    }
+    if !rec.toolsets.is_empty() {
+        lines.push("")
+        lines.push("## Toolsets")
+        lines.push("")
+        for ts in rec.toolsets {
+            lines.push("### ${ts.label} (`${rec.id}:${ts.id}`)")
+            lines.push("")
+            for t in ts.tools {
+                let mut_tag = if t.mutates { "mutates" } else { "read-only" }
+                lines.push("- `${t.name}` (${mut_tag}) — ${t.description}")
+            }
+        }
+    }
+    join_doc_lines(lines)
+}
+
+// =============================================================================
+// Layered Profile Resolver (builtin -> notebook -> device -> session + vetoes)
+// =============================================================================
+
+priv fn resolve_plugin_profile_state(
+    s: AppShell
+    project_id_opt: Option<str>
+    thread_id_opt: Option<str>
+    explicit_preset_opt: Option<str>
+    notes_access: bool
+    read_only: bool
+    restricted_mode: bool
+) -> ResolvedPluginProfileDto needs { std.sys.Fs } {
+    let discovered = discover_plugin_records(s)
+    let notebook = read_notebook_profile(s)
+    let warnings = notebook.warnings.clone()
+
+    // 1. Resolve Presets across 4 layers.
+    let presets_map = Map.new<str, AgentPresetDto>()
+    let builtin_preset_ids: Vec<str> = []
+    for p in builtin_agent_presets() {
+        builtin_preset_ids.push(p.id.clone())
+        presets_map.insert(p.id.clone(), p.clone())
+    }
+    let notebook_preset_ids: Vec<str> = []
+    let nb_pkeys: Vec<str> = []
+    for k in notebook.data.presets.keys_view() {
+        nb_pkeys.push(k.clone())
+    }
+    nb_pkeys.sort()
+    for pid in nb_pkeys {
+        if notebook.data.presets.get_view(pid) is .Some(p) {
+            notebook_preset_ids.push(pid.clone())
+            let entry = p.to_owned()
+            entry.source = "notebook"
+            presets_map.insert(pid.clone(), move entry)
+        }
+    }
+    let device_preset_ids: Vec<str> = []
+    for p in s.device_plugin_profile.presets {
+        device_preset_ids.push(p.id.clone())
+        let entry = p.clone()
+        entry.source = "device"
+        presets_map.insert(p.id.clone(), move entry)
+    }
+    let session_preset_ids: Vec<str> = []
+    for p in s.session_plugin_profile.presets {
+        session_preset_ids.push(p.id.clone())
+        let entry = p.clone()
+        entry.source = "session"
+        presets_map.insert(p.id.clone(), move entry)
+    }
+
+    let active_preset_id: Option<str> = match explicit_preset_opt {
+        .Some(v) if !v.trim().is_empty() => .Some(v.trim())
+        _ => match s.session_plugin_profile.preset_id {
+            .Some(v) if !v.trim().is_empty() => .Some(v.trim())
+            _ => .None
+        }
+    }
+    let active_preset: Option<AgentPresetDto> = match active_preset_id {
+        .Some(pid) => match presets_map.get_view(pid) {
+            .Some(p) => .Some(p.to_owned())
+            .None => {
+                warnings.push("active preset '${pid}' not found in any profile layer")
+                .None
+            }
+        }
+        .None => .None
+    }
+
+    // 2. Resolve Plugins across 4 layers + vetoes.
+    let builtin_plugins_map = Map.new<str, bool>()
+    let builtin_toolsets_map = Map.new<str, bool>()
+    let effective_plugins: Vec<EffectivePluginEntryDto> = []
+    let plugin_enabled_map = Map.new<str, bool>()
+    let plugin_lock_map = Map.new<str, Option<str>>()
+
+    for rec in discovered {
+        if rec.built_in {
+            builtin_plugins_map.insert(rec.id.clone(), rec.default_enabled)
+        }
+        for ts in rec.toolsets {
+            builtin_toolsets_map.insert("${rec.id}:${ts.id}", ts.default_enabled)
+        }
+
+        let dev_explicit = s.device_plugin_profile.plugins.get_view(rec.id)
+        let en = false
+        let src = "builtin"
+        let lock_reason: Option<str> = .None
+
+        if restricted_mode && !rec.built_in {
+            en = false
+            src = "veto"
+            lock_reason = .Some("restricted_mode")
+        } else if !rec.built_in && !rec.ephemeral && !rec.approved {
+            en = false
+            src = "veto"
+            lock_reason = .Some("unapproved")
+        } else if dev_explicit is .Some(false) {
+            en = false
+            src = "device"
+            lock_reason = .Some("device_disabled")
+        } else {
+            en = rec.default_enabled
+            src = "builtin"
+            if notebook.data.plugins.get_view(rec.id) is .Some(nb_en) {
+                en = nb_en
+                src = "notebook"
+            }
+            if rec.enabled_override is .Some(ext_en) {
+                if !ext_en {
+                    en = false
+                    src = "device"
+                }
+            }
+            if dev_explicit is .Some(dev_en) {
+                en = dev_en
+                src = "device"
+            }
+            if s.session_plugin_profile.plugins.get_view(rec.id) is .Some(ses_en) {
+                en = ses_en
+                src = "session"
+            }
+        }
+
+        plugin_enabled_map.insert(rec.id.clone(), en)
+        plugin_lock_map.insert(rec.id.clone(), lock_reason.clone())
+        effective_plugins.push(EffectivePluginEntryDto {
+            id: rec.id.clone()
+            name: rec.name.clone()
+            enabled: en
+            built_in: rec.built_in
+            approved: rec.built_in || rec.ephemeral || rec.approved
+            source: src
+            locked_reason: lock_reason
+        })
+    }
+
+    // 3. Resolve `switchedTools` across 4 scopes.
+    let project_overrides: Option<Map<str, bool>> = match project_id_opt {
+        .Some(pid) if !pid.trim().is_empty() => match s.device_plugin_profile.project_toolsets.get_view(pid.trim()) {
+            .Some(m) => .Some(m.to_owned())
+            .None => .None
+        }
+        _ => .None
+    }
+    let thread_overrides: Option<Map<str, bool>> = match thread_id_opt {
+        .Some(tid) if !tid.trim().is_empty() => match s.session_plugin_profile.thread_toolsets.get_view(tid.trim()) {
+            .Some(m) => .Some(m.to_owned())
+            .None => .None
+        }
+        _ => .None
+    }
+
+    let effective_toolsets: Vec<EffectiveToolsetEntryDto> = []
+    let seams: Vec<RegisteredSeamDto> = []
+    let middleware: Vec<MiddlewareChainEntryDto> = []
+
+    for rec in discovered {
+        let p_enabled = plugin_enabled_map.get_view(rec.id) ?? false
+        let p_lock: Option<str> = match plugin_lock_map.get_view(rec.id) {
+            .Some(v) => match v {
+                .Some(s_val) => .Some(s_val.clone())
+                .None => .None
+            }
+            .None => .Some("plugin_disabled")
+        }
+
+        for ts in rec.toolsets {
+            let key = "${rec.id}:${ts.id}"
+            let label = if ts.label.trim().is_empty() { ts.id.clone() } else { ts.label.clone() }
+            let exposed_tools: Vec<PluginManifestToolDto> = []
+            for t in ts.tools {
+                if !read_only || !t.mutates {
+                    exposed_tools.push(t.clone())
+                }
+            }
+            let all_mutating_blocked = read_only && !ts.tools.is_empty() && exposed_tools.is_empty()
+
+            let en = false
+            let src = "builtin"
+            let lock_reason: Option<str> = .None
+
+            if !p_enabled {
+                en = false
+                src = "veto"
+                lock_reason = match p_lock {
+                    .Some(r) => .Some(r.clone())
+                    .None => .Some("plugin_disabled")
+                }
+            } else if !notes_access {
+                en = false
+                src = "veto"
+                lock_reason = .Some("notes_access_disabled")
+            } else if all_mutating_blocked {
+                en = false
+                src = "veto"
+                lock_reason = .Some("read_only")
+            } else if s.device_plugin_profile.toolsets.get_view(key) is .Some(false) {
+                en = false
+                src = "device"
+                lock_reason = .Some("device_disabled")
+            } else {
+                en = ts.default_enabled
+                src = "builtin"
+                if s.device_plugin_profile.toolsets.get_view(key) is .Some(true) {
+                    en = true
+                    src = "device"
+                }
+                let nb_opt = notebook.data.toolsets.get_view(key)
+                if nb_opt is .Some(nb_val) {
+                    en = nb_val
+                    src = "notebook"
+                }
+                if active_preset is .Some(ap) {
+                    if ap.toolsets.get_view(key) is .Some(pr_val) {
+                        if !pr_val {
+                            en = false
+                            src = "preset"
+                        } else if !(nb_opt is .Some(false)) {
+                            en = true
+                            src = "preset"
+                        }
+                    }
+                }
+                if project_overrides is .Some(pm) {
+                    if pm.get_view(key) is .Some(proj_val) {
+                        en = proj_val
+                        src = "project"
+                    }
+                }
+                if thread_overrides is .Some(tm) {
+                    if tm.get_view(key) is .Some(thr_val) {
+                        en = thr_val
+                        src = "thread"
+                    }
+                }
+                if s.session_plugin_profile.toolsets.get_view(key) is .Some(ses_val) {
+                    en = ses_val
+                    src = "session"
+                }
+            }
+
+            effective_toolsets.push(EffectiveToolsetEntryDto {
+                key
+                plugin_id: rec.id.clone()
+                toolset_id: ts.id.clone()
+                label
+                enabled: en
+                source: src
+                locked_reason: lock_reason
+                tools: exposed_tools
+            })
+        }
+
+        for seam in rec.seams {
+            seams.push(RegisteredSeamDto {
+                plugin_id: rec.id.clone()
+                plugin_name: rec.name.clone()
+                generation: rec.generation
+                seam: seam.seam.clone()
+                key: seam.key.clone()
+                label: seam.label.clone()
+                enabled: p_enabled
+            })
+        }
+
+        for stage in rec.middleware {
+            middleware.push(MiddlewareChainEntryDto {
+                stage: stage.clone()
+                plugin_id: rec.id.clone()
+                plugin_name: rec.name.clone()
+                generation: rec.generation
+                priority: rec.middleware_priority
+                active: p_enabled
+                capped: false
+            })
+        }
+    }
+
+    let final_presets: Vec<AgentPresetDto> = []
+    let all_pkeys: Vec<str> = []
+    for k in presets_map.keys_view() {
+        all_pkeys.push(k.clone())
+    }
+    all_pkeys.sort()
+    for k in all_pkeys {
+        if presets_map.get_view(k) is .Some(p) {
+            final_presets.push(p.to_owned())
+        }
+    }
+
+    let layers: Vec<PluginProfileLayerSummaryDto> = [
+        PluginProfileLayerSummaryDto {
+            layer: "builtin"
+            label: "Built-in defaults"
+            source_path: .None
+            plugin_overrides: builtin_plugins_map
+            toolset_overrides: builtin_toolsets_map
+            preset_ids: builtin_preset_ids
+            warnings: []
+        }
+        PluginProfileLayerSummaryDto {
+            layer: "notebook"
+            label: "Notebook profile"
+            source_path: notebook.source_path
+            plugin_overrides: notebook.data.plugins
+            toolset_overrides: notebook.data.toolsets
+            preset_ids: notebook_preset_ids
+            warnings: notebook.warnings
+        }
+        PluginProfileLayerSummaryDto {
+            layer: "device"
+            label: "Device overrides"
+            source_path: .None
+            plugin_overrides: s.device_plugin_profile.plugins.clone()
+            toolset_overrides: s.device_plugin_profile.toolsets.clone()
+            preset_ids: device_preset_ids
+            warnings: []
+        }
+        PluginProfileLayerSummaryDto {
+            layer: "session"
+            label: "Session overrides"
+            source_path: .None
+            plugin_overrides: s.session_plugin_profile.plugins.clone()
+            toolset_overrides: s.session_plugin_profile.toolsets.clone()
+            preset_ids: session_preset_ids
+            warnings: []
+        }
+    ]
+
+    ResolvedPluginProfileDto {
+        layers
+        effective_plugins
+        effective_toolsets
+        presets: final_presets
+        seams
+        middleware
+        active_preset_id
+        warnings
+    }
+}
+
+// =============================================================================
+// JSON Helpers for Dynamic Patch Maps & Preset Payloads
+// =============================================================================
+
+priv fn parse_opt_bool_map_json(raw_json: str) -> Result<Map<str, Option<bool>>, str> {
+    let trimmed = raw_json.trim()
+    let out = Map.new<str, Option<bool>>()
+    if !is_object_json(trimmed) {
+        return .Err("Expected JSON object for override map")
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    while true {
+        let nf = match (try cur.next_field()) {
+            .Ok(opt) => opt
+            .Err(_) => return .Err("Malformed JSON object in override map")
+        }
+        let f = match nf {
+            .Some(v) => v
+            .None => break
+        }
+        let key = match (try f.key_str()) {
+            .Ok(k) => k
+            .Err(_) => return .Err("Invalid key in override map")
+        }
+        let vk = match (try f.value.kind()) {
+            .Ok(k) => k
+            .Err(_) => return .Err("Malformed value in override map for '${key}'")
+        }
+        if vk is .Null {
+            out.insert(key, .None)
+        } else if vk is .Bool {
+            match (try f.value.as_bool()) {
+                .Ok(bv) => { out.insert(key, .Some(bv)) }
+                .Err(_) => return .Err("Invalid boolean in override map for '${key}'")
+            }
+        } else {
+            return .Err("Expected bool or null for '${key}'")
+        }
+    }
+    .Ok(out)
+}
+
+priv fn parse_bool_map_json(raw_json: str) -> Result<Map<str, bool>, str> {
+    let trimmed = raw_json.trim()
+    let out = Map.new<str, bool>()
+    if trimmed.is_empty() || trimmed == "null" {
+        return .Ok(out)
+    }
+    if !is_object_json(trimmed) {
+        return .Err("Expected JSON object for toolsets map")
+    }
+    let cur = std.json.Cursor.new(trimmed)
+    while true {
+        let nf = match (try cur.next_field()) {
+            .Ok(opt) => opt
+            .Err(_) => return .Err("Malformed toolsets object")
+        }
+        let f = match nf {
+            .Some(v) => v
+            .None => break
+        }
+        let key = match (try f.key_str()) {
+            .Ok(k) => k
+            .Err(_) => return .Err("Invalid toolset key")
+        }
+        match (try f.value.as_bool()) {
+            .Ok(bv) => { out.insert(key, bv) }
+            .Err(_) => return .Err("Expected boolean value for toolset '${key}'")
+        }
+    }
+    .Ok(out)
+}
+
+priv fn parse_preset_from_json(raw_json: str) -> Result<AgentPresetDto, str> {
+    let trimmed = raw_json.trim()
+    if !is_object_json(trimmed) {
+        return .Err("Preset must be a JSON object")
+    }
+    let id = param_str_or(trimmed, ["id", ""], "").trim()
+    if !is_valid_preset_id(id) {
+        return .Err("Invalid preset id '${id}' (expected 1..=64 chars [a-zA-Z0-9._-])")
+    }
+    let label_raw = param_str_or(trimmed, ["label", "name"], "").trim()
+    let label = if label_raw.is_empty() { id.clone() } else { label_raw }
+    let description = param_str_or(trimmed, ["description", ""], "")
+    let mode_opt = param_str(trimmed, "mode", "")
+    let mode: Option<str> = match mode_opt {
+        .Some(mv) if !mv.trim().is_empty() => {
+            let ml = brulion_vault.fold_case(mv.trim())
+            if ml == "notes" || ml == "plan" || ml == "build" {
+                .Some(ml)
+            } else {
+                return .Err("Invalid preset mode '${mv}' (expected notes, plan, or build)")
+            }
+        }
+        _ => .None
+    }
+    let model: Option<str> = match param_str(trimmed, "model", "") {
+        .Some(mv) if !mv.trim().is_empty() => Option.Some(mv.trim())
+        _ => Option.None
+    }
+    let notes_access = param_bool(trimmed, "notesAccess", "notes_access")
+    let toolsets = match param_field_json(trimmed, "toolsets", "") {
+        .Some(tjson) => match parse_bool_map_json(tjson) {
+            .Ok(m) => m
+            .Err(e) => return .Err(e)
+        }
+        .None => Map.new<str, bool>()
+    }
+    for tk in toolsets.keys_view() {
+        if !is_valid_toolset_key(tk) {
+            return .Err("Invalid toolset key '${tk}' in preset '${id}'")
+        }
+    }
+    let prompt_sections = param_str_vec(trimmed, "promptSections", "prompt_sections") ?? []
+    let middleware = param_str_vec(trimmed, "middleware", "") ?? []
+    .Ok(AgentPresetDto {
+        id
+        label
+        description
+        mode
+        model
+        notes_access
+        toolsets
+        prompt_sections
+        middleware
+        source: ""
+    })
+}
+
+priv fn resolve_profile_from_scope_json(s: AppShell, scope_json: str) -> ResolvedPluginProfileDto needs { std.sys.Fs } {
+    let trimmed = scope_json.trim()
+    let proj_opt = param_str(trimmed, "projectId", "project_id")
+    let thr_opt = param_str(trimmed, "threadId", "thread_id")
+    let preset_opt = param_str(trimmed, "presetId", "preset_id")
+    let notes_access = param_bool_or(trimmed, "notesAccess", "notes_access", true)
+    let read_only = param_bool_or(trimmed, "readOnly", "read_only", false)
+    let restricted = param_bool_or(trimmed, "restrictedMode", "restricted_mode", s.restricted_mode)
+    resolve_plugin_profile_state(s, proj_opt, thr_opt, preset_opt, notes_access, read_only, restricted)
+}
+
+// =============================================================================
+// Dispatcher for all 9 Plugin Kernel & Agent Presets RPCs
+// =============================================================================
+
+priv fn dispatch_plugin_kernel_methods(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    let is_pk = method == "runtime.inspect"
+        || method == "plugin.docs.list"
+        || method == "plugin.docs.read"
+        || method == "plugins.profile.get"
+        || method == "plugins.profile.setDeviceOverride"
+        || method == "plugins.toolsets.set"
+        || method == "agents.presets.list"
+        || method == "agents.presets.save"
+        || method == "agents.presets.delete"
+    if !is_pk {
+        return .None
+    }
+
+    if method == "runtime.inspect" {
+        let discovered = discover_plugin_records(s)
+        let profile = resolve_plugin_profile_state(s, .None, .None, .None, true, false, s.restricted_mode)
+        let eff_map = Map.new<str, bool>()
+        for ep in profile.effective_plugins {
+            eff_map.insert(ep.id.clone(), ep.enabled)
+        }
+        let plugins: Vec<RuntimePluginInspectDto> = []
+        for rec in discovered {
+            let is_active = eff_map.get_view(rec.id) ?? rec.built_in
+            let t_ids: Vec<str> = []
+            for ts in rec.toolsets {
+                t_ids.push(ts.id.clone())
+            }
+            let s_keys: Vec<str> = []
+            for sm in rec.seams {
+                s_keys.push("${sm.seam}:${sm.key}")
+            }
+            plugins.push(RuntimePluginInspectDto {
+                id: rec.id.clone()
+                name: rec.name.clone()
+                version: ""
+                generation: rec.generation
+                abi_version: 1i64
+                ephemeral: rec.ephemeral
+                source_lang: if rec.built_in { "rust" } else { "wasm" }
+                declared_caps: []
+                permissions: []
+                r#requires: []
+                missing_requires: []
+                status: if is_active { "active" } else { "disabled" }
+                error: .None
+                effects: rec.effects.clone()
+                docs_topics: rec.docs_topics.clone()
+                toolset_ids: t_ids
+                toolsets: rec.toolsets.clone()
+                seam_keys: s_keys
+                seams: rec.seams.clone()
+                middleware: rec.middleware.clone()
+                middleware_priority: rec.middleware_priority
+            })
+        }
+        let res = RuntimeInspectDto {
+            runtime: "blood-0.0.30"
+            abi_supported: [1i64, 2i64]
+            plugins
+            seams: profile.seams
+            middleware_chains: profile.middleware
+            active_preset_id: profile.active_preset_id
+            profile_warnings: profile.warnings
+        }
+        return .Some(ok_reply(method, std.json.encode(res)))
+    }
+
+    if method == "plugin.docs.list" {
+        let discovered = discover_plugin_records(s)
+        let summaries: Vec<PluginDocSummaryDto> = []
+        for rec in discovered {
+            summaries.push(PluginDocSummaryDto {
+                id: rec.id.clone()
+                name: rec.name.clone()
+                description: rec.description.clone()
+                has_readme: true
+                topics: rec.docs_topics.clone()
+            })
+        }
+        return .Some(ok_reply(method, std.json.encode(PluginDocsListDto { plugins: summaries })))
+    }
+
+    if method == "plugin.docs.read" {
+        let id = param_str_or(params_json, ["id", "pluginId"], "").trim()
+        if id.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "plugin.docs.read requires non-empty 'id'"))
+        }
+        let topic_raw = param_str_or(params_json, ["topic", ""], "").trim()
+        let topic = if topic_raw.is_empty() { "README" } else { topic_raw }
+        if topic.contains("..") || topic.contains("/") || topic.contains("\\") {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid doc topic '${topic}'"))
+        }
+        let discovered = discover_plugin_records(s)
+        let id_lo = brulion_vault.fold_case(id)
+        let found_opt: Option<DiscoveredPluginRecord> = .None
+        for rec in discovered {
+            if rec.id == id || brulion_vault.fold_case(rec.id) == id_lo {
+                found_opt = .Some(rec.clone())
+                break
+            }
+        }
+        let rec = match found_opt {
+            .Some(r) => r
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Plugin not found: ${id}"))
+        }
+        if brulion_vault.fold_case(topic) != "readme" {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "Plugin '${id}' has no doc topic '${topic}'"))
+        }
+        let md = build_plugin_readme_md(rec)
+        let outline = extract_markdown_outline_docs(md)
+        let outline_only = param_bool_or(params_json, "outline", "", false)
+        let content = if outline_only {
+            ""
+        } else {
+            let sec_opt = param_str(params_json, "section", "")
+            match sec_opt {
+                .Some(sec) if !sec.trim().is_empty() => match extract_markdown_section_docs(md, sec) {
+                    .Some(s_text) => s_text
+                    .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Section '${sec}' not found in '${id}:${topic}'"))
+                }
+                _ => md
+            }
+        }
+        return .Some(ok_reply(method, std.json.encode(PluginDocsReadDto {
+            id: rec.id
+            topic
+            title: rec.name
+            content
+            outline
+        })))
+    }
+
+    if method == "plugins.profile.get" {
+        let profile = resolve_profile_from_scope_json(s, params_json)
+        return .Some(ok_reply(method, std.json.encode(profile)))
+    }
+
+    if method == "plugins.profile.setDeviceOverride" {
+        if param_field_json(params_json, "plugins", "") is .Some(pjson) {
+            if pjson.trim() != "null" {
+                let pmap = match parse_opt_bool_map_json(pjson) {
+                    .Ok(m) => m
+                    .Err(e) => return .Some(err_reply(method, .NativeBlood, "invalid_params", e))
+                }
+                for k in pmap.keys_view() {
+                    let pid = k.trim()
+                    if pid.is_empty() {
+                        continue
+                    }
+                    if pmap.get_view(k) is .Some(opt_v) {
+                        match opt_v {
+                            .Some(bv) => { s.device_plugin_profile.plugins.insert(pid, bv) }
+                            .None => { let _ = s.device_plugin_profile.plugins.remove(pid) }
+                        }
+                    }
+                }
+            }
+        }
+        if param_field_json(params_json, "toolsets", "") is .Some(tjson) {
+            if tjson.trim() != "null" {
+                let tmap = match parse_opt_bool_map_json(tjson) {
+                    .Ok(m) => m
+                    .Err(e) => return .Some(err_reply(method, .NativeBlood, "invalid_params", e))
+                }
+                for k in tmap.keys_view() {
+                    let tk = k.trim()
+                    if !is_valid_toolset_key(tk) {
+                        return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid toolset key '${tk}' (expected '<plugin_id>:<toolset_id>')"))
+                    }
+                    if tmap.get_view(k) is .Some(opt_v) {
+                        match opt_v {
+                            .Some(bv) => { s.device_plugin_profile.toolsets.insert(tk, bv) }
+                            .None => { let _ = s.device_plugin_profile.toolsets.remove(tk) }
+                        }
+                    }
+                }
+            }
+        }
+        if param_field_json(params_json, "projectToolsets", "project_toolsets") is .Some(ptjson) {
+            if ptjson.trim() != "null" {
+                let ptmap = match parse_opt_bool_map_json(ptjson) {
+                    .Ok(m) => m
+                    .Err(e) => return .Some(err_reply(method, .NativeBlood, "invalid_params", e))
+                }
+                let proj_id = param_str_or(params_json, ["projectId", "project_id"], "").trim()
+                if proj_id.is_empty() {
+                    return .Some(err_reply(method, .NativeBlood, "invalid_params", "projectId is required when setting projectToolsets"))
+                }
+                let cur_map: Map<str, bool> = match s.device_plugin_profile.project_toolsets.get_view(proj_id) {
+                    .Some(m) => m.to_owned()
+                    .None => Map.new<str, bool>()
+                }
+                for k in ptmap.keys_view() {
+                    let tk = k.trim()
+                    if !is_valid_toolset_key(tk) {
+                        return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid toolset key '${tk}' (expected '<plugin_id>:<toolset_id>')"))
+                    }
+                    if ptmap.get_view(k) is .Some(opt_v) {
+                        match opt_v {
+                            .Some(bv) => { cur_map.insert(tk, bv) }
+                            .None => { let _ = cur_map.remove(tk) }
+                        }
+                    }
+                }
+                if cur_map.is_empty() {
+                    let _ = s.device_plugin_profile.project_toolsets.remove(proj_id)
+                } else {
+                    s.device_plugin_profile.project_toolsets.insert(proj_id, move cur_map)
+                }
+            }
+        }
+        let _ = s.events.push(.SettingsChanged, "{\"area\":\"plugins.profile\"}")
+        let scope_json = param_field_json(params_json, "scope", "") ?? "{}"
+        let resolved = resolve_profile_from_scope_json(s, scope_json)
+        return .Some(ok_reply(method, std.json.encode(resolved)))
+    }
+
+    if method == "plugins.toolsets.set" {
+        let key = param_str_or(params_json, ["toolsetKey", "toolset_key"], "").trim()
+        if !is_valid_toolset_key(key) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid toolsetKey '${key}' (expected '<plugin_id>:<toolset_id>')"))
+        }
+        let scope = param_str_or(params_json, ["scope", ""], "").trim()
+        let scope_id = param_str_or(params_json, ["scopeId", "scope_id"], "").trim()
+        let enabled_opt = param_bool(params_json, "enabled", "")
+
+        let res_proj: Option<str> = .None
+        let res_thr: Option<str> = .None
+
+        if scope == "global" {
+            match enabled_opt {
+                .Some(bv) => { s.device_plugin_profile.toolsets.insert(key, bv) }
+                .None => { let _ = s.device_plugin_profile.toolsets.remove(key) }
+            }
+        } else if scope == "project" {
+            if scope_id.is_empty() {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "scopeId (projectId) is required for project scope"))
+            }
+            let cur_map: Map<str, bool> = match s.device_plugin_profile.project_toolsets.get_view(scope_id) {
+                .Some(m) => m.to_owned()
+                .None => Map.new<str, bool>()
+            }
+            match enabled_opt {
+                .Some(bv) => { cur_map.insert(key, bv) }
+                .None => { let _ = cur_map.remove(key) }
+            }
+            if cur_map.is_empty() {
+                let _ = s.device_plugin_profile.project_toolsets.remove(scope_id)
+            } else {
+                s.device_plugin_profile.project_toolsets.insert(scope_id.clone(), move cur_map)
+            }
+            res_proj = .Some(scope_id)
+        } else if scope == "notebook" {
+            let root = match require_open_vault(s, method) {
+                .Ok(r) => r
+                .Err(rep) => return .Some(rep)
+            }
+            let parsed = read_notebook_profile(s)
+            let data = parsed.data
+            match enabled_opt {
+                .Some(bv) => { data.toolsets.insert(key, bv) }
+                .None => { let _ = data.toolsets.remove(key) }
+            }
+            if write_notebook_profile(root, data) is .Err(msg) {
+                return .Some(err_reply(method, .NativeBlood, "io_error", msg))
+            }
+        } else if scope == "thread" {
+            if scope_id.is_empty() {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "scopeId (threadId) is required for thread scope"))
+            }
+            let thread_found = false
+            if s.vault_root is .Some(root) {
+                if (try brulion_code.agents_list(root)) is .Ok(threads) {
+                    for t in threads {
+                        if t.id == scope_id {
+                            thread_found = true
+                            break
+                        }
+                    }
+                }
+            }
+            if !thread_found {
+                return .Some(err_reply(method, .NativeBlood, "not_found", "Agent thread not found: ${scope_id}"))
+            }
+            let cur_map: Map<str, bool> = match s.session_plugin_profile.thread_toolsets.get_view(scope_id) {
+                .Some(m) => m.to_owned()
+                .None => Map.new<str, bool>()
+            }
+            match enabled_opt {
+                .Some(bv) => { cur_map.insert(key, bv) }
+                .None => { let _ = cur_map.remove(key) }
+            }
+            if cur_map.is_empty() {
+                let _ = s.session_plugin_profile.thread_toolsets.remove(scope_id)
+            } else {
+                s.session_plugin_profile.thread_toolsets.insert(scope_id.clone(), move cur_map)
+            }
+            res_thr = .Some(scope_id)
+        } else {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid scope '${scope}' (expected global, notebook, project, or thread)"))
+        }
+
+        let _ = s.events.push(.SettingsChanged, "{\"area\":\"plugins.toolsets\"}")
+        let resolved = resolve_plugin_profile_state(s, res_proj, res_thr, .None, true, false, s.restricted_mode)
+        return .Some(ok_reply(method, std.json.encode(PluginsToolsetsSetResultDto { profile: resolved })))
+    }
+
+    if method == "agents.presets.list" {
+        let resolved = resolve_plugin_profile_state(s, .None, .None, .None, true, false, s.restricted_mode)
+        return .Some(ok_reply(method, std.json.encode(AgentsPresetsListDto {
+            presets: resolved.presets
+            warnings: resolved.warnings
+        })))
+    }
+
+    if method == "agents.presets.save" {
+        let scope = param_str_or(params_json, ["scope", ""], "").trim()
+        let preset_json = match param_field_json(params_json, "preset", "") {
+            .Some(pj) => pj
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'preset' object"))
+        }
+        let preset = match parse_preset_from_json(preset_json) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "invalid_params", e))
+        }
+        if scope == "device" {
+            preset.source = "device"
+            let replaced = for i in 0..s.device_plugin_profile.presets.len() {
+                if s.device_plugin_profile.presets[i].id == preset.id {
+                    s.device_plugin_profile.presets[i] = preset.clone()
+                    break true
+                }
+            } else {
+                false
+            }
+            if !replaced {
+                if s.device_plugin_profile.presets.len() >= MAX_PRESETS {
+                    return .Some(err_reply(method, .NativeBlood, "invalid_params", "Maximum ${MAX_PRESETS} device presets reached"))
+                }
+                s.device_plugin_profile.presets.push(preset)
+            }
+        } else if scope == "notebook" {
+            let root = match require_open_vault(s, method) {
+                .Ok(r) => r
+                .Err(rep) => return .Some(rep)
+            }
+            let parsed = read_notebook_profile(s)
+            let data = parsed.data
+            if !data.presets.contains(preset.id) && data.presets.len() >= MAX_PRESETS {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "Maximum ${MAX_PRESETS} notebook presets reached"))
+            }
+            preset.source = "notebook"
+            data.presets.insert(preset.id.clone(), preset)
+            if write_notebook_profile(root, data) is .Err(msg) {
+                return .Some(err_reply(method, .NativeBlood, "io_error", msg))
+            }
+        } else {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid preset scope '${scope}' (expected device or notebook)"))
+        }
+        let _ = s.events.push(.SettingsChanged, "{\"area\":\"agents.presets\"}")
+        let resolved = resolve_plugin_profile_state(s, .None, .None, .None, true, false, s.restricted_mode)
+        return .Some(ok_reply(method, std.json.encode(AgentsPresetsListDto {
+            presets: resolved.presets
+            warnings: resolved.warnings
+        })))
+    }
+
+    // agents.presets.delete
+    let id = param_str_or(params_json, ["id", ""], "").trim()
+    if id.is_empty() {
+        return .Some(err_reply(method, .NativeBlood, "invalid_params", "Preset id is required"))
+    }
+    let scope = param_str_or(params_json, ["scope", ""], "").trim()
+    if scope == "device" {
+        let kept: Vec<AgentPresetDto> = []
+        for p in s.device_plugin_profile.presets {
+            if p.id != id {
+                kept.push(p.clone())
+            }
+        }
+        s.device_plugin_profile.presets = kept
+    } else if scope == "notebook" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        let parsed = read_notebook_profile(s)
+        let data = parsed.data
+        let _ = data.presets.remove(id)
+        if write_notebook_profile(root, data) is .Err(msg) {
+            return .Some(err_reply(method, .NativeBlood, "io_error", msg))
+        }
+    } else {
+        return .Some(err_reply(method, .NativeBlood, "invalid_params", "Invalid preset scope '${scope}' (expected device or notebook)"))
+    }
+    let _ = s.events.push(.SettingsChanged, "{\"area\":\"agents.presets\"}")
+    let resolved = resolve_plugin_profile_state(s, .None, .None, .None, true, false, s.restricted_mode)
+    .Some(ok_reply(method, std.json.encode(AgentsPresetsListDto {
+        presets: resolved.presets
+        warnings: resolved.warnings
+    })))
+}

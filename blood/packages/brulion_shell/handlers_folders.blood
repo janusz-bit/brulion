@@ -1,0 +1,827 @@
+namespace brulion_shell
+
+// =============================================================================
+// Folder CRUD Handlers (3 NativeBlood methods):
+//   - folder.rename
+//   - folder.move
+//   - folder.delete
+// =============================================================================
+
+@derive(Eq, Show, std.Json)
+pub struct FolderRelocateDto {
+    pub old_path: str
+    pub path: str
+    pub folder_id: str
+    pub folder_name: str
+    pub rewritten: Vec<str>
+    pub not_utf8: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FolderDeleteDto {
+    pub deleted: bool
+    pub path: str
+    pub trash_path: str
+}
+
+priv struct FolderTreeSnapshot {
+    pub dirs: Vec<str>
+    pub files: Vec<str>
+    pub total_bytes: u64
+}
+
+priv fn trim_trailing_slashes_rel(raw: str) -> str {
+    let trimmed = raw.trim()
+    let b: [u8] = trimmed
+    let end = b.len()
+    while end > 0u64 && b[end - 1u64] == 47u8 {
+        end -= 1u64
+    }
+    if end == b.len() {
+        trimmed
+    } else {
+        let out = std.bytes.Bytes.with_capacity(end)
+        out.push_bytes(b[0..end])
+        out.to_str() ?? trimmed
+    }
+}
+
+priv fn is_protected_folder_rel(rel: str) -> bool {
+    let lo = brulion_vault.fold_case(rel)
+    if lo == ".brulion" || lo.starts_with(".brulion/") {
+        return true
+    }
+    if lo == ".git" || lo.starts_with(".git/") {
+        return true
+    }
+    if lo == ".trash" || lo.starts_with(".trash/") {
+        return true
+    }
+    let segs = split_rel_segments(rel)
+    for seg in segs {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with(".") {
+            return true
+        }
+        if brulion_vault.is_ignored_folder(seg) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn has_forbidden_folder_chars(raw: str) -> bool {
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        if b[i] == 0u8 || b[i] == 92u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn basename_of_rel(rel: str) -> str {
+    match find_last_slash(rel) {
+        .Some(pos) => {
+            let b: [u8] = rel
+            if pos + 1u64 >= b.len() {
+                ""
+            } else {
+                let out = std.bytes.Bytes.with_capacity(b.len() - pos - 1u64)
+                out.push_bytes(b[(pos + 1u64)..b.len()])
+                out.to_str() ?? rel.clone()
+            }
+        }
+        .None => rel.clone()
+    }
+}
+
+/// Validates a relative folder path for mutation (rejects empty, traversal, backslashes, NUL,
+/// absolute paths, hidden/protected directories like `.brulion`, `.git`, `.trash`).
+priv fn validate_folder_rel_strict(raw: str, allow_empty: bool) -> Result<str, str> {
+    if has_forbidden_folder_chars(raw) {
+        return .Err("Folder path contains forbidden character (NUL or backslash)")
+    }
+    let trimmed = trim_trailing_slashes_rel(raw)
+    if trimmed.is_empty() {
+        if allow_empty {
+            return .Ok("")
+        }
+        return .Err("Folder path cannot be empty")
+    }
+    if trimmed.starts_with("/") {
+        return .Err("Folder path cannot be absolute")
+    }
+    let segs = split_rel_segments(trimmed)
+    for seg in segs {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return .Err("Folder path traversal rejected")
+        }
+        if seg.starts_with(".") || brulion_vault.is_ignored_folder(seg) {
+            return .Err("Cannot modify protected directory '$trimmed'")
+        }
+    }
+    if is_protected_folder_rel(trimmed) {
+        return .Err("Cannot modify protected directory '$trimmed'")
+    }
+    match (try brulion_vault.normalize_vault_rel(trimmed)) {
+        .Ok(norm) => {
+            if norm.is_empty() && !allow_empty {
+                return .Err("Cannot modify the vault root folder")
+            }
+            if !norm.is_empty() && is_protected_folder_rel(norm) {
+                return .Err("Cannot modify protected directory '$norm'")
+            }
+            .Ok(norm)
+        }
+        .Err(e) => .Err(jail_error_text(e))
+    }
+}
+
+/// Finds an on-disk folder matching `norm_rel` case- and NFC-insensitively without following symlinks.
+priv fn resolve_existing_folder(root: str, norm_rel: str) -> Result<str, ShellReply> needs { std.sys.Fs } {
+    let matches = matching_dirs_on_disk(root, norm_rel)
+    if !matches.is_empty() {
+        let actual = matches[0u64].clone()
+        if is_protected_folder_rel(actual) {
+            return .Err(err_reply("folder", .NativeBlood, "invalid_params", "Cannot modify protected directory '$actual'"))
+        }
+        return .Ok(actual)
+    }
+    let full = match (try brulion_vault.resolve_in_vault(root, norm_rel)) {
+        .Ok(p) => p
+        .Err(e) => return .Err(err_reply("folder", .NativeBlood, "jail_error", jail_error_text(e)))
+    }
+    let exists = (try std.sys.Fs.exists(full)).ok() ?? false
+    if !exists {
+        return .Err(err_reply("folder", .NativeBlood, "not_found", "Folder not found: $norm_rel"))
+    }
+    let st = match (try std.sys.Fs.stat(full)) {
+        .Ok(s) => s
+        .Err(_) => return .Err(err_reply("folder", .NativeBlood, "io_error", "Failed to stat path '$norm_rel'"))
+    }
+    if !(st.kind is .Dir) {
+        return .Err(err_reply("folder", .NativeBlood, "invalid_params", "Path is not a folder: '$norm_rel'"))
+    }
+    .Ok(norm_rel.clone())
+}
+
+/// Checks whether any sibling entry in `parent_rel` collides case-insensitively with `leaf_name`.
+priv fn has_case_insensitive_collision(root: str, parent_rel: str, leaf_name: str) -> bool needs { std.sys.Fs } {
+    let want = nfc_case_key(leaf_name)
+    let entries = list_vault_dir(root, parent_rel)
+    for e in entries {
+        if nfc_case_key(e.name) == want {
+            return true
+        }
+    }
+    false
+}
+
+/// Iteratively collects all subdirectories and files under `folder_rel` without following symlinks.
+priv fn collect_folder_tree(root: str, folder_rel: str) -> Result<FolderTreeSnapshot, str> needs { std.sys.Fs } {
+    let dirs: Vec<str> = [folder_rel.clone()]
+    let files: Vec<str> = []
+    let total_bytes = 0u64
+    let queue: Vec<str> = [folder_rel.clone()]
+    let head = 0u64
+    while head < queue.len() {
+        let cur = queue[head].clone()
+        head += 1u64
+        let full = match (try brulion_vault.resolve_in_vault(root, cur)) {
+            .Ok(p) => p
+            .Err(e) => return .Err(jail_error_text(e))
+        }
+        let entries = match (try std.sys.Fs.list(full)) {
+            .Ok(es) => es
+            .Err(_) => return .Err("Failed to list folder '$cur'")
+        }
+        for e in entries {
+            if e.name.is_empty() || e.name == "." || e.name == ".." {
+                continue
+            }
+            let child_rel = "${cur}/${e.name}"
+            if e.kind is .Dir {
+                dirs.push(child_rel.clone())
+                queue.push(child_rel)
+            } else if e.kind is .File {
+                let cfull = match (try brulion_vault.resolve_in_vault(root, child_rel)) {
+                    .Ok(p) => p
+                    .Err(er) => return .Err(jail_error_text(er))
+                }
+                if (try std.sys.Fs.stat(cfull)) is .Ok(st) {
+                    total_bytes += st.len
+                }
+                files.push(child_rel)
+            }
+        }
+    }
+    dirs.sort()
+    files.sort()
+    .Ok(FolderTreeSnapshot { dirs, files, total_bytes })
+}
+
+/// Recursively collects vault-relative non-protected files matching `.md`, `.canvas`, or `.base`.
+priv fn collect_rewritable_vault_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let queue: Vec<str> = [""]
+    let head = 0u64
+    while head < queue.len() {
+        let cur = queue[head].clone()
+        head += 1u64
+        let entries = list_vault_dir(root, cur)
+        for e in entries {
+            if e.name.is_empty() || e.name.starts_with(".") || brulion_vault.is_ignored_folder(e.name) {
+                continue
+            }
+            let child_rel = if cur.is_empty() { e.name.clone() } else { "${cur}/${e.name}" }
+            if e.kind is .Dir {
+                queue.push(child_rel)
+            } else if e.kind is .File {
+                if !is_encrypted_note_path(child_rel)
+                    && (is_markdown_path_ci(child_rel)
+                        || ends_with_ascii_ci(child_rel, ".canvas")
+                        || ends_with_ascii_ci(child_rel, ".base"))
+                {
+                    out.push(child_rel)
+                }
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Replaces `[[old_folder/...]]` prefixes inside a Markdown note (case-insensitive on folder prefix).
+priv fn rewrite_wikilinks_for_folder(text: str, old_folder: str, new_folder: str) -> (str, bool) {
+    let old_prefix_lo = "${brulion_vault.fold_case(old_folder)}/"
+    let b: [u8] = text
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i = 0u64
+    let changed = false
+    while i < n {
+        if i + 1u64 < n && b[i] == 91u8 && b[i + 1u64] == 91u8 {
+            // Find end of target (before `|`, `#`, `^`, or `]]`).
+            let tstart = i + 2u64
+            let j = tstart
+            while j < n && b[j] != 93u8 && b[j] != 124u8 && b[j] != 35u8 && b[j] != 94u8 && b[j] != 10u8 {
+                j += 1u64
+            }
+            if j > tstart && j < n && b[j] != 10u8 {
+                let raw_buf = std.bytes.Bytes.with_capacity(j - tstart)
+                raw_buf.push_bytes(b[tstart..j])
+                let raw_target = raw_buf.to_str() ?? ""
+                let target_trimmed = raw_target.trim()
+                let t_lo = brulion_vault.fold_case(target_trimmed)
+                if t_lo.starts_with(old_prefix_lo) {
+                    // Find byte offset of matching prefix in target_trimmed safely via UTF-8 char walk.
+                    let lead_ws = raw_target.len() - raw_target.trim_start().len()
+                    let old_seg_count = split_rel_segments(old_folder).len()
+                    let tb: [u8] = target_trimmed
+                    let slashes_seen = 0u64
+                    let cut = 0u64
+                    for k in 0..tb.len() {
+                        if tb[k] == 47u8 {
+                            slashes_seen += 1u64
+                            if slashes_seen == old_seg_count {
+                                cut = k
+                                break
+                            }
+                        }
+                    }
+                    if cut > 0u64 && cut < tb.len() {
+                        out.push_bytes(b[i..(tstart + lead_ws)])
+                        out.push_str(new_folder)
+                        out.push_bytes(tb[cut..tb.len()])
+                        let trail_start = tstart + lead_ws + tb.len()
+                        if trail_start < j {
+                            out.push_bytes(b[trail_start..j])
+                        }
+                        changed = true
+                        i = j
+                        continue
+                    }
+                }
+            }
+            out.push_byte(91u8)
+            out.push_byte(91u8)
+            i += 2u64
+        } else {
+            out.push_byte(b[i])
+            i += 1u64
+        }
+    }
+    if !changed {
+        (text.clone(), false)
+    } else {
+        (out.to_str() ?? text.clone(), true)
+    }
+}
+
+/// Rewrites folder references in `.canvas` / `.base` files (`"old/...`, `"old"`, `inFolder("old")`).
+priv fn rewrite_canvas_base_folder_refs(text: str, old_folder: str, new_folder: str) -> (str, bool) {
+    let cur = text.clone()
+    let total = 0u64
+
+    let r1 = replace_occurrences(cur, "\"${old_folder}/", "\"${new_folder}/")
+    cur = r1.0
+    total += r1.1
+
+    let r2 = replace_occurrences(cur, "\"${old_folder}\"", "\"${new_folder}\"")
+    cur = r2.0
+    total += r2.1
+
+    let r3 = replace_occurrences(cur, "'${old_folder}/", "'${new_folder}/")
+    cur = r3.0
+    total += r3.1
+
+    let r4 = replace_occurrences(cur, "'${old_folder}'", "'${new_folder}'")
+    cur = r4.0
+    total += r4.1
+
+    (cur, total > 0u64)
+}
+
+/// Rewrites folder references across all non-encrypted `.md`, `.canvas`, and `.base` files.
+priv fn rewrite_folder_references(
+    root: str
+    old_folder: str
+    new_folder: str
+) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let rewritten: Vec<str> = []
+    let not_utf8: Vec<str> = []
+    let files = collect_rewritable_vault_files(root)
+    for rel in files {
+        let full = match (try brulion_vault.resolve_in_vault(root, rel)) {
+            .Ok(p) => p
+            .Err(_) => continue
+        }
+        let raw_bytes = match (try std.sys.Fs.read(full)) {
+            .Ok(bs) => bs
+            .Err(_) => continue
+        }
+        let text = match (try std.text.from_utf8(raw_bytes)) {
+            .Ok(t) => t
+            .Err(_) => {
+                not_utf8.push(rel.clone())
+                continue
+            }
+        }
+        let updated = if is_markdown_path_ci(rel) {
+            rewrite_wikilinks_for_folder(text, old_folder, new_folder)
+        } else {
+            rewrite_canvas_base_folder_refs(text, old_folder, new_folder)
+        }
+        if updated.1 {
+            if (try atomic_write_text(full, updated.0)) is .Ok(_) {
+                rewritten.push(rel.clone())
+            }
+        }
+    }
+    rewritten.sort()
+    not_utf8.sort()
+    (rewritten, not_utf8)
+}
+
+priv fn replace_prefix_in_vec(mut xs: Vec<str>, old_prefix: str, new_prefix: str) {
+    for i in 0..xs.len() {
+        let item = xs[i].clone()
+        if item.starts_with(old_prefix) {
+            let b: [u8] = item
+            let tail = std.bytes.Bytes.with_capacity(b.len() - old_prefix.len())
+            tail.push_bytes(b[old_prefix.len()..b.len()])
+            xs[i] = "${new_prefix}${tail.to_str() ?? ""}"
+        }
+    }
+}
+
+priv fn remove_prefix_from_vec(xs: Vec<str>, prefix: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in xs {
+        if !x.starts_with(prefix) {
+            out.push(x.clone())
+        }
+    }
+    out
+}
+
+priv fn relocate_session_folder_refs(mut s: AppShell, old_folder: str, new_folder: str) {
+    let old_prefix = "${old_folder}/"
+    let new_prefix = "${new_folder}/"
+    replace_prefix_in_vec(mut s.tabs, old_prefix, new_prefix)
+    if s.active_tab.starts_with(old_prefix) {
+        let b: [u8] = s.active_tab
+        let tail = std.bytes.Bytes.with_capacity(b.len() - old_prefix.len())
+        tail.push_bytes(b[old_prefix.len()..b.len()])
+        s.active_tab = "${new_prefix}${tail.to_str() ?? ""}"
+    }
+    replace_prefix_in_vec(mut s.bookmarks, old_prefix, new_prefix)
+
+    let fav_updates: Vec<(str, str)> = []
+    for f in s.favorites.items_view() {
+        if f.starts_with(old_prefix) {
+            let b: [u8] = f
+            let tail = std.bytes.Bytes.with_capacity(b.len() - old_prefix.len())
+            tail.push_bytes(b[old_prefix.len()..b.len()])
+            fav_updates.push((f.clone(), "${new_prefix}${tail.to_str() ?? ""}"))
+        }
+    }
+    for pair in fav_updates {
+        let _ = s.favorites.remove(pair.0)
+        let _ = s.favorites.insert(pair.1.clone())
+    }
+
+    let pin_updates: Vec<(str, str)> = []
+    for p in s.pinned_tabs.items_view() {
+        if p.starts_with(old_prefix) {
+            let b: [u8] = p
+            let tail = std.bytes.Bytes.with_capacity(b.len() - old_prefix.len())
+            tail.push_bytes(b[old_prefix.len()..b.len()])
+            pin_updates.push((p.clone(), "${new_prefix}${tail.to_str() ?? ""}"))
+        }
+    }
+    for pair in pin_updates {
+        let _ = s.pinned_tabs.remove(pair.0)
+        let _ = s.pinned_tabs.insert(pair.1.clone())
+    }
+}
+
+priv fn make_folder_trash_slug(raw: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(24u64)
+    let b: [u8] = raw
+    for i in 0..b.len() {
+        if out.len() >= 24u64 {
+            break
+        }
+        let ch = b[i]
+        let is_alnum = (ch >= 97u8 && ch <= 122u8) || (ch >= 65u8 && ch <= 90u8) || (ch >= 48u8 && ch <= 57u8)
+        if is_alnum || ch == 45u8 || ch == 95u8 {
+            out.push_byte(ch)
+        } else {
+            out.push_byte(95u8)
+        }
+    }
+    let res = out.to_str() ?? ""
+    if res.is_empty() { "folder" } else { res }
+}
+
+priv struct FolderRelocateReq {
+    pub method: str
+    pub root: str
+    pub old_path: str
+    pub new_path: str
+}
+
+priv fn finish_folder_relocate(mut s: AppShell, req: FolderRelocateReq) -> ShellReply needs { std.sys.Fs } {
+    let method = req.method
+    let root = req.root
+    let old_path = req.old_path
+    let new_path = req.new_path
+    if old_path == new_path {
+        return ok_reply(method, std.json.encode(FolderRelocateDto {
+            old_path: old_path.clone()
+            path: new_path.clone()
+            folder_id: new_path.clone()
+            folder_name: basename_of_rel(new_path)
+            rewritten: []
+            not_utf8: []
+        }))
+    }
+
+    let snap = match collect_folder_tree(root, old_path) {
+        .Ok(sn) => sn
+        .Err(msg) => return err_reply(method, .NativeBlood, "io_error", msg)
+    }
+
+    let src_full = match (try brulion_vault.resolve_in_vault(root, old_path)) {
+        .Ok(p) => p
+        .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+    }
+    let dst_full = match (try brulion_vault.resolve_in_vault(root, new_path)) {
+        .Ok(p) => p
+        .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+    }
+
+    let is_case_only = nfc_case_key(old_path) == nfc_case_key(new_path)
+    if is_case_only {
+        let _ = std.sys.Fs.rename(src_full, dst_full) catch {
+            std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to rename folder")
+        }
+    } else {
+        // Ensure destination root & all subdirectories exist first.
+        let _ = std.sys.Fs.make_dir_all(dst_full) catch {
+            std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to create destination folder")
+        }
+        let old_prefix = "${old_path}/"
+        for d in snap.dirs {
+            if d == old_path {
+                continue
+            }
+            if d.starts_with(old_prefix) {
+                let db: [u8] = d
+                let tail = std.bytes.Bytes.with_capacity(db.len() - old_prefix.len())
+                tail.push_bytes(db[old_prefix.len()..db.len()])
+                let new_d = "${new_path}/${tail.to_str() ?? ""}"
+                let new_d_full = match (try brulion_vault.resolve_in_vault(root, new_d)) {
+                    .Ok(p) => p
+                    .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+                }
+                let _ = std.sys.Fs.make_dir_all(new_d_full) catch {
+                    std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to create destination subfolder")
+                }
+            }
+        }
+        // Move every file by copying exact raw bytes (preserving `.mdenc` untouched without decrypting).
+        for f in snap.files {
+            if !f.starts_with(old_prefix) {
+                continue
+            }
+            let fb: [u8] = f
+            let tail = std.bytes.Bytes.with_capacity(fb.len() - old_prefix.len())
+            tail.push_bytes(fb[old_prefix.len()..fb.len()])
+            let new_f = "${new_path}/${tail.to_str() ?? ""}"
+            let old_f_full = match (try brulion_vault.resolve_in_vault(root, f)) {
+                .Ok(p) => p
+                .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+            }
+            let new_f_full = match (try brulion_vault.resolve_in_vault(root, new_f)) {
+                .Ok(p) => p
+                .Err(e) => return err_reply(method, .NativeBlood, "jail_error", jail_error_text(e))
+            }
+            let raw_bytes = std.sys.Fs.read(old_f_full) catch {
+                std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to read file '$f'")
+            }
+            let _ = std.sys.Fs.write(new_f_full, raw_bytes) catch {
+                std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to write file '$new_f'")
+            }
+        }
+        // Remove source folder tree only after every file was written safely.
+        let _ = std.sys.Fs.remove_tree(src_full) catch {
+            std.sys.IoError { .. } => return err_reply(method, .NativeBlood, "io_error", "Failed to remove previous folder '$old_path'")
+        }
+    }
+
+    let rw = rewrite_folder_references(root, old_path, new_path)
+    wave3_reload_index(mut s, root)
+    relocate_session_folder_refs(mut s, old_path, new_path)
+
+    let ev_payload = std.json.encode(PageRenamedPayload {
+        old_path: old_path.clone()
+        new_path: new_path.clone()
+    })
+    let _ = s.events.push(.PageRenamed, ev_payload)
+
+    ok_reply(method, std.json.encode(FolderRelocateDto {
+        old_path: old_path.clone()
+        path: new_path.clone()
+        folder_id: new_path.clone()
+        folder_name: basename_of_rel(new_path)
+        rewritten: rw.0
+        not_utf8: rw.1
+    }))
+}
+
+priv fn dispatch_folder_methods(
+    mut s: AppShell
+    method: str
+    params_json: str
+) -> Option<ShellReply> needs { std.sys.Fs } {
+    if method != "folder.rename" && method != "folder.move" && method != "folder.delete" {
+        return .None
+    }
+
+    let root = match require_open_vault(s, method) {
+        .Ok(r) => r
+        .Err(rep) => return .Some(rep)
+    }
+
+    let raw_folder_id = match param_str(params_json, "folderId", "folder_id") {
+        .Some(v) => v
+        .None => match param_str(params_json, "path", "folder") {
+            .Some(v) => v
+            .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'folderId'"))
+        }
+    }
+
+    let norm_from = match validate_folder_rel_strict(raw_folder_id, false) {
+        .Ok(p) => p
+        .Err(msg) => return .Some(err_reply(method, .NativeBlood, "invalid_params", msg))
+    }
+
+    let spelled_from = match resolve_existing_folder(root, norm_from) {
+        .Ok(p) => p
+        .Err(rep) => return .Some(err_reply(method, .NativeBlood, rep.error_code, rep.error_message))
+    }
+
+    if method == "folder.rename" {
+        let raw_name = match param_str(params_json, "name", "newName") {
+            .Some(v) => v
+            .None => match param_str(params_json, "new_name", "") {
+                .Some(v) => v
+                .None => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Missing required 'name'"))
+            }
+        }
+        if has_forbidden_folder_chars(raw_name) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Folder name contains forbidden character"))
+        }
+        let new_name = raw_name.trim()
+        if new_name.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Folder name cannot be empty"))
+        }
+        if new_name.contains("/") {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Folder name cannot contain path separators; use folder.move to relocate"))
+        }
+        if new_name == "." || new_name == ".." || new_name.starts_with(".") || brulion_vault.is_ignored_folder(new_name) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Cannot rename folder to protected name '$new_name'"))
+        }
+        let parent = brulion_vault.parent_folder(spelled_from)
+        let new_path = if parent.is_empty() {
+            new_name.clone()
+        } else {
+            "${parent}/${new_name}"
+        }
+        if is_protected_folder_rel(new_path) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Cannot rename folder to protected path '$new_path'"))
+        }
+        let _ = match (try brulion_vault.normalize_vault_rel(new_path)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        if nfc_case_key(spelled_from) != nfc_case_key(new_path)
+            && has_case_insensitive_collision(root, parent, new_name)
+        {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Folder '$new_path' already exists"))
+        }
+        return .Some(finish_folder_relocate(mut s, FolderRelocateReq {
+            method: method.clone()
+            root: root.clone()
+            old_path: spelled_from
+            new_path
+        }))
+    }
+
+    if method == "folder.move" {
+        let raw_target = match param_str(params_json, "targetFolderId", "target_folder_id") {
+            .Some(v) => v
+            .None => param_str_or(params_json, ["targetFolder", "target"], "")
+        }
+        let norm_target = match validate_folder_rel_strict(raw_target, true) {
+            .Ok(p) => p
+            .Err(msg) => return .Some(err_reply(method, .NativeBlood, "invalid_params", msg))
+        }
+        let target_actual = if norm_target.is_empty() {
+            ""
+        } else {
+            let matched = matching_dirs_on_disk(root, norm_target)
+            if !matched.is_empty() {
+                matched[0u64].clone()
+            } else {
+                let tfull = match (try brulion_vault.resolve_in_vault(root, norm_target)) {
+                    .Ok(p) => p
+                    .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+                }
+                let texists = (try std.sys.Fs.exists(tfull)).ok() ?? false
+                if texists {
+                    if (try std.sys.Fs.stat(tfull)) is .Ok(st) && !(st.kind is .Dir) {
+                        return .Some(err_reply(method, .NativeBlood, "invalid_params", "Target path is not a folder: '$norm_target'"))
+                    }
+                }
+                norm_target.clone()
+            }
+        }
+        if !target_actual.is_empty() && is_protected_folder_rel(target_actual) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Cannot move folder into protected directory '$target_actual'"))
+        }
+        let from_key = nfc_case_key(spelled_from)
+        let target_key = nfc_case_key(target_actual)
+        if !target_key.is_empty() && (target_key == from_key || target_key.starts_with("${from_key}/")) {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Cannot move a folder into itself or one of its subfolders"))
+        }
+        let leaf = basename_of_rel(spelled_from)
+        let new_path = if target_actual.is_empty() {
+            leaf.clone()
+        } else {
+            "${target_actual}/${leaf}"
+        }
+        if nfc_case_key(spelled_from) != nfc_case_key(new_path)
+            && has_case_insensitive_collision(root, target_actual, leaf)
+        {
+            return .Some(err_reply(method, .NativeBlood, "already_exists", "Folder '$new_path' already exists"))
+        }
+        return .Some(finish_folder_relocate(mut s, FolderRelocateReq {
+            method: method.clone()
+            root: root.clone()
+            old_path: spelled_from
+            new_path
+        }))
+    }
+
+    // folder.delete -> move folder and all contained files into `.trash/` (never permanent delete)
+    let snap = match collect_folder_tree(root, spelled_from) {
+        .Ok(sn) => sn
+        .Err(msg) => return .Some(err_reply(method, .NativeBlood, "io_error", msg))
+    }
+    let src_full = match (try brulion_vault.resolve_in_vault(root, spelled_from)) {
+        .Ok(p) => p
+        .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+    }
+    let trash_root = "${root}/.trash"
+    if !brulion_vault.is_confined_to(root, trash_root) {
+        return .Some(err_reply(method, .NativeBlood, "jail_error", "Trash path escapes vault root"))
+    }
+    let _ = std.sys.Fs.make_dir_all(trash_root) catch {
+        std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create .trash directory"))
+    }
+    let seq = s.next_unique_seq
+    s.next_unique_seq = seq + 1u64
+    let slug = make_folder_trash_slug(basename_of_rel(spelled_from))
+    let h = fnv1a64_hex("${spelled_from}:${seq}")
+    let h8: view str = h[0..8]
+    let entry_id = "folder_${seq}_${slug}_${h8}"
+    let trash_rel = ".trash/${entry_id}"
+    let meta_rel = ".trash/${entry_id}.meta.json"
+    let trash_full = "${root}/${trash_rel}"
+    let meta_full = "${root}/${meta_rel}"
+    if !brulion_vault.is_confined_to(root, trash_full) || !brulion_vault.is_confined_to(root, meta_full) {
+        return .Some(err_reply(method, .NativeBlood, "jail_error", "Trash entry path escapes vault root"))
+    }
+
+    let _ = std.sys.Fs.make_dir_all(trash_full) catch {
+        std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to create trash folder entry"))
+    }
+    let old_prefix = "${spelled_from}/"
+    for d in snap.dirs {
+        if d == spelled_from {
+            continue
+        }
+        if d.starts_with(old_prefix) {
+            let db: [u8] = d
+            let tail = std.bytes.Bytes.with_capacity(db.len() - old_prefix.len())
+            tail.push_bytes(db[old_prefix.len()..db.len()])
+            let dst_d = "${trash_full}/${tail.to_str() ?? ""}"
+            let _ = std.sys.Fs.make_dir_all(dst_d) catch {
+                std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to copy subfolder into .trash"))
+            }
+        }
+    }
+    for f in snap.files {
+        if !f.starts_with(old_prefix) {
+            continue
+        }
+        let fb: [u8] = f
+        let tail = std.bytes.Bytes.with_capacity(fb.len() - old_prefix.len())
+        tail.push_bytes(fb[old_prefix.len()..fb.len()])
+        let old_f_full = match (try brulion_vault.resolve_in_vault(root, f)) {
+            .Ok(p) => p
+            .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+        }
+        let dst_f = "${trash_full}/${tail.to_str() ?? ""}"
+        let raw_bytes = std.sys.Fs.read(old_f_full) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to read file '$f' for trash"))
+        }
+        let _ = std.sys.Fs.write(dst_f, raw_bytes) catch {
+            std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to write file into .trash"))
+        }
+    }
+
+    let deleted_at = wave3_now_iso(s)
+    let meta_json = "{\"original_path\":${std.json.encode(spelled_from)},\"deleted_at\":${std.json.encode(deleted_at)},\"size_bytes\":${snap.total_bytes},\"is_folder\":true}\n"
+    let _ = atomic_write_text(meta_full, meta_json) catch {
+        std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to write trash metadata"))
+    }
+    let _ = std.sys.Fs.remove_tree(src_full) catch {
+        std.sys.IoError { .. } => return .Some(err_reply(method, .NativeBlood, "io_error", "Failed to remove trashed folder"))
+    }
+
+    wave3_reload_index(mut s, root)
+    s.tabs = remove_prefix_from_vec(s.tabs, old_prefix)
+    if s.active_tab.starts_with(old_prefix) {
+        s.active_tab = if s.tabs.is_empty() { "" } else { s.tabs[0u64].clone() }
+    }
+    let fav_rm: Vec<str> = []
+    for f in s.favorites.items_view() {
+        if f.starts_with(old_prefix) {
+            fav_rm.push(f.clone())
+        }
+    }
+    for f in fav_rm {
+        let _ = s.favorites.remove(f)
+    }
+    let pin_rm: Vec<str> = []
+    for p in s.pinned_tabs.items_view() {
+        if p.starts_with(old_prefix) {
+            pin_rm.push(p.clone())
+        }
+    }
+    for p in pin_rm {
+        let _ = s.pinned_tabs.remove(p)
+    }
+
+    let res = FolderDeleteDto {
+        deleted: true
+        path: spelled_from
+        trash_path: trash_rel
+    }
+    let _ = s.events.push(.PageDeleted, std.json.encode(res))
+    .Some(ok_reply(method, std.json.encode(res)))
+}

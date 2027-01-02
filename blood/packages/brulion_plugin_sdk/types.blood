@@ -44,6 +44,184 @@ pub const MAX_IPC_BYTES: u64 = 16_777_216u64
 pub const MAX_JSON_DEPTH: u64 = 64u64
 
 // =============================================================================
+// Brulion WASM Plugin ABI v2 Constants (Plugin Kernel)
+// (1:1 parity with `rust/crates/brulion-wasm-plugins/src/abi.rs`)
+// =============================================================================
+
+/// Maximum UTF-8 bytes for a single plugin's `prompt-sections` output (8 KiB).
+pub const MAX_PROMPT_SECTION_BYTES: u64 = 8_192u64
+
+/// Maximum total UTF-8 bytes across all plugins' `prompt-sections` per turn (32 KiB).
+pub const MAX_TOTAL_PROMPT_SECTIONS_BYTES: u64 = 32_768u64
+
+/// Hard wall-clock deadline per middleware step in milliseconds.
+pub const MAX_MIDDLEWARE_STEP_MS: u64 = 250u64
+
+/// Default instruction fuel budget per middleware step.
+pub const DEFAULT_MIDDLEWARE_FUEL: u64 = 25_000_000u64
+
+/// Maximum number of middleware plugins chained on a single stage.
+pub const MAX_MIDDLEWARE_CHAIN: u64 = 8u64
+
+/// Hard cap on `agent/turn-stopping` continuations per user turn.
+pub const MAX_TURN_CONTINUATIONS: u8 = 2u8
+
+/// Maximum UTF-8 bytes for a `followUpPrompt` returned by `agent/turn-stopping` (2 KiB).
+pub const MAX_FOLLOW_UP_PROMPT_BYTES: u64 = 2_048u64
+
+/// Default instruction fuel budget for capability seams.
+pub const DEFAULT_SEAM_FUEL: u64 = 100_000_000u64
+
+/// Post-execute spill/truncation cap on tool output bytes (64 KiB).
+pub const MAX_TOOL_OUTPUT_BYTES: u64 = 65_536u64
+
+/// Maximum UTF-8 bytes allowed for a declarative plugin profile (64 KiB).
+pub const MAX_PROFILE_BYTES: u64 = 65_536u64
+
+/// Maximum number of agent presets stored per scope/profile.
+pub const MAX_PRESETS: u64 = 64u64
+
+/// Maximum characters allowed in an agent preset identifier.
+pub const MAX_PRESET_ID_CHARS: u64 = 64u64
+
+/// Known capability seam names validated in `PluginManifestV2.seams`.
+pub fn known_seams() -> Vec<str> {
+    [
+        "tools"
+        "prompt-sections"
+        "importer"
+        "exporter"
+        "webhook-trigger"
+    ]
+}
+
+/// Known waterfall middleware stage names validated in `PluginManifestV2.middleware`.
+pub fn known_middleware_stages() -> Vec<str> {
+    [
+        "agent/pre-step"
+        "tools/pre-execute"
+        "tools/post-execute"
+        "agent/turn-stopping"
+    ]
+}
+
+/// Returns whether `seam` is one of Brulion's standardized capability seams.
+pub fn is_known_seam(seam: str) -> bool {
+    let s = seam.trim()
+    for known in known_seams() {
+        if known == s {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns whether `stage` is one of Brulion's standardized waterfall middleware stages.
+pub fn is_known_middleware_stage(stage: str) -> bool {
+    let s = stage.trim()
+    for known in known_middleware_stages() {
+        if known == s {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns whether `id` matches Brulion's plugin ID rule (`[a-z0-9][a-z0-9._-]{0,63}`).
+pub fn is_valid_plugin_id(id: str) -> bool {
+    let n = id.len()
+    if n == 0u64 || n > 64u64 {
+        return false
+    }
+    let first = id.byte(0u64)
+    let first_ok = (first >= 97u8 && first <= 122u8) || (first >= 48u8 && first <= 57u8)
+    if !first_ok {
+        return false
+    }
+    for i in 0..n {
+        let b = id.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8)
+            || b == 46u8 // '.'
+            || b == 95u8 // '_'
+            || b == 45u8 // '-'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Normalizes capability aliases (`fs.write`, `write`, `network.ai`, `ai`, `ui.app`, `app`)
+/// into the canonical Brulion permission name when one applies.
+pub fn canonical_cap_permission(cap: str) -> Option<str> {
+    let low = ascii_lower_sdk(cap.trim())
+    if low == "write" || low == "vault.write" || low == "fs.write" {
+        return .Some("write")
+    }
+    if low == "ai" || low == "network.ai" {
+        return .Some("ai")
+    }
+    if low == "app" || low == "ui.app" {
+        return .Some("app")
+    }
+    .None
+}
+
+/// ASCII lowercase helper for pure SDK validation (`caps: []`).
+priv fn ascii_lower_sdk(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let n = s.len()
+    for i in 0..n {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Returns whether `slot` is a protected built-in view/slot (`settings`, `extensions`).
+pub fn is_protected_slot(slot: str) -> bool {
+    let trimmed = slot.trim()
+    trimmed == "settings" || trimmed == "extensions"
+}
+
+/// Returns whether `slot` is an allowed decorator target (matching `appapi.rs::decorator_slots`).
+pub fn is_decorator_slot(slot: str) -> bool {
+    let s = slot.trim()
+    if is_protected_slot(s) {
+        return false
+    }
+    s == "page.header"
+        || s == "page.footer"
+        || s == "agents.composer.controls"
+        || s == "agents.composer.below"
+        || s == "agents.toolCard"
+        || s == "note.blockRenderer"
+        || s == "agents.mentionProvider"
+        || s == "journals"
+        || s == "journal"
+        || s == "tasks"
+        || s == "calendar"
+        || s == "habits"
+        || s == "graph"
+        || s == "allPages"
+        || s == "tags"
+        || s == "search"
+        || s == "gym"
+        || s == "flashcards"
+        || s == "inspector.panels"
+        || s == "editor.inputRule"
+        || s == "editor.pasteTransform"
+        || s == "search.quickAction"
+        || s == "file.viewer"
+        || s == "app.view"
+}
+
+// =============================================================================
 // Structured SDK & Host Error Type
 // =============================================================================
 
@@ -713,4 +891,755 @@ pub fn dispatch_call_json(
         err => CallResponse.err_msg(err.message())
     }
     encode_call_response(resp)
+}
+
+// =============================================================================
+// ABI v2 Manifest Types (Plugin Kernel)
+// (1:1 parity with `rust/crates/brulion-wasm-plugins/src/abi.rs`)
+// =============================================================================
+
+@derive(Eq, Show)
+pub struct ManifestDecorator {
+    pub id: str
+    pub slot: str
+    pub cardinality: str = "wrap"
+    pub priority: i32 = 0i32
+    pub order: Option<i32> = .None
+    pub entry_key: str = ""
+    pub view: str
+    pub params: std.json.Value = std.json.Value.Null
+}
+
+@derive(Eq, Show)
+pub struct ManifestTool {
+    pub name: str
+    pub description: str = ""
+    pub input_schema: std.json.Value = std.json.Value.Null
+    pub mutates: bool = false
+}
+
+@derive(Eq, Show)
+pub struct ManifestToolset {
+    pub id: str
+    pub label: str = ""
+    pub default_enabled: bool = false
+    pub tools: Vec<ManifestTool> = []
+}
+
+@derive(Eq, Show)
+pub struct ManifestSeam {
+    pub seam: str
+    pub key: str
+    pub label: str = ""
+}
+
+@derive(Eq, Show)
+pub struct ManifestDocs {
+    pub readme: str = ""
+    pub readme_markdown: str = ""
+    pub topics: Vec<str> = []
+    pub topic_markdown: Vec<(str, str)> = []
+}
+
+@derive(Eq, Show)
+pub struct PluginManifestV2 {
+    pub abi_version: Option<i32> = .None
+    pub id: str = ""
+    pub name: str = ""
+    pub version: str = ""
+    pub description: str = ""
+    pub icon: str = ""
+    pub r#requires: Vec<str> = []
+    pub default_enabled: bool = true
+    pub source_lang: str = ""
+    pub declared_caps: Vec<str> = []
+    pub permissions: Vec<str> = []
+    pub commands: Vec<ManifestCommand> = []
+    pub views: Vec<ManifestView> = []
+    pub contributions: Vec<std.json.Value> = []
+    pub decorators: Vec<ManifestDecorator> = []
+    pub replace_views: Vec<std.json.Value> = []
+    pub input_rules: Vec<std.json.Value> = []
+    pub tag_styles: Vec<std.json.Value> = []
+    pub theme: Option<std.json.Value> = .None
+    pub hooks: Vec<str> = []
+    pub middleware: Vec<str> = []
+    pub middleware_priority: i32 = 0i32
+    pub macros: Vec<ManifestMacro> = []
+    pub variables: Vec<ManifestVariable> = []
+    pub settings: Vec<std.json.Value> = []
+    pub toolsets: Vec<ManifestToolset> = []
+    pub seams: Vec<ManifestSeam> = []
+    pub docs: Option<ManifestDocs> = .None
+}
+
+priv fn decorator_to_json(d: ManifestDecorator) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("id", json_str(d.id))
+        ("slot", json_str(d.slot))
+        ("cardinality", json_str(d.cardinality))
+        ("priority", json_i64(d.priority.to_i64()))
+    ]
+    if d.order is .Some(ord) {
+        entries.push(("order", json_i64(ord.to_i64())))
+    }
+    if !d.entry_key.is_empty() {
+        entries.push(("entryKey", json_str(d.entry_key)))
+    }
+    entries.push(("view", json_str(d.view)))
+    if !d.params.is_null() {
+        entries.push(("params", d.params.clone()))
+    }
+    json_object(move entries)
+}
+
+priv fn tool_to_json(t: ManifestTool) -> std.json.Value {
+    json_object([
+        ("name", json_str(t.name))
+        ("description", json_str(t.description))
+        ("inputSchema", t.input_schema.clone())
+        ("mutates", json_bool(t.mutates))
+    ])
+}
+
+priv fn toolset_to_json(ts: ManifestToolset) -> std.json.Value {
+    let tools: Vec<std.json.Value> = []
+    for t in ts.tools {
+        tools.push(tool_to_json(t))
+    }
+    json_object([
+        ("id", json_str(ts.id))
+        ("label", json_str(ts.label))
+        ("defaultEnabled", json_bool(ts.default_enabled))
+        ("tools", json_array(move tools))
+    ])
+}
+
+priv fn seam_to_json(s: ManifestSeam) -> std.json.Value {
+    json_object([
+        ("seam", json_str(s.seam))
+        ("key", json_str(s.key))
+        ("label", json_str(s.label))
+    ])
+}
+
+priv fn docs_to_json(d: ManifestDocs) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = []
+    if !d.readme.is_empty() {
+        entries.push(("readme", json_str(d.readme)))
+    }
+    if !d.readme_markdown.is_empty() {
+        entries.push(("readmeMarkdown", json_str(d.readme_markdown)))
+    }
+    if !d.topics.is_empty() {
+        entries.push(("topics", json_str_array(d.topics.view_of())))
+    }
+    if !d.topic_markdown.is_empty() {
+        let tm_entries: Vec<(str, std.json.Value)> = []
+        for pair in d.topic_markdown {
+            tm_entries.push((pair.0.clone(), json_str(pair.1)))
+        }
+        entries.push(("topicMarkdown", json_object(move tm_entries)))
+    }
+    json_object(move entries)
+}
+
+priv fn json_val_vec_clone(items: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for it in items {
+        out.push(it.clone())
+    }
+    out
+}
+
+/// Converts a `PluginManifestV2` to its canonical ABI v2 JSON `Value`.
+pub fn manifest_v2_to_json(m: PluginManifestV2) -> std.json.Value {
+    let cmds: Vec<std.json.Value> = []
+    for c in m.commands {
+        cmds.push(command_to_json(c))
+    }
+    let views: Vec<std.json.Value> = []
+    for v in m.views {
+        views.push(view_to_json(v))
+    }
+    let macros: Vec<std.json.Value> = []
+    for mc in m.macros {
+        macros.push(macro_to_json(mc))
+    }
+    let vars: Vec<std.json.Value> = []
+    for vr in m.variables {
+        vars.push(variable_to_json(vr))
+    }
+    let decs: Vec<std.json.Value> = []
+    for d in m.decorators {
+        decs.push(decorator_to_json(d))
+    }
+    let tss: Vec<std.json.Value> = []
+    for ts in m.toolsets {
+        tss.push(toolset_to_json(ts))
+    }
+    let seams: Vec<std.json.Value> = []
+    for s in m.seams {
+        seams.push(seam_to_json(s))
+    }
+    let entries: Vec<(str, std.json.Value)> = []
+    if m.abi_version is .Some(ver) {
+        entries.push(("abiVersion", json_i64(ver.to_i64())))
+    }
+    entries.push(("id", json_str(m.id)))
+    entries.push(("name", json_str(m.name)))
+    if !m.version.is_empty() {
+        entries.push(("version", json_str(m.version)))
+    }
+    entries.push(("description", json_str(m.description)))
+    if !m.icon.is_empty() {
+        entries.push(("icon", json_str(m.icon)))
+    }
+    if !m.r#requires.is_empty() {
+        entries.push(("requires", json_str_array(m.r#requires.view_of())))
+    }
+    entries.push(("defaultEnabled", json_bool(m.default_enabled)))
+    if !m.source_lang.is_empty() {
+        entries.push(("sourceLang", json_str(m.source_lang)))
+    }
+    if !m.declared_caps.is_empty() {
+        entries.push(("declaredCaps", json_str_array(m.declared_caps.view_of())))
+    }
+    entries.push(("permissions", json_str_array(m.permissions.view_of())))
+    entries.push(("commands", json_array(move cmds)))
+    entries.push(("views", json_array(move views)))
+    if !m.contributions.is_empty() {
+        entries.push(("contributions", json_array(json_val_vec_clone(m.contributions))))
+    }
+    if !decs.is_empty() {
+        entries.push(("decorators", json_array(move decs)))
+    }
+    if !m.replace_views.is_empty() {
+        entries.push(("replaceViews", json_array(json_val_vec_clone(m.replace_views))))
+    }
+    if !m.input_rules.is_empty() {
+        entries.push(("inputRules", json_array(json_val_vec_clone(m.input_rules))))
+    }
+    if !m.tag_styles.is_empty() {
+        entries.push(("tagStyles", json_array(json_val_vec_clone(m.tag_styles))))
+    }
+    if m.theme is .Some(th) {
+        entries.push(("theme", th.clone()))
+    }
+    entries.push(("hooks", json_str_array(m.hooks.view_of())))
+    if !m.middleware.is_empty() {
+        entries.push(("middleware", json_str_array(m.middleware.view_of())))
+    }
+    if m.middleware_priority != 0i32 {
+        entries.push(("middlewarePriority", json_i64(m.middleware_priority.to_i64())))
+    }
+    entries.push(("macros", json_array(move macros)))
+    entries.push(("variables", json_array(move vars)))
+    entries.push(("settings", json_array(json_val_vec_clone(m.settings))))
+    if !tss.is_empty() {
+        entries.push(("toolsets", json_array(move tss)))
+    }
+    if !seams.is_empty() {
+        entries.push(("seams", json_array(move seams)))
+    }
+    if m.docs is .Some(doc) {
+        entries.push(("docs", docs_to_json(doc)))
+    }
+    json_object(move entries)
+}
+
+/// Encodes a `PluginManifestV2` to canonical compact UTF-8 JSON.
+pub fn encode_manifest_v2(manifest: PluginManifestV2) -> str {
+    manifest_v2_to_json(manifest).encode()
+}
+
+priv fn opt_i32_field(obj: std.json.Value, field: str) -> Option<i32> fails { PluginError } {
+    let .Some(v) = obj.get_view(field) else {
+        return .None
+    }
+    if v.is_null() {
+        return .None
+    }
+    match v.as_i64() {
+        .Some(n) => {
+            if n < -2_147_483_648i64 || n > 2_147_483_647i64 {
+                fail .InvalidFieldType { field: field.clone(), expected: "an i32 integer" }
+            }
+            .Some(n.to_i32())
+        }
+        .None => fail .InvalidFieldType { field: field.clone(), expected: "an integer" }
+    }
+}
+
+priv fn opt_val_list_field(obj: std.json.Value, field: str) -> Vec<std.json.Value> fails { PluginError } {
+    let .Some(v) = obj.get_view(field) else {
+        return []
+    }
+    if v.is_null() {
+        return []
+    }
+    if !v.is_array() {
+        fail .InvalidFieldType { field: field.clone(), expected: "an array" }
+    }
+    json_value_vec(v.clone())
+}
+
+/// Decodes a `PluginManifestV2` from UTF-8 JSON enforcing `MAX_MANIFEST_BYTES` (64 KiB).
+pub fn parse_manifest_v2(raw: str) -> PluginManifestV2 fails { PluginError } {
+    if raw.len() > MAX_MANIFEST_BYTES {
+        fail .PayloadTooLarge { size: raw.len(), limit: MAX_MANIFEST_BYTES }
+    }
+    let root = parse_json_ipc(raw)?
+    if !root.is_object() {
+        fail .InvalidFieldType { field: "manifest", expected: "a JSON object" }
+    }
+
+    let abi_version = opt_i32_field(root, "abiVersion")?
+    let id = opt_str_field(root, "id", "")?
+    let name = opt_str_field(root, "name", "")?
+    let version = opt_str_field(root, "version", "")?
+    let description = opt_str_field(root, "description", "")?
+    let icon = opt_str_field(root, "icon", "")?
+    let reqs = opt_str_list_field(root, "requires")?
+    let default_enabled = opt_bool_field(root, "defaultEnabled", true)?
+    let source_lang = opt_str_field(root, "sourceLang", "")?
+    let declared_caps = opt_str_list_field(root, "declaredCaps")?
+    let permissions = opt_str_list_field(root, "permissions")?
+    let hooks = opt_str_list_field(root, "hooks")?
+    let middleware = opt_str_list_field(root, "middleware")?
+    let middleware_priority = opt_i32_field(root, "middlewarePriority")? ?? 0i32
+
+    let commands: Vec<ManifestCommand> = []
+    for item in opt_val_list_field(root, "commands")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "commands[]", expected: "an object" }
+        }
+        commands.push(ManifestCommand {
+            name: req_str_field(item, "name")?
+            label: opt_str_field(item, "label", "")?
+            block: opt_bool_field(item, "block", false)?
+            palette: opt_bool_field(item, "palette", true)?
+            key: opt_str_field(item, "key", "")?
+            chat: opt_bool_field(item, "chat", false)?
+        })
+    }
+
+    let views: Vec<ManifestView> = []
+    for item in opt_val_list_field(root, "views")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "views[]", expected: "an object" }
+        }
+        views.push(ManifestView {
+            name: req_str_field(item, "name")?
+            label: opt_str_field(item, "label", "")?
+            icon: opt_str_field(item, "icon", "")?
+            panel: opt_str_field(item, "panel", "")?
+            actions: opt_str_list_field(item, "actions")?
+        })
+    }
+
+    let decorators: Vec<ManifestDecorator> = []
+    for item in opt_val_list_field(root, "decorators")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "decorators[]", expected: "an object" }
+        }
+        let ek = opt_str_field(item, "entryKey", "")?
+        if ek.is_empty() {
+            ek = opt_str_field(item, "key", "")?
+        }
+        let params: std.json.Value = item.get("params") ?? std.json.Value.Null
+        decorators.push(ManifestDecorator {
+            id: req_str_field(item, "id")?
+            slot: req_str_field(item, "slot")?
+            cardinality: opt_str_field(item, "cardinality", "wrap")?
+            priority: opt_i32_field(item, "priority")? ?? 0i32
+            order: opt_i32_field(item, "order")?
+            entry_key: ek
+            view: req_str_field(item, "view")?
+            params
+        })
+    }
+
+    let macros: Vec<ManifestMacro> = []
+    for item in opt_val_list_field(root, "macros")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "macros[]", expected: "an object" }
+        }
+        macros.push(ManifestMacro {
+            name: req_str_field(item, "name")?
+            description: opt_str_field(item, "description", "")?
+            args: opt_str_list_field(item, "args")?
+            example: opt_str_field(item, "example", "")?
+        })
+    }
+
+    let variables: Vec<ManifestVariable> = []
+    for item in opt_val_list_field(root, "variables")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "variables[]", expected: "an object" }
+        }
+        variables.push(ManifestVariable {
+            name: req_str_field(item, "name")?
+            description: opt_str_field(item, "description", "")?
+            args: opt_str_list_field(item, "args")?
+        })
+    }
+
+    let toolsets: Vec<ManifestToolset> = []
+    for item in opt_val_list_field(root, "toolsets")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "toolsets[]", expected: "an object" }
+        }
+        let tools: Vec<ManifestTool> = []
+        for titem in opt_val_list_field(item, "tools")? {
+            if !titem.is_object() {
+                fail .InvalidFieldType { field: "toolsets[].tools[]", expected: "an object" }
+            }
+            let schema: std.json.Value = titem.get("inputSchema") ?? std.json.Value.Null
+            tools.push(ManifestTool {
+                name: req_str_field(titem, "name")?
+                description: opt_str_field(titem, "description", "")?
+                input_schema: schema
+                mutates: opt_bool_field(titem, "mutates", false)?
+            })
+        }
+        toolsets.push(ManifestToolset {
+            id: req_str_field(item, "id")?
+            label: opt_str_field(item, "label", "")?
+            default_enabled: opt_bool_field(item, "defaultEnabled", false)?
+            tools
+        })
+    }
+
+    let seams: Vec<ManifestSeam> = []
+    for item in opt_val_list_field(root, "seams")? {
+        if !item.is_object() {
+            fail .InvalidFieldType { field: "seams[]", expected: "an object" }
+        }
+        seams.push(ManifestSeam {
+            seam: req_str_field(item, "seam")?
+            key: req_str_field(item, "key")?
+            label: opt_str_field(item, "label", "")?
+        })
+    }
+
+    let docs: Option<ManifestDocs> = .None
+    if root.get_view("docs") is .Some(dv) && !dv.is_null() {
+        if !dv.is_object() {
+            fail .InvalidFieldType { field: "docs", expected: "an object" }
+        }
+        let d_obj = dv.clone()
+        let topic_markdown: Vec<(str, str)> = []
+        if d_obj.get_view("topicMarkdown") is .Some(tmv) && !tmv.is_null() {
+            match tmv {
+                .Object { keys, values } => {
+                    let n = std.num.min<u64>(std.buf.len(keys), std.buf.len(values))
+                    for i in 0..n {
+                        let k = std.buf.get(keys, i).clone()
+                        match std.buf.get(values, i).as_str() {
+                            .Some(s) => topic_markdown.push((move k, move s))
+                            .None => fail .InvalidFieldType { field: "docs.topicMarkdown", expected: "a map of strings" }
+                        }
+                    }
+                }
+                _ => fail .InvalidFieldType { field: "docs.topicMarkdown", expected: "an object" }
+            }
+        }
+        docs = .Some(ManifestDocs {
+            readme: opt_str_field(d_obj, "readme", "")?
+            readme_markdown: opt_str_field(d_obj, "readmeMarkdown", "")?
+            topics: opt_str_list_field(d_obj, "topics")?
+            topic_markdown
+        })
+    }
+
+    let theme: Option<std.json.Value> = .None
+    let thv: std.json.Value = root.get("theme") ?? std.json.Value.Null
+    if !thv.is_null() {
+        theme = .Some(thv)
+    }
+
+    PluginManifestV2 {
+        abi_version
+        id
+        name
+        version
+        description
+        icon
+        r#requires: reqs
+        default_enabled
+        source_lang
+        declared_caps
+        permissions
+        commands
+        views
+        contributions: opt_val_list_field(root, "contributions")?
+        decorators
+        replace_views: opt_val_list_field(root, "replaceViews")?
+        input_rules: opt_val_list_field(root, "inputRules")?
+        tag_styles: opt_val_list_field(root, "tagStyles")?
+        theme
+        hooks
+        middleware
+        middleware_priority
+        macros
+        variables
+        settings: opt_val_list_field(root, "settings")?
+        toolsets
+        seams
+        docs
+    }
+}
+
+priv fn is_known_source_lang(lang: str) -> bool {
+    lang == "blood"
+        || lang == "rust"
+        || lang == "wasm"
+        || lang == "tinygo"
+        || lang == "zig"
+        || lang == "c"
+        || lang == "assemblyscript"
+}
+
+priv fn is_valid_cardinality_str(card: str) -> bool {
+    card == "wrap"
+        || card == "single"
+        || card == "list"
+        || card == "keyed"
+        || card == "chain"
+}
+
+priv fn str_slice_contains_ci(items: [str], needle_lower: str) -> bool {
+    for item in items {
+        if ascii_lower_sdk(item.trim()) == needle_lower {
+            return true
+        }
+    }
+    false
+}
+
+/// Validates an ABI v1/v2 `PluginManifestV2` against `plugin_id` and `granted_permissions`.
+/// Returns non-fatal warnings on success or fails with an explicit `PluginError` on violation.
+pub fn validate_manifest_v2(
+    plugin_id: str,
+    manifest: PluginManifestV2,
+    granted_permissions: [str],
+) -> Vec<str> fails { PluginError } {
+    let encoded_len = encode_manifest_v2(manifest).len()
+    if encoded_len > MAX_MANIFEST_BYTES {
+        fail .PayloadTooLarge { size: encoded_len, limit: MAX_MANIFEST_BYTES }
+    }
+
+    let warnings: Vec<str> = []
+    let mid = manifest.id.trim()
+    if !mid.is_empty() && !is_valid_plugin_id(mid) {
+        fail .InvalidArgument {
+            message: "invalid plugin id `${manifest.id}` (expected [a-z0-9][a-z0-9._-]{0,63})"
+        }
+    }
+
+    if manifest.abi_version is .Some(ver) {
+        if ver != ABI_VERSION && ver != ABI_VERSION_V2 {
+            fail .InvalidArgument {
+                message: "unsupported manifest abiVersion ${ver} (expected ${ABI_VERSION} or ${ABI_VERSION_V2})"
+            }
+        }
+    }
+
+    for cap in manifest.declared_caps {
+        let trimmed = cap.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if canonical_cap_permission(trimmed) is .Some(perm) {
+            if !str_slice_contains_ci(granted_permissions, perm) {
+                fail .PermissionDenied { permission: perm, op: "manifest.declaredCaps(${trimmed})" }
+            }
+        }
+    }
+
+    for req in manifest.r#requires {
+        let r = req.trim()
+        if r.is_empty() {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` has an empty `requires` entry"
+            }
+        }
+        if r == plugin_id {
+            fail .InvalidArgument {
+                message: "plugin dependency cycle: `${plugin_id}` requires itself"
+            }
+        }
+        if !is_valid_plugin_id(r) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` has invalid `requires` entry `${r}`"
+            }
+        }
+    }
+
+    for dec in manifest.decorators {
+        let slot = dec.slot.trim()
+        if dec.id.trim().is_empty() || slot.is_empty() || dec.view.trim().is_empty() {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` decorator must specify non-empty `id`, `slot`, and `view`"
+            }
+        }
+        if is_protected_slot(slot) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` decorator `${dec.id}` cannot target protected slot `${slot}`"
+            }
+        }
+        if !is_decorator_slot(slot) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` decorator `${dec.id}` targets unknown slot `${slot}`"
+            }
+        }
+        if !is_valid_cardinality_str(dec.cardinality) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` decorator `${dec.id}` has unknown cardinality `${dec.cardinality}`"
+            }
+        }
+        if dec.cardinality == "keyed" && dec.entry_key.trim().is_empty() {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` keyed decorator `${dec.id}` must specify non-empty `entryKey`"
+            }
+        }
+    }
+
+    for seam in manifest.seams {
+        let seam_name = seam.seam.trim()
+        let key = seam.key.trim()
+        if seam_name.is_empty() || key.is_empty() {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` seam must specify non-empty `seam` and `key`"
+            }
+        }
+        if !is_known_seam(seam_name) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` declares unknown seam `${seam_name}`"
+            }
+        }
+    }
+
+    for stage in manifest.middleware {
+        let stage_name = stage.trim()
+        if !is_known_middleware_stage(stage_name) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` declares unknown middleware stage `${stage_name}`"
+            }
+        }
+    }
+
+    for toolset in manifest.toolsets {
+        let ts_id = toolset.id.trim()
+        if ts_id.is_empty() || !is_valid_plugin_id(ts_id) {
+            fail .InvalidArgument {
+                message: "plugin `${plugin_id}` toolset has invalid id `${toolset.id}`"
+            }
+        }
+        for tool in toolset.tools {
+            if tool.name.trim().is_empty() {
+                fail .InvalidArgument {
+                    message: "plugin `${plugin_id}` toolset `${ts_id}` contains a tool with an empty `name`"
+                }
+            }
+        }
+    }
+
+    if manifest.docs is .Some(docs) {
+        for topic in docs.topics {
+            if topic.contains("..") || topic.contains("/") || topic.contains("\\") {
+                fail .InvalidArgument {
+                    message: "plugin `${plugin_id}` docs topic `${topic}` must not contain path separators or `..`"
+                }
+            }
+        }
+    }
+
+    if !manifest.source_lang.is_empty() && !is_known_source_lang(manifest.source_lang) {
+        warnings.push("unknown sourceLang `${manifest.source_lang}`")
+    }
+
+    warnings
+}
+
+priv fn graph_find(graph: [(str, Vec<str>)], id: str) -> Option<u64> {
+    let n = graph.len()
+    for i in 0..n {
+        if graph[i].0 == id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn str_vec_has(items: Vec<str>, target: str) -> bool {
+    for it in items {
+        if it == target {
+            return true
+        }
+    }
+    false
+}
+
+priv fn dep_dfs(
+    node: str,
+    graph: [(str, Vec<str>)],
+    mut visiting: Vec<str>,
+    mut visited: Vec<str>,
+) fails { PluginError } {
+    if str_vec_has(visited, node) {
+        return
+    }
+    let vn = visiting.len()
+    for pos in 0..vn {
+        if visiting[pos] == node {
+            let msg = "plugin dependency cycle: "
+            for k in pos..vn {
+                msg.push(visiting[k])
+                msg.push(" -> ")
+            }
+            msg.push(node)
+            fail .InvalidArgument { message: move msg }
+        }
+    }
+    visiting.push(node.clone())
+    if graph_find(graph, node) is .Some(idx) {
+        let deps = graph[idx].1
+        for dep in deps {
+            if graph_find(graph, dep) is .Some(_) {
+                dep_dfs(dep, graph, mut visiting, mut visited)?
+            }
+        }
+    }
+    match (try visiting.pop()) {
+        .Ok(_) => {}
+        .Err(std.NotFound { .. }) => {}
+    }
+    visited.push(node.clone())
+}
+
+/// Checks a plugin dependency graph for cycles using deterministic DFS and reports missing
+/// dependencies per plugin.
+pub fn validate_dependency_graph(
+    graph: [(str, Vec<str>)],
+) -> Vec<(str, Vec<str>)> fails { PluginError } {
+    let visiting: Vec<str> = []
+    let visited: Vec<str> = []
+    for entry in graph {
+        dep_dfs(entry.0, graph, mut visiting, mut visited)?
+    }
+    let missing: Vec<(str, Vec<str>)> = []
+    for entry in graph {
+        let absent: Vec<str> = []
+        for dep in entry.1 {
+            if graph_find(graph, dep) is .None && !str_vec_has(absent, dep) {
+                absent.push(dep.clone())
+            }
+        }
+        if !absent.is_empty() {
+            missing.push((entry.0.clone(), move absent))
+        }
+    }
+    missing
 }

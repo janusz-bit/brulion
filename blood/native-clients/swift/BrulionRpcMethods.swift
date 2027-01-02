@@ -14,7 +14,7 @@ public enum BrulionRpcRoute: String, CaseIterable, Sendable {
 /// All canonical Brulion JSON-RPC methods (Swift 6 `Sendable` enum).
 public enum BrulionRpcMethod: String, CaseIterable, Sendable {
     public static let canonicalCount: Int = 243
-    public static let nativeBloodCount: Int = 218
+    public static let nativeBloodCount: Int = 231
     public static let rustCryptoFfiCount: Int = 12
 
     case appBootstrap = "app.bootstrap"

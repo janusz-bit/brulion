@@ -79,8 +79,16 @@ pub struct ReplaceUndoRecord {
     pub snapshots: Vec<PageContentSnapshot>
 }
 
+/// Undo snapshot for `flashcards.review` / `flashcards.undo`.
+@derive(Eq, Show, std.Json)
+pub struct FlashcardUndoRecord {
+    pub token: str
+    pub page_path: str
+    pub previous_content: str
+}
+
 /// Stateful pure-Blood Brulion `AppShell` session engine (`caps: []`, works over `MemFs` & `Host`
-/// via `needs { std.sys.Fs }`). Implements 218/230 canonical RPCs natively in pure Blood and
+/// via `needs { std.sys.Fs }`). Implements 231/243 canonical RPCs natively in pure Blood and
 /// enforces fail-closed delegation to audited Rust for the 12 `encryption.*` & `lock.*` TCB RPCs.
 pub struct AppShell {
     pub vault_root: Option<str>
@@ -112,12 +120,16 @@ pub struct AppShell {
     pub reminders_state: Map<str, brulion_dates.ReminderEntry>
     pub append_undos: Map<str, PageAppendUndoRecord>
     pub replace_undos: Map<str, ReplaceUndoRecord>
+    pub flashcard_undos: Vec<FlashcardUndoRecord>
     pub next_undo_id: u64
     pub next_unique_seq: u64
     pub editor_doc: Option<brulion_editor.EditorDocument>
     pub vim_state: brulion_editor.VimState
     pub spell_ignored: Vec<str>
     pub sync_config: brulion_sync.SyncConfig
+    pub device_plugin_profile: DevicePluginProfileState
+    pub session_plugin_profile: SessionPluginProfileState
+    pub restricted_mode: bool
 }
 
 /// Default Brulion keyboard shortcuts used by `hotkeys.list` and `hotkeys.resetAll`.
@@ -165,6 +177,7 @@ pub fn AppShell.new(now: brulion_dates.DateTime) -> AppShell {
         reminders_state: Map.new<str, brulion_dates.ReminderEntry>()
         append_undos: Map.new<str, PageAppendUndoRecord>()
         replace_undos: Map.new<str, ReplaceUndoRecord>()
+        flashcard_undos: []
         next_undo_id: 1u64
         next_unique_seq: 1u64
         editor_doc: .None
@@ -176,6 +189,9 @@ pub fn AppShell.new(now: brulion_dates.DateTime) -> AppShell {
             device_id: "local-blood"
             enabled: true
         }
+        device_plugin_profile: DevicePluginProfileState.new()
+        session_plugin_profile: SessionPluginProfileState.new()
+        restricted_mode: false
     }
 }
 
@@ -188,7 +204,7 @@ pub fn AppShell.poll_events(mut s: AppShell) -> Vec<HostEvent> {
 /// - Unknown methods fail with `error_code: "method_not_found"`.
 /// - `RustCryptoFfi` methods (`encryption.*`, `lock.*`) fail closed with
 ///   `error_code: "delegate_rust_ffi"` naming `contracts/brulion_ffi.h`.
-/// - `NativeBlood` methods (all 218 non-crypto RPCs) validate `params_json` and execute real
+/// - `NativeBlood` methods (all 231 non-crypto RPCs) validate `params_json` and execute real
 ///   pure-Blood logic over `std.sys.Fs` and session state.
 pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellReply needs { std.sys.Fs } {
     let route = match classify_rpc_method(method) {
@@ -224,6 +240,9 @@ pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellRep
     if dispatch_vault_methods(mut s, method, params_json) is .Some(reply) {
         return reply
     }
+    if dispatch_folder_methods(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
     if dispatch_domain_methods(mut s, method, params_json) is .Some(reply) {
         return reply
     }
@@ -240,6 +259,9 @@ pub fn AppShell.call(mut s: AppShell, method: str, params_json: str) -> ShellRep
         return reply
     }
     if dispatch_wave4_sync_code(mut s, method, params_json) is .Some(reply) {
+        return reply
+    }
+    if dispatch_plugin_kernel_methods(mut s, method, params_json) is .Some(reply) {
         return reply
     }
 

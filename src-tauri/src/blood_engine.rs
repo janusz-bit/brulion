@@ -22,11 +22,11 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use brulion_app_shell::{
-    DatesParseParams, DatesParseResult, EditorInputRuleParams, EditorInputRuleResult,
-    EditorPasteHtmlParams, EditorPasteHtmlResult, IoFormatsResult, PageQrParams, PageQrResult,
-    PlatformKind, QrEncodeParams, QrPartDto, RpcError, TagsListResult, UiLanguage,
-    WritingDiffChangeDto, WritingDiffParams, WritingDiffResult, WritingFinishResult,
-    WritingPresetsResult, WritingRequestResult, WritingRunParams,
+    DatesParseParams, DatesParseResult, EditorHeadingsParams, EditorHeadingsResult,
+    EditorInputRuleParams, EditorInputRuleResult, EditorPasteHtmlParams, EditorPasteHtmlResult,
+    IoFormatsResult, PageQrParams, PageQrResult, PlatformKind, QrEncodeParams, QrPartDto, RpcError,
+    TagsListResult, UiLanguage, WritingDiffChangeDto, WritingDiffParams, WritingDiffResult,
+    WritingFinishResult, WritingPresetsResult, WritingRequestResult, WritingRunParams,
 };
 use brulion_dates::{Date, DateSpec, Time, UiLocale, format_human, iso_date};
 use serde::{Deserialize, Serialize};
@@ -71,7 +71,7 @@ pub const RUST_TCB_PINNED_METHODS: [&str; 12] = [
 
 /// Contract-exact RPCs currently routed through `libbrulion_blood` in `Active` mode (and
 /// differentially verified against Rust `brulion-app-shell` in `Shadow` mode).
-pub const BLOOD_ROUTED_METHODS: [&str; 11] = [
+pub const BLOOD_ROUTED_METHODS: [&str; 12] = [
     "writing.diff",
     "qr.encode",
     "dates.parse",
@@ -83,6 +83,7 @@ pub const BLOOD_ROUTED_METHODS: [&str; 11] = [
     "io.formats",
     "page.qr",
     "tags.list",
+    "editor.headings",
 ];
 
 /// Returns `true` if `method` belongs to the audited Rust E2EE/app-lock TCB and must never be
@@ -1174,9 +1175,9 @@ impl BloodEngine {
         ctx: &BloodDispatchContext,
     ) -> bool {
         match method {
-            "tags.list" => {
+            "tags.list" | "editor.headings" => {
                 // Keep vaults containing encrypted `.mdenc` notes (locked or unlocked) in Rust's
-                // TCB so encrypted-note tags are never missed or processed outside Rust.
+                // TCB so encrypted-note metadata is never missed or processed outside Rust.
                 if ctx.vault_has_encrypted_notes {
                     return false;
                 }
@@ -1249,8 +1250,8 @@ impl BloodEngine {
 
 /// Compares Blood vs Rust outputs in `Shadow` mode.
 ///
-/// For `writing.*`, `dates.parse`, `editor.inputRule`, `editor.pasteHtml`, `io.formats`, and
-/// `tags.list`, requires exact JSON equality. For `qr.encode` and `page.qr`, verifies identical
+/// For `writing.*`, `dates.parse`, `editor.inputRule`, `editor.pasteHtml`, `editor.headings`,
+/// `io.formats`, and `tags.list`, requires exact JSON equality. For `qr.encode` and `page.qr`, verifies identical
 /// metadata (`pageId`, `title`, `truncated`, `parts.len()`, `index`, `total`) and valid square
 /// binary QR matrices (mask selection between encoders can validly differ while encoding the same
 /// ISO 18004 payload).
@@ -1379,6 +1380,7 @@ fn dispatch_contract_exact(
         "io.formats" => dispatch_io_formats(session, ctx),
         "page.qr" => dispatch_page_qr(session, params),
         "tags.list" => dispatch_tags_list(session, ctx),
+        "editor.headings" => dispatch_editor_headings(session, params, ctx),
         _ => None,
     }
 }
@@ -1606,6 +1608,46 @@ fn dispatch_tags_list(
         Err(e) => {
             return Some(Err(RpcError::internal(format!(
                 "Invalid Blood `tags.list` reply: {e}"
+            ))));
+        }
+    };
+    Some(serde_json::to_value(validated).map_err(|e| RpcError::internal(e.to_string())))
+}
+
+fn dispatch_editor_headings(
+    session: &mut BloodSession,
+    params: &Value,
+    ctx: &BloodDispatchContext,
+) -> Option<Result<Value, RpcError>> {
+    if ctx.vault_has_encrypted_notes || ctx.active_vault_path.is_none() {
+        return None;
+    }
+    let normalized = if params.is_null() {
+        json!({})
+    } else {
+        params.clone()
+    };
+    let parsed: EditorHeadingsParams = serde_json::from_value(normalized).ok()?;
+    let blood_params = json!({
+        "canonical": true,
+        "pageTitle": parsed.page_title,
+        "query": parsed.query,
+    })
+    .to_string();
+    let raw = match session.rpc_call("editor.headings", &blood_params) {
+        Ok(v) => v,
+        Err(BloodFfiError::Rpc { ref code, .. })
+            if matches!(code.as_str(), "vault_closed" | "vault_not_open") =>
+        {
+            return None;
+        }
+        Err(e) => return Some(Err(ffi_err_to_rpc(e))),
+    };
+    let validated: EditorHeadingsResult = match serde_json::from_value(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(Err(RpcError::internal(format!(
+                "Invalid Blood `editor.headings` reply: {e}"
             ))));
         }
     };
@@ -1912,7 +1954,7 @@ mod tests {
                 "TCB method `{method}` must never appear in BLOOD_ROUTED_METHODS"
             );
         }
-        assert_eq!(BLOOD_ROUTED_METHODS.len(), 11);
+        assert_eq!(BLOOD_ROUTED_METHODS.len(), 12);
         for routed in BLOOD_ROUTED_METHODS {
             assert!(
                 !is_rust_tcb_pinned(routed),
@@ -2029,7 +2071,7 @@ mod tests {
         assert_eq!(status.mode, BloodEngineMode::Off);
         assert_eq!(status.link_mode, BloodLinkMode::Unavailable);
         assert_eq!(status.rust_tcb_pinned_methods.len(), 12);
-        assert_eq!(status.routed_methods.len(), 11);
+        assert_eq!(status.routed_methods.len(), 12);
 
         let ctx = BloodDispatchContext {
             now_date: Date::new(2026, 12, 27).unwrap(),
@@ -2193,7 +2235,7 @@ mod tests {
             let mut session = BloodSession::new_memory(PlatformKind::Linux)
                 .expect("linked libbrulion_blood must open in-memory session");
             assert_eq!(session.abi_version(), EXPECTED_ABI_VERSION);
-            assert_eq!(session.blood_version(), "0.55.0");
+            assert_eq!(session.blood_version(), "0.60.0");
             assert_eq!(session.link_mode(), BloodLinkMode::CompileTimeFeature);
 
             let tokens_raw = session
@@ -2844,6 +2886,15 @@ mod tests {
                 false,
                 "page_qr_mdenc_stays_in_rust",
             );
+            assert_three_way_parity(
+                &mut rust_only,
+                &mut blood_active,
+                &mut shadow,
+                "editor.headings",
+                json!({}),
+                false,
+                "editor_headings_vault_with_mdenc_stays_in_rust",
+            );
 
             // 13. Audited TCB (`encryption.status`, `lock.status`) and App Lock enforcement:
             //     when App Lock is engaged, Blood MUST NOT intercept any RPC.
@@ -2886,6 +2937,96 @@ mod tests {
             assert_eq!(final_shadow.shadow_mismatches, 0);
             assert_eq!(final_shadow.last_trap_code, 0);
         }
+
+        #[test]
+        fn live_blood_vs_rust_editor_headings_edge_cases_and_cap() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let vault_dir = tmp.path().join("Naglowki");
+            std::fs::create_dir_all(vault_dir.join("Projekty")).expect("vault dir");
+            std::fs::write(
+                vault_dir.join("Polski.md"),
+                concat!(
+                    "---\n",
+                    "aliases: [\"Zażółć Gęślą\", 'zażółć gęślą', [[Jaźń]]]\n",
+                    "---\n",
+                    "alias:: Łódź, #Kraków\n\n",
+                    "# Wstęp ##\n\n",
+                    "### Sekcja ąćęłńóśźż   \n\n",
+                    "Tytuł Setext 1\n===\n\n",
+                    "Podtytuł Setext 2\n---\n\n",
+                    "```markdown\n# Nie w kodzie\n```\n\n",
+                    "$$\n# Nie w matematyce\n$$\n\n",
+                    "%%\n# Nie w komentarzu\n%%\n\n",
+                    "- punkt listy\n  ## Nie zagnieżdżony\n\n",
+                    "###### Poziom szósty\n",
+                ),
+            )
+            .expect("write Polski.md");
+
+            // Note with >40 headings to verify exact 40-item cap parity.
+            let mut many = String::new();
+            for i in 1..=45 {
+                many.push_str(&format!("## Pozycja {i:02}\n\n"));
+            }
+            std::fs::write(vault_dir.join("Projekty/Duzo.md"), many).expect("write Duzo.md");
+
+            let open_params = json!({ "path": vault_dir.to_string_lossy() });
+
+            let mut rust_only = AppBackend::new();
+            rust_only.set_blood_engine_mode(BloodEngineMode::Off);
+            rust_only
+                .dispatch("vault.open", open_params.clone())
+                .expect("rust vault.open");
+
+            let mut blood_active = AppBackend::new();
+            blood_active.set_blood_engine_mode(BloodEngineMode::Active);
+            blood_active
+                .dispatch("vault.open", open_params.clone())
+                .expect("blood vault.open");
+
+            let mut shadow = AppBackend::new();
+            shadow.set_blood_engine_mode(BloodEngineMode::Shadow);
+            shadow
+                .dispatch("vault.open", open_params)
+                .expect("shadow vault.open");
+
+            for (lbl, params) in [
+                ("headings_all_capped_40", json!({})),
+                ("headings_null_params", Value::Null),
+                ("headings_filter_title_pl", json!({ "pageTitle": "polski" })),
+                ("headings_filter_alias_pl", json!({ "pageTitle": "ŁÓDŹ" })),
+                ("headings_filter_query_pl", json!({ "query": "ĄĆĘŁŃÓŚŹŻ" })),
+                (
+                    "headings_filter_both",
+                    json!({ "pageTitle": "zażółć", "query": "setext" }),
+                ),
+                ("headings_filter_miss", json!({ "query": "nieistniejący" })),
+            ] {
+                assert_three_way_parity(
+                    &mut rust_only,
+                    &mut blood_active,
+                    &mut shadow,
+                    "editor.headings",
+                    params,
+                    true,
+                    lbl,
+                );
+            }
+
+            let capped = blood_active
+                .dispatch("editor.headings", json!({}))
+                .expect("editor.headings capped");
+            assert_eq!(
+                capped.get("items").and_then(Value::as_array).map(Vec::len),
+                Some(40),
+                "editor.headings must cap output at 40 items"
+            );
+
+            let final_shadow = shadow.blood_engine_status();
+            assert_eq!(final_shadow.shadow_checks, 7);
+            assert_eq!(final_shadow.shadow_mismatches, 0);
+            assert_eq!(final_shadow.last_trap_code, 0);
+        }
     }
 
     #[cfg(all(target_os = "linux", not(feature = "blood-engine")))]
@@ -2910,7 +3051,7 @@ mod tests {
         let mut session = BloodSession::from_shared_lib_memory(&candidate, PlatformKind::Linux)
             .expect("built libbrulion_blood.so must load dynamically via libloading");
         assert_eq!(session.abi_version(), EXPECTED_ABI_VERSION);
-        assert_eq!(session.blood_version(), "0.55.0");
+        assert_eq!(session.blood_version(), "0.60.0");
         assert_eq!(session.link_mode(), BloodLinkMode::DynamicRuntime);
         let diff = session
             .rpc_call(

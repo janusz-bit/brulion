@@ -50,6 +50,14 @@ project, add a line here in the same commit.
 
 ## Chosen
 
+* **2027-01-02 — Blood-first policy for all new code.** Owner directive ("Nowy kod ma być zapisany
+  w Blood chyba, że się nie da"): all new code in Brulion (domain logic, parsers, validators, codecs,
+  state machines, orchestration, CLI features, and WASM plugins) MUST be written in Blood
+  (`v0.0.30`, under `blood/packages/`, `caps: []` by default, zero `std.crypto` imports, `0`
+  `blood lint` findings, fail-first unit/property/`pkg/verify` tests) unless technically impossible
+  or covered by an explicit exception in `.claude/rules/blood.md` (audited Rust crypto/TLS TCB, thin
+  UI/OS shell chrome, external native runtimes, build/CI/test harnesses, or surgical bugfixes in
+  legacy non-Blood modules).
 * **2026-12-31 — Pi Roam + DSH-inspired Plugin Kernel over pure-Rust `wasmi` (ABI v2), declarative
   typed UI slots (`<BuiltIn />`), Blood/Rust hot-compile, and single-user offline-first +
   Tailscale/ACP.** Settled owner choices: **1A** (strictly declarative `ExtNodeDto` + 5 typed slot

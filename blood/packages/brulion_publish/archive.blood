@@ -1,0 +1,955 @@
+namespace brulion_publish
+
+// =============================================================================
+// Pure-Blood Offline Web Archiving Domain Engine
+// (port of `rust/crates/brulion-clipper/src/offline.rs`)
+//
+// Zero recursion, strictly bounded, zero `std.crypto`, zero regex, zero
+// ambient authority (`caps: []`). Reuses `automation.blood` SSRF checks and
+// `clipper.blood` / `types.blood` escaping & cleaning helpers.
+//
+// Network fetches are NOT stubbed: `require_host_tls_fetch` explicitly returns
+// `ArchiveError.HostTlsRequired` so all TLS/HTTP transport stays in the
+// audited Rust host TCB.
+// =============================================================================
+
+pub const MAX_ARCHIVE_URL_BYTES: u64 = 2048u64
+pub const MAX_POST_IMAGES: u64 = 4u64
+pub const MAX_PAGE_IMAGES: u64 = 12u64
+pub const MAX_ARCHIVE_IMAGE_BYTES: u64 = 5242880u64
+pub const MAX_ARCHIVE_TOTAL_IMAGE_BYTES: u64 = 20971520u64
+pub const MAX_OEMBED_RESPONSE_BYTES: u64 = 65536u64
+pub const MAX_SOCIAL_JSON_BYTES: u64 = 131072u64
+pub const MAX_REDDIT_JSON_BYTES: u64 = 262144u64
+pub const MAX_WEBPAGE_HTML_BYTES: u64 = 2097152u64
+pub const MAX_ARCHIVE_TITLE_LEN: u64 = 90u64
+pub const MAX_ARCHIVE_SLUG_LEN: u64 = 80u64
+
+@derive(Eq, Show, std.Json)
+pub enum ArchiveError {
+    InvalidUrl(str)
+    SsrfBlocked(str)
+    CredentialsInUrl
+    UrlTooLong
+    BinaryTargetRejected(str)
+    /// All outbound HTTP/TLS fetching MUST execute in the audited Rust host TCB.
+    HostTlsRequired(str)
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum OfflineArchiveKind {
+    BlueskyPost
+    RedditPost
+    Media
+    Developer
+    WebPage
+}
+
+pub fn OfflineArchiveKind.as_str(k: OfflineArchiveKind) -> str {
+    match k {
+        .BlueskyPost => "bluesky_post"
+        .RedditPost => "reddit_post"
+        .Media => "media"
+        .Developer => "developer"
+        .WebPage => "webpage"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ArchiveTarget {
+    pub kind: OfflineArchiveKind
+    pub canonical_url: str
+    pub host: str
+    pub provider: str
+    pub item_id: Option<str>
+    pub is_webpage_html: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ArchiveAssetEntry {
+    pub url: str
+    pub index: u64
+    pub max_bytes: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ArchiveAssetManifest {
+    pub source_url: str
+    pub assets: Vec<ArchiveAssetEntry>
+    pub skipped_invalid: u64
+    pub skipped_duplicate: u64
+    pub skipped_over_limit: u64
+    pub max_total_bytes: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ArchiveNoteRequest {
+    pub source_url: str
+    pub title: str
+    pub author: Option<str> = .None
+    pub site_name: Option<str> = .None
+    pub published: Option<str> = .None
+    pub archived_date: str
+    pub markdown_body: str
+    pub extra_tags: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ArchiveNoteResult {
+    pub folder: str
+    pub filename: str
+    pub slug: str
+    pub content: str
+}
+
+// ---- Low-Level Byte Helpers -------------------------------------------------
+
+priv fn ar_ascii_lower_byte(ch: u8) -> u8 {
+    if ch >= 65u8 && ch <= 90u8 { ch + 32u8 } else { ch }
+}
+
+priv fn ar_starts_tag_name_at(b: [u8], pos: u64, tag_lower: str) -> bool {
+    let tb: [u8] = tag_lower
+    let end = pos + tb.len()
+    if end > b.len() {
+        return false
+    }
+    for k in 0..tb.len() {
+        if ar_ascii_lower_byte(b[pos + k]) != tb[k] {
+            return false
+        }
+    }
+    if end == b.len() {
+        return true
+    }
+    let next = b[end]
+    is_ascii_ws_byte(next) || next == 62u8 || next == 47u8
+}
+
+priv fn ar_find_tag_close_angle(b: [u8], from: u64) -> Option<u64> {
+    let i = from
+    let quote = 0u8
+    while i < b.len() {
+        let ch = b[i]
+        if quote != 0u8 {
+            if ch == quote {
+                quote = 0u8
+            }
+        } else if ch == 34u8 || ch == 39u8 {
+            quote = ch
+        } else if ch == 62u8 {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn ar_find_comment_end(b: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + 2u64 < b.len() {
+        if b[i] == 45u8 && b[i + 1u64] == 45u8 && b[i + 2u64] == 62u8 {
+            return .Some(i + 3u64)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn ar_is_dropped_boilerplate_tag(b: [u8], name_start: u64) -> Option<str> {
+    let tags: Vec<str> = [
+        "script", "style", "noscript", "template", "svg", "form",
+        "nav", "header", "footer", "aside", "iframe", "object", "embed",
+    ]
+    for i in 0..tags.len() {
+        if ar_starts_tag_name_at(b, name_start, tags[i]) {
+            return .Some(tags[i].clone())
+        }
+    }
+    .None
+}
+
+priv fn ar_has_extra_private_suffix(host_lower: str) -> bool {
+    let clean = host_lower.clone()
+    while clean.ends_with(".") && clean.len() > 1u64 {
+        clean = slice_bytes_str(clean, 0u64, clean.len() - 1u64)
+    }
+    if clean.starts_with("[") {
+        return false
+    }
+    if !clean.contains(".") {
+        return true
+    }
+    let dotted = ".${clean}"
+    dotted.ends_with(".lan")
+        || dotted.ends_with(".home")
+        || dotted.ends_with(".home.arpa")
+        || dotted.ends_with(".intranet")
+        || dotted.ends_with(".corp")
+        || dotted.ends_with(".private")
+        || dotted.ends_with(".localdomain")
+        || dotted.ends_with(".fritz.box")
+}
+
+priv fn ar_url_path_of(url: str) -> str {
+    let rest = if starts_with_ascii_ci(url, "https://") {
+        slice_bytes_str(url, 8u64, url.len())
+    } else if starts_with_ascii_ci(url, "http://") {
+        slice_bytes_str(url, 7u64, url.len())
+    } else {
+        return ""
+    }
+    let rb: [u8] = rest
+    let slash = rb.len()
+    for i in 0..rb.len() {
+        if rb[i] == 47u8 {
+            slash = i
+            break
+        }
+    }
+    if slash >= rb.len() {
+        return ""
+    }
+    let tail = slice_bytes_str(rest, slash, rb.len())
+    let tb: [u8] = tail
+    let end = tb.len()
+    for i in 0..tb.len() {
+        if tb[i] == 63u8 || tb[i] == 35u8 {
+            end = i
+            break
+        }
+    }
+    slice_bytes_str(tail, 0u64, end)
+}
+
+priv fn ar_has_traversal_segment(path: str) -> bool {
+    let segs = path.split("/")
+    for i in 0..segs.len() {
+        let lo = to_ascii_lower(segs[i])
+        if lo == ".." || lo == "%2e%2e" || lo == ".%2e" || lo == "%2e." {
+            return true
+        }
+    }
+    false
+}
+
+priv fn ar_has_binary_extension(path: str) -> bool {
+    let segs = path.split("/")
+    if segs.is_empty() {
+        return false
+    }
+    let last = segs[segs.len() - 1u64]
+    let dot_pos: Option<u64> = .None
+    let lb: [u8] = last
+    let i = lb.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if lb[i] == 46u8 {
+            dot_pos = .Some(i)
+            break
+        }
+    }
+    let .Some(dp) = dot_pos else { return false }
+    let ext = to_ascii_lower(slice_bytes_str(last, dp + 1u64, lb.len()))
+    match ext {
+        "png" | "jpg" | "jpeg" | "jpe" | "gif" | "webp" | "avif" | "svg"
+        | "bmp" | "ico" | "mp3" | "wav" | "ogg" | "m4a" | "flac" | "aac"
+        | "opus" | "mp4" | "webm" | "mov" | "ogv" | "m4v" | "mkv" | "pdf"
+        | "zip" | "gz" | "tar" | "7z" | "rar" | "dmg" | "exe" | "apk"
+        | "aab" | "wasm" | "bin" | "iso" => true
+        _ => false
+    }
+}
+
+priv fn ar_is_safe_http_href(raw: str) -> bool {
+    // Strip ASCII whitespace & control chars before inspecting scheme so
+    // obfuscated payloads like `"java\tscript:"` fail closed.
+    let b: [u8] = raw
+    let cleaned = std.bytes.Bytes.with_capacity(b.len())
+    let started = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if ch <= 32u8 || ch == 127u8 {
+            if !started {
+                continue
+            }
+            if ch == 9u8 || ch == 10u8 || ch == 13u8 {
+                continue
+            }
+            break
+        }
+        started = true
+        cleaned.push_byte(ar_ascii_lower_byte(ch))
+    }
+    let lo = cleaned.to_str() ?? ""
+    if lo.is_empty() {
+        return true
+    }
+    if lo.starts_with("#") || (lo.starts_with("/") && !lo.starts_with("//")) {
+        return true
+    }
+    if lo.starts_with("https://") || lo.starts_with("http://") {
+        return true
+    }
+    // Check if there is a scheme separator `:` before `/`, `?`, `#`.
+    let lb: [u8] = lo
+    for i in 0..lb.len() {
+        let ch = lb[i]
+        if ch == 47u8 || ch == 63u8 || ch == 35u8 {
+            return true
+        }
+        if ch == 58u8 {
+            return false
+        }
+    }
+    true
+}
+
+// ---- 1. SSRF-Safe Archive Target URL Validation -----------------------------
+
+/// Validates a public `http://` or `https://` URL for offline archiving.
+/// Rejects malformed URLs, non-http(s) schemes, userinfo credentials, control chars,
+/// lengths > 2048 bytes, loopback/RFC1918/link-local/CGNAT/ULA/local-DNS hosts,
+/// path traversal segments, and (when `reject_binary` is true) binary extensions.
+pub fn validate_archive_url(raw_url: str, reject_binary: bool) -> ValidatedWebhookUrl fails { ArchiveError } {
+    if raw_url.trim().len() > MAX_ARCHIVE_URL_BYTES {
+        fail .UrlTooLong
+    }
+    let policy = WebhookUrlPolicy {
+        allow_http: true
+        allow_private_ips: false
+        allow_metadata_ip: false
+    }
+    let validated = match (try validate_webhook_url(raw_url, policy)) {
+        .Ok(v) => v
+        .Err(err) => match err {
+            .CredentialsInUrl => fail .CredentialsInUrl
+            .SsrfBlocked(msg) => fail .SsrfBlocked(msg)
+            .InvalidWebhookUrl(msg) => fail .InvalidUrl(msg)
+            .HttpSchemeBlocked => fail .InvalidUrl("HTTP scheme blocked")
+            _ => fail .InvalidUrl("Invalid archive URL")
+        }
+    }
+    if ar_has_extra_private_suffix(validated.host) {
+        fail .SsrfBlocked("Single-label or private home/corporate DNS suffix blocked")
+    }
+    let path = ar_url_path_of(validated.url)
+    if ar_has_traversal_segment(path) {
+        fail .InvalidUrl("URL path traversal segment rejected")
+    }
+    if reject_binary && ar_has_binary_extension(path) {
+        fail .BinaryTargetRejected("Direct binary file URL excluded from HTML offline archiving")
+    }
+    validated
+}
+
+/// Validates and classifies a public URL for offline archiving, reusing
+/// `brulion_markdown`'s media and social embed URL parsers.
+pub fn classify_archive_url(raw_url: str) -> ArchiveTarget fails { ArchiveError } {
+    let v = validate_archive_url(raw_url, true)?
+    if brulion_markdown.parse_social_embed_url(v.url) is .Some(social) {
+        let kind: OfflineArchiveKind = match social.provider {
+            .Bluesky => .BlueskyPost
+            .Reddit => .RedditPost
+            .CodePen => .Developer
+            .Figma => .Developer
+        }
+        let is_html = match kind {
+            .Developer => true
+            _ => false
+        }
+        return ArchiveTarget {
+            kind
+            canonical_url: social.canonical_url
+            host: v.host
+            provider: brulion_markdown.SocialEmbedProvider.as_str(social.provider)
+            item_id: .Some(social.item_id)
+            is_webpage_html: is_html
+        }
+    }
+    if brulion_markdown.parse_media_embed_url(v.url) is .Some(media) {
+        return ArchiveTarget {
+            kind: .Media
+            canonical_url: media.canonical_url
+            host: v.host
+            provider: brulion_markdown.MediaEmbedProvider.as_str(media.provider)
+            item_id: .Some(media.item_id)
+            is_webpage_html: false
+        }
+    }
+    ArchiveTarget {
+        kind: .WebPage
+        canonical_url: v.url
+        host: v.host
+        provider: "web"
+        item_id: .None
+        is_webpage_html: true
+    }
+}
+
+/// Explicit boundary helper for network fetching: pure Blood never performs
+/// unverified TLS or fake stubbed fetches. Always fails with `HostTlsRequired`.
+pub fn require_host_tls_fetch(target_url: str) -> str fails { ArchiveError } {
+    let v = validate_archive_url(target_url, false)?
+    fail .HostTlsRequired("Offline archive HTTP/TLS fetch requires audited Rust host for ${v.host}")
+}
+
+// ---- 2. Polish-Aware Safe Archive Title, Folder & Filename/Slug -------------
+
+/// Localized folder name for archived web pages (`Clippings`, `Wycinki`, `Ausschnitte`).
+pub fn clippings_folder_for_language(language: str) -> str {
+    let lo = to_ascii_lower(language.trim())
+    if lo == "pl" {
+        "Wycinki"
+    } else if lo == "de" {
+        "Ausschnitte"
+    } else {
+        "Clippings"
+    }
+}
+
+priv fn ar_is_forbidden_title_cp(cp: u32) -> bool {
+    cp == 47u32 || cp == 92u32 || cp == 58u32 || cp == 42u32 || cp == 63u32
+        || cp == 34u32 || cp == 60u32 || cp == 62u32 || cp == 124u32
+        || cp == 91u32 || cp == 93u32 || cp == 35u32
+}
+
+priv fn ar_trim_dots_and_ws(s: str) -> str {
+    let b: [u8] = s
+    let lo = 0u64
+    let hi = b.len()
+    while lo < hi && (b[lo] == 46u8 || is_ascii_ws_byte(b[lo])) {
+        lo = lo + 1u64
+    }
+    while hi > lo && (b[hi - 1u64] == 46u8 || is_ascii_ws_byte(b[hi - 1u64])) {
+        hi = hi - 1u64
+    }
+    slice_bytes_str(s, lo, hi)
+}
+
+/// Sanitizes an archived page title into a safe vault note basename (<= 90 chars),
+/// preserving Polish UTF-8 diacritics (`ąćęłńóśźż`) while removing path separators
+/// and forbidden filesystem/Markdown characters.
+pub fn sanitize_archive_title(raw: str, fallback_host: str) -> str {
+    let cleaned = clean_clip_line(raw, 4096u64)
+    let buf = std.bytes.Bytes.with_capacity(cleaned.len())
+    for cp in cleaned.chars() {
+        if ar_is_forbidden_title_cp(cp) {
+            buf.push_byte(32u8)
+        } else {
+            brulion_vault.push_codepoint(mut buf, cp)
+        }
+    }
+    let collapsed = ar_trim_dots_and_ws(clean_clip_line(buf.to_str() ?? "", 4096u64))
+    let base = if collapsed.is_empty() {
+        ar_trim_dots_and_ws(clean_clip_line(fallback_host, 256u64))
+    } else {
+        collapsed
+    }
+    let final_base = if base.is_empty() { "Archived page" } else { base }
+
+    let out = std.bytes.Bytes.new()
+    let count = 0u64
+    for cp in final_base.chars() {
+        if count >= MAX_ARCHIVE_TITLE_LEN {
+            break
+        }
+        brulion_vault.push_codepoint(mut out, cp)
+        count = count + 1u64
+    }
+    let res = ar_trim_dots_and_ws(out.to_str() ?? "")
+    if res.is_empty() { "Archived page" } else { res }
+}
+
+priv fn ar_transliterate_polish_byte(cp: u32) -> Option<u8> {
+    match cp {
+        0x0104u32 | 0x0105u32 => .Some(97u8)  // Ą ą -> a
+        0x0106u32 | 0x0107u32 => .Some(99u8)  // Ć ć -> c
+        0x0118u32 | 0x0119u32 => .Some(101u8) // Ę ę -> e
+        0x0141u32 | 0x0142u32 => .Some(108u8) // Ł ł -> l
+        0x0143u32 | 0x0144u32 => .Some(110u8) // Ń ń -> n
+        0x00D3u32 | 0x00F3u32 => .Some(111u8) // Ó ó -> o
+        0x015Au32 | 0x015Bu32 => .Some(115u8) // Ś ś -> s
+        0x0179u32 | 0x017Au32 => .Some(122u8) // Ź ź -> z
+        0x017Bu32 | 0x017Cu32 => .Some(122u8) // Ż ż -> z
+        _ => .None
+    }
+}
+
+/// Generates a deterministic, path-traversal-free, Polish-aware ASCII slug
+/// with an 8-hex-char content hash suffix derived from `canonical_url` for uniqueness.
+pub fn build_archive_slug(title: str, canonical_url: str, fallback_host: str) -> str {
+    let base = sanitize_archive_title(title, fallback_host)
+    let hash_full = fnv256_hex_str(canonical_url)
+    let suffix = slice_bytes_str(hash_full, 0u64, 8u64)
+    // Reserve 9 bytes for `-<8-hex>`.
+    let max_stem = if MAX_ARCHIVE_SLUG_LEN > 9u64 { MAX_ARCHIVE_SLUG_LEN - 9u64 } else { 16u64 }
+
+    let stem = std.bytes.Bytes.new()
+    let pending_dash = false
+    for cp in base.chars() {
+        if stem.len() >= max_stem {
+            break
+        }
+        let mapped: Option<u8> = if (cp >= 97u32 && cp <= 122u32) || (cp >= 48u32 && cp <= 57u32) {
+            .Some(cp.to_u8())
+        } else if cp >= 65u32 && cp <= 90u32 {
+            .Some((cp + 32u32).to_u8())
+        } else {
+            ar_transliterate_polish_byte(cp)
+        }
+        if mapped is .Some(ch) {
+            if pending_dash && stem.len() > 0u64 {
+                if stem.len() + 1u64 >= max_stem {
+                    break
+                }
+                stem.push_byte(45u8)
+                pending_dash = false
+            }
+            stem.push_byte(ch)
+        } else if stem.len() > 0u64 {
+            pending_dash = true
+        }
+    }
+    let clean_stem = stem.to_str() ?? ""
+    if clean_stem.is_empty() {
+        "archive-${suffix}"
+    } else {
+        "${clean_stem}-${suffix}"
+    }
+}
+
+/// Builds a safe Markdown filename (`<slug>.md`) guaranteed free of path traversal.
+pub fn build_archive_filename(title: str, canonical_url: str, fallback_host: str) -> str {
+    let slug = build_archive_slug(title, canonical_url, fallback_host)
+    "${slug}.md"
+}
+
+// ---- 3. XSS-Safe HTML Sanitization for Offline Archiving --------------------
+
+priv fn ar_sanitize_open_tag(tag_raw: str) -> str {
+    let b: [u8] = tag_raw
+    if b.len() < 2u64 || b[0u64] != 60u8 {
+        return ""
+    }
+    let is_close = b[1u64] == 47u8
+    if is_close {
+        return tag_raw.clone()
+    }
+    let i = 1u64
+    let name_start = i
+    while i < b.len() && !is_ascii_ws_byte(b[i]) && b[i] != 62u8 && b[i] != 47u8 {
+        i = i + 1u64
+    }
+    let name = slice_bytes_str(tag_raw, name_start, i)
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    out.push_byte(60u8)
+    out.push_str(name)
+
+    let self_closing = false
+    while i < b.len() {
+        while i < b.len() && is_ascii_ws_byte(b[i]) {
+            i = i + 1u64
+        }
+        if i >= b.len() || b[i] == 62u8 {
+            break
+        }
+        if b[i] == 47u8 {
+            self_closing = true
+            i = i + 1u64
+            continue
+        }
+        let key_start = i
+        while i < b.len()
+            && !is_ascii_ws_byte(b[i])
+            && b[i] != 61u8
+            && b[i] != 62u8
+            && b[i] != 47u8
+        {
+            i = i + 1u64
+        }
+        if i == key_start {
+            i = i + 1u64
+            continue
+        }
+        let key_raw = slice_bytes_str(tag_raw, key_start, i)
+        let key_lo = to_ascii_lower(key_raw)
+
+        while i < b.len() && is_ascii_ws_byte(b[i]) {
+            i = i + 1u64
+        }
+        let has_val = false
+        let val_inner = ""
+        let val_quote = 34u8
+        if i < b.len() && b[i] == 61u8 {
+            has_val = true
+            i = i + 1u64
+            while i < b.len() && is_ascii_ws_byte(b[i]) {
+                i = i + 1u64
+            }
+            if i < b.len() && (b[i] == 34u8 || b[i] == 39u8) {
+                val_quote = b[i]
+                i = i + 1u64
+                let v_start = i
+                while i < b.len() && b[i] != val_quote {
+                    i = i + 1u64
+                }
+                val_inner = slice_bytes_str(tag_raw, v_start, i)
+                if i < b.len() && b[i] == val_quote {
+                    i = i + 1u64
+                }
+            } else {
+                let v_start = i
+                while i < b.len() && !is_ascii_ws_byte(b[i]) && b[i] != 62u8 {
+                    i = i + 1u64
+                }
+                val_inner = slice_bytes_str(tag_raw, v_start, i)
+            }
+        }
+
+        // Drop inline event handlers (`on*`), `style`, `srcdoc`, `formaction`.
+        if key_lo.starts_with("on")
+            || key_lo == "style"
+            || key_lo == "srcdoc"
+            || key_lo == "formaction"
+        {
+            continue
+        }
+        // Drop dangerous URL schemes in link/media/action attributes.
+        if (key_lo == "href" || key_lo == "src" || key_lo == "action" || key_lo == "xlink:href" || key_lo == "poster" || key_lo == "data")
+            && has_val
+            && !ar_is_safe_http_href(val_inner)
+        {
+            continue
+        }
+
+        out.push_byte(32u8)
+        out.push_str(key_raw)
+        if has_val {
+            out.push_byte(61u8)
+            out.push_byte(34u8)
+            out.push_str(html_escape(val_inner))
+            out.push_byte(34u8)
+        }
+    }
+    if self_closing {
+        out.push_str(" /")
+    }
+    out.push_byte(62u8)
+    out.to_str() ?? ""
+}
+
+/// Strictly iterative, zero-recursion HTML sanitizer for offline archiving.
+/// Strips `<script>`, `<style>`, `<noscript>`, `<template>`, `<svg>`, `<form>`,
+/// `<nav>`, `<header>`, `<footer>`, `<aside>`, `<iframe>`, `<object>`, `<embed>`
+/// (along with their inner content), inline `on*` event handlers, and
+/// `javascript:` / `data:` / `vbscript:` URL attributes.
+pub fn sanitize_archive_html(html: str) -> str {
+    let b: [u8] = html
+    let lim = if b.len() < MAX_WEBPAGE_HTML_BYTES { b.len() } else { MAX_WEBPAGE_HTML_BYTES }
+    let out = std.bytes.Bytes.with_capacity(lim)
+    let i = 0u64
+    let skip_tag = ""
+    let skip_depth = 0u64
+
+    while i < lim {
+        if b[i] != 60u8 {
+            if skip_depth == 0u64 {
+                out.push_byte(b[i])
+            }
+            i = i + 1u64
+            continue
+        }
+
+        // Skip HTML comments <!-- ... -->
+        if i + 4u64 <= lim
+            && b[i + 1u64] == 33u8
+            && b[i + 2u64] == 45u8
+            && b[i + 3u64] == 45u8
+        {
+            match ar_find_comment_end(b, i + 4u64) {
+                .Some(end_pos) => {
+                    i = end_pos
+                    continue
+                }
+                .None => break
+            }
+        }
+
+        let is_close = i + 1u64 < lim && b[i + 1u64] == 47u8
+        let name_start = if is_close { i + 2u64 } else { i + 1u64 }
+
+        if skip_depth > 0u64 {
+            if ar_starts_tag_name_at(b, name_start, skip_tag) {
+                let .Some(gt) = ar_find_tag_close_angle(b, name_start) else { break }
+                if is_close {
+                    skip_depth = skip_depth - 1u64
+                    if skip_depth == 0u64 {
+                        skip_tag = ""
+                    }
+                } else {
+                    let self_closing = gt > name_start && b[gt - 1u64] == 47u8
+                    if !self_closing {
+                        skip_depth = skip_depth + 1u64
+                    }
+                }
+                i = gt + 1u64
+                continue
+            }
+            i = i + 1u64
+            continue
+        }
+
+        if !is_close {
+            if ar_is_dropped_boilerplate_tag(b, name_start) is .Some(matched) {
+                let .Some(gt) = ar_find_tag_close_angle(b, name_start) else { break }
+                let self_closing = gt > name_start && b[gt - 1u64] == 47u8
+                if !self_closing {
+                    skip_tag = matched
+                    skip_depth = 1u64
+                }
+                i = gt + 1u64
+                continue
+            }
+        }
+
+        let .Some(gt) = ar_find_tag_close_angle(b, name_start) else { break }
+        let tag_raw = slice_bytes_str(html, i, gt + 1u64)
+        out.push_str(ar_sanitize_open_tag(tag_raw))
+        i = gt + 1u64
+    }
+
+    out.to_str() ?? ""
+}
+
+priv fn ar_extract_tag_inner(html: str, tag_lower: str) -> Option<str> {
+    let b: [u8] = html
+    let i = 0u64
+    let open_end: Option<u64> = .None
+    let depth = 0u64
+
+    while i < b.len() {
+        if b[i] != 60u8 {
+            i = i + 1u64
+            continue
+        }
+        if i + 4u64 <= b.len()
+            && b[i + 1u64] == 33u8
+            && b[i + 2u64] == 45u8
+            && b[i + 3u64] == 45u8
+        {
+            match ar_find_comment_end(b, i + 4u64) {
+                .Some(end_pos) => {
+                    i = end_pos
+                    continue
+                }
+                .None => break
+            }
+        }
+        let is_close = i + 1u64 < b.len() && b[i + 1u64] == 47u8
+        let name_start = if is_close { i + 2u64 } else { i + 1u64 }
+        if ar_starts_tag_name_at(b, name_start, tag_lower) {
+            let .Some(gt) = ar_find_tag_close_angle(b, name_start) else { break }
+            if is_close {
+                if depth > 0u64 {
+                    depth = depth - 1u64
+                    if depth == 0u64 && open_end is .Some(start) {
+                        return .Some(slice_bytes_str(html, start, i))
+                    }
+                }
+            } else {
+                let self_closing = gt > name_start && b[gt - 1u64] == 47u8
+                if !self_closing {
+                    if depth == 0u64 {
+                        open_end = .Some(gt + 1u64)
+                    }
+                    depth = depth + 1u64
+                }
+            }
+            i = gt + 1u64
+            continue
+        }
+        i = i + 1u64
+    }
+
+    match open_end {
+        .Some(start) => .Some(slice_bytes_str(html, start, b.len()))
+        .None => .None
+    }
+}
+
+priv fn ar_count_visible_chars(html: str) -> u64 {
+    let count = 0u64
+    let in_tag = false
+    for cp in html.chars() {
+        if cp == 60u32 {
+            in_tag = true
+        } else if cp == 62u32 {
+            in_tag = false
+        } else if !in_tag && cp != 32u32 && cp != 9u32 && cp != 10u32 && cp != 13u32 {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+/// Extracts and XSS-sanitizes the readable HTML fragment from a web page.
+/// Prefers `<article>` or `<main>` when containing >= 120 visible chars;
+/// otherwise falls back to `<body>` or the full bounded document.
+pub fn extract_readable_archive_html(raw_html: str) -> str {
+    let bounded = if raw_html.len() > MAX_WEBPAGE_HTML_BYTES {
+        let cut = raw_html.floor_char_boundary(MAX_WEBPAGE_HTML_BYTES)
+        slice_bytes_str(raw_html, 0u64, cut)
+    } else {
+        raw_html.clone()
+    }
+    if ar_extract_tag_inner(bounded, "article") is .Some(article) {
+        let cleaned = sanitize_archive_html(article)
+        if ar_count_visible_chars(cleaned) >= 120u64 {
+            return cleaned
+        }
+    }
+    if ar_extract_tag_inner(bounded, "main") is .Some(main_html) {
+        let cleaned = sanitize_archive_html(main_html)
+        if ar_count_visible_chars(cleaned) >= 120u64 {
+            return cleaned
+        }
+    }
+    let body = match ar_extract_tag_inner(bounded, "body") {
+        .Some(b_html) => b_html
+        .None => bounded
+    }
+    sanitize_archive_html(body)
+}
+
+// ---- 4. Deterministic YAML Frontmatter + Markdown Archive Renderer ----------
+
+priv fn ar_escape_yaml_double_quoted(raw: str) -> str {
+    let cleaned = clean_clip_line(raw, 4096u64)
+    let out = std.bytes.Bytes.with_capacity(cleaned.len() + 2u64)
+    for cp in cleaned.chars() {
+        if cp == 92u32 {
+            out.push_str("\\\\")
+        } else if cp == 34u32 {
+            out.push_str("\\\"")
+        } else {
+            brulion_vault.push_codepoint(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Renders a deterministic offline archive note with escaped YAML frontmatter
+/// preserving Polish UTF-8 (`ąćęłńóśźż`).
+pub fn render_archive_note(req: ArchiveNoteRequest, language: str) -> ArchiveNoteResult fails { ArchiveError } {
+    let target = validate_archive_url(req.source_url, false)?
+    let clean_title = clean_clip_line(req.title, 4096u64)
+    let title_final = if clean_title.is_empty() { target.host.clone() } else { clean_title }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("---\n")
+    out.push_str("title: \"${ar_escape_yaml_double_quoted(title_final)}\"\n")
+    out.push_str("source: \"${ar_escape_yaml_double_quoted(target.url)}\"\n")
+
+    if req.author is .Some(a_raw) {
+        let a = clean_clip_line(a_raw, 512u64)
+        if !a.is_empty() {
+            out.push_str("author: \"${ar_escape_yaml_double_quoted(a)}\"\n")
+        }
+    }
+    if req.site_name is .Some(s_raw) {
+        let s = clean_clip_line(s_raw, 512u64)
+        if !s.is_empty() {
+            out.push_str("site: \"${ar_escape_yaml_double_quoted(s)}\"\n")
+        }
+    }
+    if req.published is .Some(p_raw) {
+        let p = clean_clip_line(p_raw, 128u64)
+        if !p.is_empty() {
+            out.push_str("published: \"${ar_escape_yaml_double_quoted(p)}\"\n")
+        }
+    }
+    let archived = clean_clip_line(req.archived_date, 64u64)
+    out.push_str("archived: \"${ar_escape_yaml_double_quoted(archived)}\"\n")
+    out.push_str("tags:\n  - offline-archive\n")
+    let cleaned_tags = clean_clip_tags(req.extra_tags)
+    for i in 0..cleaned_tags.len() {
+        let tag = cleaned_tags[i]
+        if to_ascii_lower(tag) != "offline-archive" {
+            out.push_str("  - \"${ar_escape_yaml_double_quoted(tag)}\"\n")
+        }
+    }
+    out.push_str("---\n\n")
+    out.push_str("# ${title_final}\n\n")
+    let body = req.markdown_body.trim()
+    if !body.is_empty() {
+        out.push_str(body)
+        out.push_byte(10u8)
+    }
+
+    let folder = clippings_folder_for_language(language)
+    let slug = build_archive_slug(title_final, target.url, target.host)
+    let filename = "${slug}.md"
+
+    ArchiveNoteResult {
+        folder
+        filename
+        slug
+        content: out.to_str() ?? ""
+    }
+}
+
+// ---- 5. Bounded Asset Manifest Planner --------------------------------------
+
+/// Plans a deduplicated, SSRF-validated, bounded asset manifest for offline archiving.
+/// Rejects private/loopback/link-local/userinfo/non-http(s) URLs and caps count at
+/// `max_assets` (clamped to `MAX_PAGE_IMAGES`). Does NOT perform network I/O.
+pub fn plan_archive_assets(
+    source_url: str,
+    candidate_urls: [str],
+    max_assets: u64,
+) -> ArchiveAssetManifest fails { ArchiveError } {
+    let source = validate_archive_url(source_url, false)?
+    let limit = if max_assets < MAX_PAGE_IMAGES { max_assets } else { MAX_PAGE_IMAGES }
+    let seen = Set.new<str>()
+    let assets: Vec<ArchiveAssetEntry> = []
+    let skipped_invalid = 0u64
+    let skipped_duplicate = 0u64
+    let skipped_over_limit = 0u64
+
+    for i in 0..candidate_urls.len() {
+        let cand = candidate_urls[i].trim()
+        let v_res = try validate_archive_url(cand, false)
+        let valid_url = match v_res {
+            .Ok(v) => v.url
+            .Err(_) => {
+                skipped_invalid = skipped_invalid + 1u64
+                continue
+            }
+        }
+        if seen.contains(valid_url) {
+            skipped_duplicate = skipped_duplicate + 1u64
+            continue
+        }
+        if assets.len() >= limit {
+            skipped_over_limit = skipped_over_limit + 1u64
+            continue
+        }
+        let _ = seen.insert(valid_url.clone())
+        let idx = assets.len()
+        assets.push(ArchiveAssetEntry {
+            url: valid_url
+            index: idx
+            max_bytes: MAX_ARCHIVE_IMAGE_BYTES
+        })
+    }
+
+    ArchiveAssetManifest {
+        source_url: source.url
+        assets
+        skipped_invalid
+        skipped_duplicate
+        skipped_over_limit
+        max_total_bytes: MAX_ARCHIVE_TOTAL_IMAGE_BYTES
+    }
+}

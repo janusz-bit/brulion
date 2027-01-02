@@ -65,9 +65,9 @@ test "canonical 243-method contract registry has exact count, zero duplicates, a
     assert native_count == count_methods_by_route(.NativeBlood)
     assert crypto_count == count_methods_by_route(.RustCryptoFfi)
     assert deferred_count == count_methods_by_route(.Wave4Deferred)
-    assert native_count == 218u64
+    assert native_count == 231u64
     assert crypto_count == 12u64
-    assert deferred_count == 13u64
+    assert deferred_count == 0u64
     assert native_count + crypto_count + deferred_count == 243u64
     assert classify_rpc_method("unknown.method").is_none()
 
@@ -142,10 +142,55 @@ test "EventQueue enforces strict monotonic seq starting at 1 across multiple FIF
 }
 
 // =============================================================================
-// 3. Complete 218/218 NativeBlood Genuine Execution Coverage over MemFs
+// 3. Complete 231/231 NativeBlood Genuine Execution Coverage over MemFs
 // =============================================================================
 
-test "every single one of the 218 NativeBlood methods executes genuinely over MemFs" {
+priv fn exercise_wave4_deferred_rpcs(
+    mut shell: AppShell
+    mut exercised: Set<str>
+    frev_json: str
+) -> () needs { std.sys.Fs } {
+    // --- Folder CRUD (3): folder.rename, folder.move, folder.delete ---
+    let fc_dir = call_tracked(mut shell, mut exercised, "folder.create", "{\"path\":\"StaryFolder\"}")
+    assert fc_dir.ok
+    let fren = call_tracked(mut shell, mut exercised, "folder.rename", "{\"folderId\":\"StaryFolder\",\"name\":\"NowyFolder\"}")
+    assert fren.ok && fren.result_json.contains("NowyFolder")
+    let _ = shell.call("folder.create", "{\"path\":\"CelFolder\"}")
+    let fmov = call_tracked(mut shell, mut exercised, "folder.move", "{\"folderId\":\"NowyFolder\",\"targetFolderId\":\"CelFolder\"}")
+    assert fmov.ok && fmov.result_json.contains("CelFolder/NowyFolder")
+    let fdel = call_tracked(mut shell, mut exercised, "folder.delete", "{\"folderId\":\"CelFolder/NowyFolder\"}")
+    assert fdel.ok && fdel.result_json.contains(".trash/")
+
+    // --- Flashcards Undo (1) ---
+    let frev_tok = match (try std.json.decode<FlashcardReviewDto>(frev_json)) {
+        .Ok(d) => d.undo_token
+        .Err(_) => ""
+    }
+    let fundo = call_tracked(mut shell, mut exercised, "flashcards.undo", "{\"token\":\"${frev_tok}\"}")
+    assert fundo.ok && fundo.result_json.contains("\"undone\":true")
+
+    // --- Plugin Kernel & Agent Presets (9) ---
+    let rinsp = call_tracked(mut shell, mut exercised, "runtime.inspect", "{}")
+    assert rinsp.ok && rinsp.result_json.contains("blood-0.0.30")
+    let pdlist = call_tracked(mut shell, mut exercised, "plugin.docs.list", "{}")
+    assert pdlist.ok && pdlist.result_json.contains("silownia")
+    let pdread = call_tracked(mut shell, mut exercised, "plugin.docs.read", "{\"id\":\"silownia\",\"outline\":true}")
+    assert pdread.ok && pdread.result_json.contains("Siłownia")
+    let pprof = call_tracked(mut shell, mut exercised, "plugins.profile.get", "{}")
+    assert pprof.ok && pprof.result_json.contains("builtin")
+    let pdev = call_tracked(mut shell, mut exercised, "plugins.profile.setDeviceOverride", "{\"toolsets\":{\"nawyki:core\":false}}")
+    assert pdev.ok && pdev.result_json.contains("nawyki:core")
+    let pts = call_tracked(mut shell, mut exercised, "plugins.toolsets.set", "{\"scope\":\"notebook\",\"toolsetKey\":\"fiszki:core\",\"enabled\":true}")
+    assert pts.ok && pts.result_json.contains("fiszki:core")
+    let aplist = call_tracked(mut shell, mut exercised, "agents.presets.list", "{}")
+    assert aplist.ok && aplist.result_json.contains("notes-writer")
+    let apsave = call_tracked(mut shell, mut exercised, "agents.presets.save", "{\"scope\":\"notebook\",\"preset\":{\"id\":\"moj-preset\",\"label\":\"Mój preset\",\"mode\":\"notes\",\"notesAccess\":true}}")
+    assert apsave.ok && apsave.result_json.contains("moj-preset")
+    let apdel = call_tracked(mut shell, mut exercised, "agents.presets.delete", "{\"scope\":\"notebook\",\"id\":\"moj-preset\"}")
+    assert apdel.ok && !apdel.result_json.contains("moj-preset")
+}
+
+test "every single one of the 231 NativeBlood methods executes genuinely over MemFs" {
     provide { std.sys.MemFs } {
         let shell = AppShell.new(fixed_now())
         let exercised = Set.new<str>()
@@ -808,7 +853,10 @@ test "every single one of the 218 NativeBlood methods executes genuinely over Me
         let adel = call_tracked(mut shell, mut exercised, "agents.delete", "{\"threadId\":\"${forked_thr.id}\"}")
         assert adel.result_json.contains("\"deleted\":true")
 
-        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() (218/218) was genuinely tested!
+        // Exercise all 13 formerly-deferred RPCs via helper (keeps function nesting shallow).
+        exercise_wave4_deferred_rpcs(mut shell, mut exercised, frev.result_json)
+
+        // Mathematical guarantee: EVERY single NativeBlood method in canonical_rpc_methods() (231/231) was genuinely tested!
         let missing: Vec<str> = []
         for item in canonical_rpc_methods() {
             if item.route == .NativeBlood && !exercised.contains(item.name) {
@@ -816,9 +864,9 @@ test "every single one of the 218 NativeBlood methods executes genuinely over Me
             }
         }
         assert missing.is_empty()
-        assert exercised.len() == 218u64
+        assert exercised.len() == 231u64
 
-        // Verify all drained HostEvents across the entire 218-method run are strictly monotonic starting at 1!
+        // Verify all drained HostEvents across the entire 231-method run are strictly monotonic starting at 1!
         let all_events = shell.poll_events()
         assert all_events.len() > 25u64
         for i in 0..all_events.len() {
@@ -1929,6 +1977,260 @@ test "regression P1: bases.saveCells compares expectedValue against unquoted YAM
         assert c2[12u64].display == "4"
         assert c2[13u64].display == "008"
         assert c2[14u64].display == "false"
+    }
+}
+
+// =============================================================================
+// 5. Wave 4 Deferred Elimination Tests (13 RPCs: Folders, Undo, Plugin Kernel)
+// =============================================================================
+
+test "folder.rename, folder.move, and folder.delete preserve .mdenc bytes, rewrite links/.canvas/.base, and reject hostile paths" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/folders-test\"}")).ok
+
+        // Create Polish folder with nested markdown note and raw binary `.mdenc` ciphertext.
+        assert (shell.call("folder.create", "{\"path\":\"Żółte\"}")).ok
+        assert (shell.call("page.create", "{\"path\":\"Żółte/Notatka.md\",\"content\":\"# Notatka ąćęłńóśźż\\n\"}")).ok
+        assert (shell.call("page.create", "{\"path\":\"Indeks.md\",\"content\":\"Zobacz [[Żółte/Notatka|Moja nota]] oraz [[żółte/Notatka#Nagłówek]]\\n\"}")).ok
+        assert (shell.call("folder.create", "{\"path\":\"Archiwum\"}")).ok
+
+        let enc_bytes: Vec<u8> = [0xffu8, 0xfeu8, 0x00u8, 0x42u8, 0x99u8]
+        let _ = std.sys.Fs.write("/folders-test/Żółte/Tajna.mdenc", enc_bytes)?
+
+        let canvas_raw = "{\"nodes\":[{\"id\":\"n1\",\"type\":\"file\",\"file\":\"Żółte/Notatka.md\"}]}\n"
+        let _ = std.sys.write_text("/folders-test/Tablica.canvas", canvas_raw)?
+
+        let base_raw = "filters:\n  - 'file.inFolder(\"Żółte\")'\n"
+        let _ = std.sys.write_text("/folders-test/Widok.base", base_raw)?
+
+        // Hostile / protected / traversal refusals
+        assert !(shell.call("folder.rename", "{\"folderId\":\".brulion\",\"name\":\"hack\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\".git\",\"name\":\"hack\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\".trash\",\"name\":\"hack\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\"../outside\",\"name\":\"hack\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\"Żółte\",\"name\":\"a/b\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\"Żółte\",\"name\":\".hidden\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\"Żółte\",\"name\":\"..\"}")).ok
+        assert !(shell.call("folder.rename", "{\"folderId\":\"Żółte\",\"name\":\"archiwum\"}")).ok
+        assert !(shell.call("folder.move", "{\"folderId\":\"Żółte\",\"targetFolderId\":\"Żółte\"}")).ok
+        assert !(shell.call("folder.move", "{\"folderId\":\"Żółte\",\"targetFolderId\":\"Żółte/Podfolder\"}")).ok
+        assert !(shell.call("folder.move", "{\"folderId\":\"Żółte\",\"targetFolderId\":\".brulion\"}")).ok
+        assert !(shell.call("folder.delete", "{\"folderId\":\".brulion\"}")).ok
+        assert !(shell.call("folder.delete", "{\"folderId\":\".git\"}")).ok
+        assert !(shell.call("folder.delete", "{\"folderId\":\".trash\"}")).ok
+
+        // Rename Polish folder -> Świeże
+        let ren = shell.call("folder.rename", "{\"folderId\":\"Żółte\",\"name\":\"Świeże\"}")
+        assert ren.ok
+        let ren_dto = std.json.decode<FolderRelocateDto>(ren.result_json)?
+        assert ren_dto.old_path == "Żółte"
+        assert ren_dto.path == "Świeże"
+        assert ren_dto.folder_name == "Świeże"
+        assert ren_dto.rewritten.len() == 3u64
+
+        // Verify wikilinks, .canvas, and .base were rewritten.
+        let idx_md = shell.index.read("Indeks.md")?
+        assert idx_md.contains("[[Świeże/Notatka|Moja nota]]")
+        assert idx_md.contains("[[Świeże/Notatka#Nagłówek]]")
+        assert (std.sys.Fs.read_text("/folders-test/Tablica.canvas")?).contains("\"Świeże/Notatka.md\"")
+        assert (std.sys.Fs.read_text("/folders-test/Widok.base")?).contains("file.inFolder(\"Świeże\")")
+
+        // Verify `.mdenc` raw bytes preserved untouched without decrypting.
+        let moved_enc = std.sys.Fs.read("/folders-test/Świeże/Tajna.mdenc")?
+        assert moved_enc == enc_bytes
+
+        // Move Świeże -> Archiwum/Świeże
+        let mov = shell.call("folder.move", "{\"folderId\":\"Świeże\",\"targetFolderId\":\"Archiwum\"}")
+        assert mov.ok
+        let mov_dto = std.json.decode<FolderRelocateDto>(mov.result_json)?
+        assert mov_dto.path == "Archiwum/Świeże"
+        assert (shell.index.read("Indeks.md")?).contains("[[Archiwum/Świeże/Notatka|Moja nota]]")
+        assert (std.sys.Fs.read("/folders-test/Archiwum/Świeże/Tajna.mdenc")?) == enc_bytes
+
+        // Delete moves to `.trash/` (never permanent delete).
+        let del = shell.call("folder.delete", "{\"folderId\":\"Archiwum/Świeże\"}")
+        assert del.ok
+        let del_dto = std.json.decode<FolderDeleteDto>(del.result_json)?
+        assert del_dto.deleted
+        assert del_dto.trash_path.starts_with(".trash/")
+        assert !(std.sys.Fs.exists("/folders-test/Archiwum/Świeże")?)
+        assert (std.sys.Fs.read("/folders-test/${del_dto.trash_path}/Tajna.mdenc")?) == enc_bytes
+    }
+}
+
+test "flashcards.undo restores exact Polish content via token, stateless payload, LIFO steps, and empty pop while rejecting invalid requests" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/fc-undo-test\"}")).ok
+        let initial = "#fiszki/polski\nCześć świecie ąćęłńóśźż? :: Zażółć gęślą jaźń\n"
+        assert (shell.call("page.create", "{\"path\":\"Polski.md\",\"content\":${std.json.encode(initial)}}")).ok
+
+        // Empty undo stack rejects cleanly.
+        let empty_undo = shell.call("flashcards.undo", "{}")
+        assert !empty_undo.ok && empty_undo.error_code == "not_found"
+
+        let bad_tok = shell.call("flashcards.undo", "{\"token\":\"no-such-token\"}")
+        assert !bad_tok.ok && bad_tok.error_code == "not_found"
+
+        let partial = shell.call("flashcards.undo", "{\"pageId\":\"Polski.md\"}")
+        assert !partial.ok && partial.error_code == "invalid_params"
+
+        // Review and undo via explicit token.
+        let due_r = shell.call("flashcards.due", "{}")
+        let due = std.json.decode<Vec<brulion_fsrs.ParsedCard>>(due_r.result_json)?
+        assert due.len() == 1u64
+        let rev1 = shell.call("flashcards.review", "{\"cardId\":\"${due[0u64].id}\",\"grade\":\"Good\"}")
+        assert rev1.ok
+        let rev1_dto = std.json.decode<FlashcardReviewDto>(rev1.result_json)?
+        assert (shell.index.read("Polski.md")?).contains("<!--SR:")
+
+        let undo1 = shell.call("flashcards.undo", "{\"token\":\"${rev1_dto.undo_token}\"}")
+        assert undo1.ok
+        let u1_dto = std.json.decode<FlashcardsUndoDto>(undo1.result_json)?
+        assert u1_dto.undone && u1_dto.steps_undone == 1u64
+        assert (shell.index.read("Polski.md")?) == initial
+
+        // Re-using consumed token fails.
+        let replay = shell.call("flashcards.undo", "{\"token\":\"${rev1_dto.undo_token}\"}")
+        assert !replay.ok && replay.error_code == "not_found"
+
+        // Review and undo via empty pop.
+        let rev2 = shell.call("flashcards.review", "{\"cardId\":\"${due[0u64].id}\",\"grade\":\"Easy\"}")
+        assert rev2.ok
+        assert (shell.index.read("Polski.md")?).contains("<!--SR:")
+        let undo2 = shell.call("flashcards.undo", "{}")
+        assert undo2.ok
+        assert (shell.index.read("Polski.md")?) == initial
+
+        // Review and undo via `steps` array of token strings.
+        let rev3 = shell.call("flashcards.review", "{\"cardId\":\"${due[0u64].id}\",\"grade\":\"Hard\"}")
+        assert rev3.ok
+        let rev3_tok = (std.json.decode<FlashcardReviewDto>(rev3.result_json)?).undo_token
+        let undo3 = shell.call("flashcards.undo", "{\"steps\":[\"${rev3_tok}\"]}")
+        assert undo3.ok
+        assert (std.json.decode<FlashcardsUndoDto>(undo3.result_json)?).steps_undone == 1u64
+        assert (shell.index.read("Polski.md")?) == initial
+
+        // Stateless undo (`pageId` + `previousContent`).
+        let rev4 = shell.call("flashcards.review", "{\"cardId\":\"${due[0u64].id}\",\"grade\":\"Good\"}")
+        assert rev4.ok
+        let undo4 = shell.call("flashcards.undo", "{\"pageId\":\"Polski.md\",\"previousContent\":${std.json.encode(initial)}}")
+        assert undo4.ok
+        assert (shell.index.read("Polski.md")?) == initial
+    }
+}
+
+test "plugin kernel RPCs inspect runtime, read Polish docs outlines/sections, resolve layered profiles, and enforce preset limits" {
+    provide { std.sys.MemFs } {
+        let shell = AppShell.new(fixed_now())
+        assert (shell.call("vault.create", "{\"path\":\"/pk-test\"}")).ok
+
+        // runtime.inspect
+        let insp = shell.call("runtime.inspect", "{}")
+        assert insp.ok
+        let insp_dto = std.json.decode<RuntimeInspectDto>(insp.result_json)?
+        assert insp_dto.runtime == "blood-0.0.30"
+        assert insp_dto.abi_supported.len() == 2u64
+        assert insp_dto.abi_supported[0u64] == 1i64
+        assert insp_dto.abi_supported[1u64] == 2i64
+        assert insp_dto.plugins.len() == 4u64
+
+        // plugin.docs.list / plugin.docs.read (outline + section + Polish UTF-8 + not_found)
+        let dlist = shell.call("plugin.docs.list", "{}")
+        assert dlist.ok
+        assert (std.json.decode<PluginDocsListDto>(dlist.result_json)?).plugins.len() == 4u64
+
+        let dout = shell.call("plugin.docs.read", "{\"id\":\"silownia\",\"outline\":true}")
+        assert dout.ok
+        let dout_dto = std.json.decode<PluginDocsReadDto>(dout.result_json)?
+        assert dout_dto.content.is_empty()
+        assert dout_dto.outline.len() >= 2u64
+        assert dout_dto.outline[0u64].title.contains("Siłownia")
+
+        let dsec = shell.call("plugin.docs.read", "{\"id\":\"silownia\",\"section\":\"commands\"}")
+        assert dsec.ok
+        assert (std.json.decode<PluginDocsReadDto>(dsec.result_json)?).content.contains("silownia.summary")
+
+        let dsec_pl = shell.call("plugin.docs.read", "{\"id\":\"silownia\",\"section\":\"siłownia\"}")
+        assert dsec_pl.ok
+        assert (std.json.decode<PluginDocsReadDto>(dsec_pl.result_json)?).content.contains("Siłownia")
+
+        assert !(shell.call("plugin.docs.read", "{\"id\":\"nie-ma-takiej\"}")).ok
+        assert !(shell.call("plugin.docs.read", "{\"id\":\"silownia\",\"topic\":\"MISSING\"}")).ok
+        assert !(shell.call("plugin.docs.read", "{\"id\":\"silownia\",\"topic\":\"../secret\"}")).ok
+        assert !(shell.call("plugin.docs.read", "{\"id\":\"silownia\",\"section\":\"nieistniejąca\"}")).ok
+
+        // Notebook profile with forbidden key emits warning and is never trusted.
+        let bad_toml = "[plugins]\napproved = true\nnawyki = true\n"
+        let _ = std.sys.Fs.make_dir_all("/pk-test/.brulion")?
+        let _ = std.sys.write_text("/pk-test/.brulion/profile.toml", bad_toml)?
+        let pget = shell.call("plugins.profile.get", "{}")
+        assert pget.ok
+        let pget_dto = std.json.decode<ResolvedPluginProfileDto>(pget.result_json)?
+        assert pget_dto.warnings.len() >= 1u64
+
+        // Toolset key validation and layered overrides
+        assert !(shell.call("plugins.profile.setDeviceOverride", "{\"toolsets\":{\"badkey\":false}}")).ok
+        assert !(shell.call("plugins.profile.setDeviceOverride", "{\"projectToolsets\":{\"fiszki:core\":false}}")).ok
+        assert !(shell.call("plugins.toolsets.set", "{\"scope\":\"project\",\"toolsetKey\":\"fiszki:core\",\"enabled\":false}")).ok
+        assert !(shell.call("plugins.toolsets.set", "{\"scope\":\"thread\",\"toolsetKey\":\"fiszki:core\",\"enabled\":false}")).ok
+        assert !(shell.call("plugins.toolsets.set", "{\"scope\":\"bogus\",\"toolsetKey\":\"fiszki:core\",\"enabled\":false}")).ok
+
+        // Notebook override persists to `.brulion/profile.toml`
+        let nb_set = shell.call("plugins.toolsets.set", "{\"scope\":\"notebook\",\"toolsetKey\":\"fiszki:core\",\"enabled\":false}")
+        assert nb_set.ok
+        assert (std.sys.Fs.read_text("/pk-test/.brulion/profile.toml")?).contains("fiszki:core")
+
+        // Device disable veto + clearing back to inherit
+        let dev_off = shell.call("plugins.profile.setDeviceOverride", "{\"toolsets\":{\"nawyki:core\":false}}")
+        assert dev_off.ok
+        let dev_off_dto = std.json.decode<ResolvedPluginProfileDto>(dev_off.result_json)?
+        let naw_disabled = false
+        for ts in dev_off_dto.effective_toolsets {
+            if ts.key == "nawyki:core" && !ts.enabled && ts.source == "device" {
+                naw_disabled = true
+            }
+        }
+        assert naw_disabled
+
+        let dev_clr = shell.call("plugins.profile.setDeviceOverride", "{\"toolsets\":{\"nawyki:core\":null}}")
+        assert dev_clr.ok
+        let dev_clr_dto = std.json.decode<ResolvedPluginProfileDto>(dev_clr.result_json)?
+        let naw_back = false
+        for ts in dev_clr_dto.effective_toolsets {
+            if ts.key == "nawyki:core" && ts.enabled {
+                naw_back = true
+            }
+        }
+        assert naw_back
+
+        // Presets CRUD, validation, and MAX_PRESETS = 64 enforcement
+        assert !(shell.call("agents.presets.save", "{\"scope\":\"invalid\",\"preset\":{\"id\":\"ok-id\"}}")).ok
+        assert !(shell.call("agents.presets.save", "{\"scope\":\"device\",\"preset\":{\"id\":\"bad id!\"}}")).ok
+        assert !(shell.call("agents.presets.save", "{\"scope\":\"device\",\"preset\":{\"id\":\"ok-id\",\"toolsets\":{\"badkey\":true}}}")).ok
+        assert !(shell.call("agents.presets.delete", "{\"scope\":\"invalid\",\"id\":\"ok-id\"}")).ok
+
+        let psave_nb = shell.call("agents.presets.save", "{\"scope\":\"notebook\",\"preset\":{\"id\":\"pisarz-pl\",\"label\":\"Pisarz ąćęłńóśźż\",\"mode\":\"notes\",\"notesAccess\":true,\"toolsets\":{\"nawyki:core\":true}}}")
+        assert psave_nb.ok
+        assert psave_nb.result_json.contains("Pisarz ąćęłńóśźż")
+        assert (std.sys.Fs.read_text("/pk-test/.brulion/profile.toml")?).contains("[presets.pisarz-pl]")
+
+        let pdel_nb = shell.call("agents.presets.delete", "{\"scope\":\"notebook\",\"id\":\"pisarz-pl\"}")
+        assert pdel_nb.ok
+        assert !pdel_nb.result_json.contains("pisarz-pl")
+
+        // Fill device presets up to MAX_PRESETS (64) and assert 65th fails closed.
+        for i in 0..64u64 {
+            let r = shell.call("agents.presets.save", "{\"scope\":\"device\",\"preset\":{\"id\":\"preset-${i}\",\"label\":\"P${i}\"}}")
+            assert r.ok
+        }
+        let overflow = shell.call("agents.presets.save", "{\"scope\":\"device\",\"preset\":{\"id\":\"preset-64\",\"label\":\"Overflow\"}}")
+        assert !overflow.ok && overflow.error_code == "invalid_params"
+
+        // Updating an existing preset at capacity still succeeds.
+        let upd = shell.call("agents.presets.save", "{\"scope\":\"device\",\"preset\":{\"id\":\"preset-0\",\"label\":\"Updated\"}}")
+        assert upd.ok && upd.result_json.contains("Updated")
     }
 }
 

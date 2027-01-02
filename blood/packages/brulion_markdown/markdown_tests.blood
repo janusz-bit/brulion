@@ -1097,3 +1097,260 @@ test "PROVED Theorem 6: §1–§11 AST invariants, lossless round-trip, fence is
 }
 
 
+
+// =============================================================================
+// Media Embeds (Vimeo, Spotify, SoundCloud, Loom) & Social/Developer Embeds
+// (Bluesky, Reddit, CodePen, Figma)
+// =============================================================================
+
+test "media embeds: Vimeo, Spotify, SoundCloud, Loom URLs and privacy-safe canonicalization" {
+    // Vimeo: basic, privacy hash, timestamp, player iframe URL -> always dnt=1, never autoplay=1
+    let v1 = parse_media_embed_url("https://vimeo.com/123456789/abcdef12?t=1m23s&autoplay=1")
+    assert v1 is .Some(_)
+    if v1 is .Some(m) {
+        assert m.provider is .Vimeo
+        assert MediaEmbedProvider.as_str(m.provider) == "vimeo"
+        assert MediaEmbedProvider.is_video(m.provider)
+        assert !MediaEmbedProvider.is_audio(m.provider)
+        assert MediaEmbedProvider.supports_video_macro(m.provider)
+        assert m.item_id == "123456789"
+        assert m.resource_kind == "video"
+        assert m.start_seconds == .Some(83u32)
+        assert m.canonical_url == "https://vimeo.com/123456789/abcdef12#t=83s"
+        assert m.embed_url == "https://player.vimeo.com/video/123456789?h=abcdef12&dnt=1#t=83s"
+        assert !m.embed_url.contains("autoplay=1")
+    }
+
+    let v_zero = parse_vimeo_url("https://vimeo.com/000000")
+    assert v_zero is .None
+    let v_bad_hash = parse_vimeo_url("https://vimeo.com/123456/xyz")
+    assert v_bad_hash is .None
+
+    // Spotify: 22-char alnum ID, intl prefix, embed-podcast only allows episode/show
+    let sp1 = parse_media_embed_url("https://open.spotify.com/intl-pl/track/4uLU6hMCjMI75M1A2tKUQC?t=45")
+    assert sp1 is .Some(_)
+    if sp1 is .Some(m) {
+        assert m.provider is .Spotify
+        assert MediaEmbedProvider.is_audio(m.provider)
+        assert !MediaEmbedProvider.supports_video_macro(m.provider)
+        assert m.item_id == "4uLU6hMCjMI75M1A2tKUQC"
+        assert m.resource_kind == "track"
+        assert m.start_seconds == .Some(45u32)
+        assert m.embed_url == "https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC?t=45"
+    }
+    assert parse_spotify_url("https://open.spotify.com/embed-podcast/track/4uLU6hMCjMI75M1A2tKUQC") is .None
+    assert parse_spotify_url("https://open.spotify.com/embed-podcast/episode/4uLU6hMCjMI75M1A2tKUQC") is .Some(_)
+    assert parse_spotify_url("https://open.spotify.com/track/tooshort") is .None
+
+    // SoundCloud: web track, set, w.soundcloud.com/player decoded once, auto_play=false
+    let sc1 = parse_soundcloud_url("https://soundcloud.com/polish-jazz/nocny-motyw")
+    assert sc1 is .Some(_)
+    if sc1 is .Some(m) {
+        assert m.provider is .SoundCloud
+        assert m.resource_kind == "track"
+        assert m.embed_url.contains("auto_play=false")
+        assert !m.embed_url.contains("auto_play=true")
+    }
+    let sc_set = parse_soundcloud_url("https://soundcloud.com/jan-kowalski/sets/ulubione")
+    assert sc_set is .Some(m) && m.resource_kind == "set"
+    let sc_player = parse_soundcloud_url("https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F987654321&auto_play=true")
+    assert sc_player is .Some(_)
+    if sc_player is .Some(m) {
+        assert m.item_id == "tracks/987654321"
+        assert m.embed_url.contains("auto_play=false")
+        assert !m.embed_url.contains("auto_play=true")
+    }
+    // Reserved SoundCloud paths rejected
+    assert parse_soundcloud_url("https://soundcloud.com/discover/sets") is .None
+    assert parse_soundcloud_url("https://soundcloud.com/artist/likes") is .None
+
+    // Loom: exact 32-hex ID
+    let loom_id = "0123456789abcdef0123456789ABCDEF"
+    let lm1 = parse_loom_url("https://www.loom.com/share/${loom_id}?t=1:05")
+    assert lm1 is .Some(_)
+    if lm1 is .Some(m) {
+        assert m.provider is .Loom
+        assert m.item_id == "0123456789abcdef0123456789abcdef"
+        assert m.start_seconds == .Some(65u32)
+        assert m.embed_url == "https://www.loom.com/embed/0123456789abcdef0123456789abcdef?t=65"
+    }
+    assert parse_loom_url("https://www.loom.com/share/tooshort") is .None
+}
+
+test "media embeds: Markdown, wiki, Logseq macro, HTML iframe, hostile inputs, and Polish captions" {
+    // Obsidian wiki & Markdown image with Polish diacritics + size suffix stripping
+    let wiki = parse_media_embed("![[https://vimeo.com/76979871|Wykład: ąćęłńóśźż|640x360]]")
+    assert wiki is .Some(_)
+    if wiki is .Some(e) {
+        assert e.source_kind is .MarkdownImage
+        assert e.caption == .Some("Wykład: ąćęłńóśźż")
+    }
+    let md = parse_media_embed("![Żółta płyta](https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC \"Tytuł\")")
+    assert md is .Some(_)
+    if md is .Some(e) {
+        assert e.provider is .Spotify
+        assert e.source_kind is .MarkdownImage
+        assert e.caption == .Some("Żółta płyta")
+    }
+
+    // Logseq macro allowed for Vimeo & Loom only
+    assert parse_media_embed("{{video https://vimeo.com/76979871}}") is .Some(e) && e.source_kind is .Macro
+    assert parse_media_embed("{{video https://www.loom.com/share/0123456789abcdef0123456789abcdef}}") is .Some(_)
+    assert parse_media_embed("{{video https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC}}") is .None
+    assert parse_media_embed("{{video https://soundcloud.com/artist/track}}") is .None
+
+    // Official iframe snippet with protocol-relative src & Polish title
+    let iframe_ok = parse_media_embed("<iframe src=\"//player.vimeo.com/video/76979871?autoplay=1\" title=\"Ćwiczenie oddechowe\"></iframe>")
+    assert iframe_ok is .Some(_)
+    if iframe_ok is .Some(e) {
+        assert e.source_kind is .Html
+        assert e.caption == .Some("Ćwiczenie oddechowe")
+        assert e.embed_url == "https://player.vimeo.com/video/76979871?dnt=1"
+    }
+
+    // Generic iframe title becomes None
+    let iframe_gen = parse_media_embed("<iframe src=\"https://player.vimeo.com/video/76979871\" title=\"Vimeo Video Player\"></iframe>")
+    assert iframe_gen is .Some(e) && e.caption is .None
+
+    // Duplicate `src` rejected
+    assert parse_media_embed("<iframe src=\"https://player.vimeo.com/video/76979871\" src=\"https://evil.example/x\"></iframe>") is .None
+    // Script marker inside attribute rejected
+    assert parse_media_embed("<iframe src=\"https://player.vimeo.com/video/76979871\" title=\"<script>alert(1)</script>\"></iframe>") is .None
+    // Trailing HTML after iframe rejected
+    assert parse_media_embed("<iframe src=\"https://player.vimeo.com/video/76979871\"></iframe><script>x()</script>") is .None
+    // Userinfo `@` and non-standard port rejected
+    assert parse_media_embed_url("https://user:pass@vimeo.com/76979871") is .None
+    assert parse_media_embed_url("https://vimeo.com:8443/76979871") is .None
+    assert parse_media_embed_url("https://open.spotify.com:443/track/4uLU6hMCjMI75M1A2tKUQC") is .None
+    // Host spoof rejected
+    assert parse_media_embed_url("https://vimeo.com.evil.example/76979871") is .None
+    assert parse_media_embed_url("javascript:alert(1)") is .None
+    // Oversized SoundCloud slug rejected (>128 bytes)
+    let long_slug = "a".repeat(MAX_SOUNDCLOUD_SLUG_LEN + 1u64)
+    assert parse_soundcloud_url("https://soundcloud.com/user/${long_slug}") is .None
+    // Oversized single-line embed rejected (>4096 bytes)
+    let big_pad = "x".repeat(MAX_OPEN_TAG_BYTES + 10u64)
+    assert parse_media_embed("![${big_pad}](https://vimeo.com/76979871)") is .None
+    // Oversized HTML iframe rejected (>8192 bytes)
+    let big_attr = "a".repeat(MAX_EMBED_BYTES + 10u64)
+    assert parse_media_embed("<iframe src=\"https://player.vimeo.com/video/76979871\" title=\"${big_attr}\"></iframe>") is .None
+}
+
+test "social embeds: Bluesky, Reddit, CodePen, Figma URLs, blockquotes, XSS stripping, and Polish UTF-8" {
+    // Bluesky URL (handle and DID)
+    let bsky1 = parse_social_embed_url("https://bsky.app/profile/janusz.bsky.social/post/3k2yihcrp6f2c")
+    assert bsky1 is .Some(_)
+    if bsky1 is .Some(s) {
+        assert s.provider is .Bluesky
+        assert SocialEmbedProvider.is_social(s.provider)
+        assert s.author_handle == .Some("janusz.bsky.social")
+        assert s.embed_url == "https://embed.bsky.app/embed/janusz.bsky.social/app.bsky.feed.post/3k2yihcrp6f2c"
+    }
+    let bsky_did = parse_bluesky_url("https://bsky.app/profile/did:plc:abc1234567xyz/post/3k2yihcrp6f2c")
+    assert bsky_did is .Some(s) && s.author_handle is .None
+    // Reject raw IPv4 as Bluesky handle
+    assert parse_bluesky_url("https://bsky.app/profile/127.0.0.1/post/3k2yihcrp6f2c") is .None
+
+    // Reddit post & comment URLs
+    let rd1 = parse_reddit_url("https://www.reddit.com/r/rust/comments/1abcde/hello_world/")
+    assert rd1 is .Some(_)
+    if rd1 is .Some(s) {
+        assert s.provider is .Reddit
+        assert s.resource_kind == "post"
+        assert s.community == .Some("r/rust")
+    }
+    let rd_c = parse_reddit_url("https://old.reddit.com/r/Polska/comments/1abcde/za%C5%BC%C3%B3%C5%82%C4%87/xyz999/")
+    assert rd_c is .Some(s) && s.resource_kind == "comment" && s.community == .Some("r/Polska")
+    // Reject file extension in Reddit slug
+    assert parse_reddit_url("https://www.reddit.com/r/rust/comments/1abcde/malware.exe/") is .None
+
+    // CodePen URL & reserved user rejection
+    let cp1 = parse_codepen_url("https://codepen.io/janusz/embed/preview/abCD12")
+    assert cp1 is .Some(_)
+    if cp1 is .Some(s) {
+        assert s.provider is .CodePen
+        assert SocialEmbedProvider.is_developer(s.provider)
+        assert s.canonical_url == "https://codepen.io/janusz/pen/abCD12"
+        assert s.embed_url == "https://codepen.io/janusz/embed/abCD12?default-tab=result"
+    }
+    assert parse_codepen_url("https://codepen.io/trending/pen/abCD12") is .None
+
+    // Figma direct & legacy embed URL
+    let fg1 = parse_figma_url("https://www.figma.com/design/AbCdEfGh1234/Projekt-%C5%BC%C3%B3%C5%82%C4%87?node-id=12%3A34")
+    assert fg1 is .Some(_)
+    if fg1 is .Some(s) {
+        assert s.provider is .Figma
+        assert s.resource_kind == "design"
+        assert s.embed_url == "https://embed.figma.com/design/AbCdEfGh1234?embed-host=share&node-id=12%3A34"
+    }
+    let fg_leg = parse_figma_url("https://www.figma.com/embed?embed_host=share&url=https%3A%2F%2Fwww.figma.com%2Ffile%2FAbCdEfGh1234%2FMock")
+    assert fg_leg is .Some(s) && s.resource_kind == "file"
+
+    // Bluesky blockquote with companion script, Polish UTF-8, <script>/<style>, and bad scheme links
+    let bq_html = "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:abc1234567xyz/app.bsky.feed.post/3k2yihcrp6f2c\" lang=\"pl\"><p>Cześć ąćęłńóśźż! <script>alert(1)</script><style>body{display:none}</style><a href=\"javascript:alert(2)\">Zły link</a> i <a href=\"data:text/html,hi\">Dane</a> oraz <a href=\"vbscript:msgbox(1)\">VBS</a> i <a href=\"https://brulion.app\">Brulion</a><br>Druga linia</p>&mdash; Łukasz Żółć (@lukasz.bsky.social) <a href=\"https://bsky.app/profile/lukasz.bsky.social/post/3k2yihcrp6f2c\">2 stycznia 2027</a></blockquote><script async src=\"https://embed.bsky.app/static/embed.js\" charset=\"utf-8\"></script>"
+    let bq = parse_social_embed(bq_html)
+    assert bq is .Some(_)
+    if bq is .Some(e) {
+        assert e.provider is .Bluesky
+        assert e.source_kind is .Html
+        assert e.author_name == .Some("Łukasz Żółć")
+        assert e.author_handle == .Some("lukasz.bsky.social")
+        assert e.date_label == .Some("2 stycznia 2027")
+        assert e.lang == .Some("pl")
+        assert e.paragraphs.len() == 1u64
+        let runs = e.paragraphs[0u64]
+        let found_safe_link = false
+        let saw_evil = false
+        let saw_polish = false
+        for i in 0..runs.len() {
+            match runs[i] {
+                .Link { href, .. } => {
+                    if href == "https://brulion.app" {
+                        found_safe_link = true
+                    } else {
+                        saw_evil = true
+                    }
+                }
+                .Text(t) => {
+                    if t.contains("ąćęłńóśźż") {
+                        saw_polish = true
+                    }
+                    if t.contains("alert(1)") || t.contains("display:none") {
+                        saw_evil = true
+                    }
+                }
+                .Break => {}
+            }
+        }
+        assert found_safe_link
+        assert saw_polish
+        assert !saw_evil
+    }
+
+    // Mismatched rkey between data-bluesky-uri and anchor URL rejected
+    let spoofed = "<blockquote class=\"bluesky-embed\" data-bluesky-uri=\"at://did:plc:abc1234567xyz/app.bsky.feed.post/aaaaaaaaaa\"><p>Spoof</p><a href=\"https://bsky.app/profile/janusz.bsky.social/post/bbbbbbbbbb\">date</a></blockquote>"
+    assert parse_social_embed(spoofed) is .None
+
+    // Untrusted companion script rejected
+    let bad_script = "<blockquote class=\"bluesky-embed\"><p>Test</p><a href=\"https://bsky.app/profile/janusz.bsky.social/post/3k2yihcrp6f2c\">date</a></blockquote><script src=\"https://evil.example/embed.js\"></script>"
+    assert parse_social_embed(bad_script) is .None
+
+    // Reddit blockquote with official companion script
+    let rd_bq = "<blockquote class=\"reddit-embed-bq\"><p><a href=\"https://www.reddit.com/r/Polska/comments/1abcde/poranek/\">Poranek w Gdańsku</a></p><p>by <a href=\"https://www.reddit.com/user/jan_kowalski/\">u/jan_kowalski</a> in <a href=\"https://www.reddit.com/r/Polska/\">r/Polska</a></p></blockquote><script async src=\"https://embed.reddit.com/widgets.js\"></script>"
+    let rd_parsed = parse_social_embed(rd_bq)
+    assert rd_parsed is .Some(_)
+    if rd_parsed is .Some(e) {
+        assert e.provider is .Reddit
+        assert e.title == .Some("Poranek w Gdańsku")
+        assert e.author_handle == .Some("jan_kowalski")
+        assert e.community == .Some("r/Polska")
+    }
+
+    // Duplicate `src` on iframe rejected, userinfo/port rejected
+    assert parse_social_embed("<iframe src=\"https://codepen.io/a/embed/b\" src=\"https://evil.example/\"></iframe>") is .None
+    assert parse_social_embed_url("https://user@bsky.app/profile/janusz.bsky.social/post/3k2yihcrp6f2c") is .None
+    assert parse_social_embed_url("https://figma.com:9000/design/AbCdEfGh1234/Test") is .None
+    // Oversized blockquote rejected (>65536 bytes)
+    let big_body = "z".repeat(MAX_BLOCKQUOTE_EMBED_BYTES + 16u64)
+    assert parse_social_embed("<blockquote class=\"bluesky-embed\"><p>${big_body}</p></blockquote>") is .None
+}

@@ -524,9 +524,45 @@ pub fn progress_bar(
     json_object(move entries)
 }
 
+// ---- ABI v2 Decorator Slot Placeholder (`<BuiltIn />`) ----------------------
+
+/// Returns `true` iff `slot` matches `[A-Za-z0-9._-]{1,128}` (`viewtree.rs::builtin_slot_node`).
+pub fn is_valid_builtin_slot_name(slot: str) -> bool {
+    let trimmed = slot.trim()
+    let n = trimmed.len()
+    if n == 0u64 || n > 128u64 {
+        return false
+    }
+    for i in 0..n {
+        let b = trimmed.byte(i)
+        let ok = (b >= 65u8 && b <= 90u8)
+            || (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8)
+            || b == 46u8 // '.'
+            || b == 95u8 // '_'
+            || b == 45u8 // '-'
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Emits a declarative ABI v2 `<BuiltIn />` slot placeholder node:
+/// `{"type":"builtinSlot","slot":...}` with optional `"fallback"`.
+pub fn builtin_slot(slot: str, fallback: Option<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value)> = [
+        ("type", json_str("builtinSlot"))
+        ("slot", json_str(slot))
+    ]
+    push_opt_str(mut entries, "fallback", fallback)
+    json_object(move entries)
+}
+
 // ---- ViewTree Structural Validator ------------------------------------------
 
-/// Returns `true` iff `kind` is one of the 32 node types parsed by `brulion-extensions::viewtree`.
+/// Returns `true` iff `kind` is one of the 33 node types parsed by `brulion-extensions::viewtree`
+/// (32 ABI v1 node types plus ABI v2 `builtinSlot`).
 pub fn is_known_view_node_type(kind: str) -> bool {
     kind == "column"
         || kind == "grid"
@@ -560,6 +596,7 @@ pub fn is_known_view_node_type(kind: str) -> bool {
         || kind == "date"
         || kind == "toggle"
         || kind == "progress"
+        || kind == "builtinSlot"
 }
 
 priv fn validate_view_node_depth(node: std.json.Value, depth: u64) -> bool {
@@ -574,6 +611,23 @@ priv fn validate_view_node_depth(node: std.json.Value, depth: u64) -> bool {
     }
     if !is_known_view_node_type(kind) {
         return false
+    }
+    if kind == "builtinSlot" {
+        let .Some(sv) = node.get_view("slot") else {
+            return false
+        }
+        let .Some(slot_name) = sv.as_str() else {
+            return false
+        }
+        if !is_valid_builtin_slot_name(slot_name) {
+            return false
+        }
+        if node.get_view("fallback") is .Some(fv) && !fv.is_null() {
+            if fv.as_str() is .None {
+                return false
+            }
+        }
+        return true
     }
     if kind == "column" || kind == "row" || kind == "card" || kind == "grid" {
         let .Some(cv) = node.get_view("children") else {
