@@ -329,15 +329,15 @@ Never compute a hash yourself.
 | `history restore <ref> <id>` | | write a version back (the current text is kept as one); a version that is not UTF-8 — or any version over a page that is not UTF-8 now — comes back as the bytes it recorded (warning `invalid_utf8`) | destructive |
 | `extension docs [<section>]` | | the reference for writing extensions (docs/EXTENSIONS.md as built in): `{sections, text}`; a section's words give only the sections whose heading has them (`extension docs views`) | |
 | `extension list` | | the extension pages `{id, title, path, hash, codeHash, permissions, description, overrides?, problems, state}` — state on this device: `approved`, `approval` (waits for the user), `off`, `problem`, `duplicate` — and the built-ins (with `enabled`) | |
-| `extension show <name>` | | a user extension's page and code (built-ins are compiled WASM plugins with no embedded Luau source; returns exit 2 with `runtime: "wasm"` metadata and `data` keys) | |
-| `extension check <name>` | `[--content T \| --stdin]` | load it in a sandbox: `{loaded, commands, views, hooks, macros, variables, contributions?, theme?, inputRules?, tagStyles?, replacedViews?, printed}` or the error with the page's `line` (exit 6); `--content` checks a text before it is written | |
-| `extension run <name> [<command>]` | `[--view V [--action A]] [--hook E] [--macro M] [--variable V] [--text T] [--args JSON] [--page P] [--block REF] [--answers JSON]` | try a command, a view (its node tree), an action, the hooks of an event, a macro or a template variable in a sandbox: `{status, value, writes (diffs, never made), printed, questions}`; `--args` is a view's params, an action's args or a command's `ctx.args`; `--text` a macro's or a variable's arguments as written (`"Przysiad, 30"`), `--page` the note it is in (its `ctx.page`, `ctx.path`, `ctx.date`); a macro also gives `shows`, what the note shows as text (docs/EXTENSIONS.md "Macros") | |
-| `extension eval <code>` | `[--extension N] [--answers JSON] [--stdin]` | Luau with the notebook's `brulion`, as the app's console (writes only computed) | |
-| `extension write <name>` | `(--content T \| --stdin \| --code C [--description D] [--permissions P]) [--folder F] [--expect-hash H] [--force]` | write an extension page, checked first (exit 6 when it does not load); replacing one needs its hash. The app runs it once the user approves it | yes |
+| `extension show <name>` | | a legacy extension page's metadata and text (built-ins are compiled WASM plugins with no embedded source; returns exit 2 with `runtime: "wasm"` metadata and `data` keys) | |
+| `extension check <name>` | `[--content T \| --stdin]` | **legacy Luau removed** in Plugin Kernel Stage 2: returns `luau_removed` (exit 2). Use `wasm check` or `plugin check` | |
+| `extension run <name> [<command>]` | `[--view V [--action A]] [--hook E] [--macro M] [--variable V] [--text T] [--args JSON] [--page P] [--block REF] [--answers JSON]` | **legacy Luau removed** in Plugin Kernel Stage 2: returns `luau_removed` (exit 2). Use `wasm run` | |
+| `extension eval <code>` | `[--extension N] [--answers JSON] [--stdin]` | **legacy Luau removed** in Plugin Kernel Stage 2: returns `luau_removed` (exit 2). Use `app eval` for desktop Blood Scratch / REPL | |
+| `extension write <name>` | `(--content T \| --stdin \| --code C [--description D] [--permissions P]) [--folder F] [--expect-hash H] [--force]` | write a legacy extension page (without `--force`, refuses Luau code with `luau_removed`; use `wasm pack` or `plugin apply --vault-note` for WASM plugin notes) | yes |
 | `extension diff <name>` | | an extension page's code against the version approved on this device (what the app's "Read and run" shows): `{lines [{kind, text, line, count}], added, removed, approvedBefore, approved}`; approves nothing | |
-| `extension settings <name>` | `[--set key=value] [--reset]` | the settings it declares (`brulion.settings`) with their values on this device; `--set` changes one (checked against its kind), `--reset` puts all back — kept as the app keeps them, never synced | yes |
-| `extension copy <name>` | `--to DIR [--replace]` | copy an extension page, with the extension pages its code requires (`brulion.require`), into another notebook at the same paths; a page there with other text is a conflict (exit 4) unless `--replace` (its text stays in that notebook's history). Approves nothing there | yes |
-| `extension toggle <id>` | `--enable \| --disable` | enable or disable a built-in extension, Luau extension page, or WASM plugin note in `.brulion/config.json` (`enabledExtensions` / `disabledExtensions`, preserving `VaultConfig` and unknown keys); honors `--dry-run` | yes |
+| `extension settings <name>` | `[--set key=value] [--reset]` | **legacy Luau removed** in Plugin Kernel Stage 2 (returns `luau_removed` for legacy pages; built-in WASM settings are managed in the app) | yes |
+| `extension copy <name>` | `--to DIR [--replace]` | copy an extension/plugin page into another notebook at the same path; a page there with other text is a conflict (exit 4) unless `--replace` (its text stays in that notebook's history). Approves nothing there | yes |
+| `extension toggle <id>` | `--enable \| --disable` | enable or disable a built-in WASM plugin or plugin note in `.brulion/config.json` (`enabledExtensions` / `disabledExtensions`, preserving `VaultConfig` and unknown keys); honors `--dry-run` | yes |
 | `wasm list` | | list the compiled built-in WebAssembly plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) and special-folder WASM plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) with size, `enabled`, permissions, and SHA-256 digest (`docs/WASM-PLUGINS.md`) | |
 | `wasm pack <file>` | `[--title T] [--description D] [--permissions P] [--overrides ID] [--out PATH] [--raw] [--link]` | pack a compiled `.wasm` binary into a Markdown plugin note inside `Plugins/` / `Wtyczki/` as a ```` ```wasm+gzip ```` (default) or ```` ```wasm ```` (`--raw`) base64 block, or copy it beside a companion note (`--link`) | yes |
 | `wasm check <name>` | | load a WASM plugin note or built-in WASM plugin in `wasmi` over a dry-run sandbox: `{ok, commands, views, hooks, macros, variables, printed}` or the error (exit 6) | |
@@ -400,12 +400,12 @@ Never compute a hash yourself.
 | `app key <keys>` | `[--count N]` | press keys: `Ctrl+K`, `Escape`, `"Down, Down, Return"` | yes |
 | `app wait` | `[--route R] [--text T --object-name N --type T --exact \| --handle H] [--gone] [--idle] [--timeout MS]` | until a route shows, an item is shown (or gone), the app is idle; exit 3 `timeout` | |
 | `app quit` | | quit the running app; it stays when a text in it cannot be saved, or a drawing, a comment, a table, a note on a PDF or a quick capture for an encrypted day is not saved, or a message to an agent is not sent or a new task not added, and asks the user | yes |
-| `app eval <code>` | `[--extension X] [--stdin]` | evaluate Luau in the running app, as its Luau console: `{ok, value?, printed, error?, line?, traceback?}`; exit 6 `extension_error` when it fails ("Live changes" below) | yes |
+| `app eval <code>` | `[--extension X] [--allow-write] [--stdin]` | evaluate a Blood Scratch / REPL snippet inside the running desktop app's sandboxed `wasmi` runtime (read-only unless `--allow-write` is set): `{ok, value?, printed, error?, line?, traceback?}`; returns `blood_toolchain_unavailable` when no desktop Blood toolchain is installed; exit 6 on compile, runtime, or toolchain errors ("Live changes" below) | yes |
 | `app extensions` | | every extension of the app with its state: `{extensions [{id, title, kind (builtin, page, file, live), state (running, off, approval, blocked, error), message, path?, permissions, commands [{id, title, description?}], views [{id, title, icon?}], hooks, reactionsStopped?}], live [{id, title, who, permissions, state, hooks, reactionsStopped?, error?}]}` | |
-| `app load <id>` | `(--wasm W \| --file F \| --code C \| --stdin) [--title T] [--permissions write,ai,app]` | load a WASM plugin (`--wasm`, ABI v1/v2 with atomic stage-and-swap rollback) or Luau as a live extension for this run (it replaces a page or built-in of that id while loaded): `{ok, id, replaced, commands, views, hooks, contributions, generation?, abiVersion?, theme?, inputRules?, tagStyles?, replacedViews?, permissions}`; exit 6 when it does not load | yes |
+| `app load <id>` | `(--wasm W \| --project P) [--title T] [--permissions write,ai,app]` | load a compiled `.wasm` binary (`--wasm`) or compile+relink a Blood/Rust plugin directory (`--project`) into the running app for this session only (ephemeral, memory-only; clears on restart). Read-only plugins activate immediately; privileged permissions (`write`, `ai`, `app`) stage for explicit UI approval. Legacy Luau `--file` / `--code` is rejected with `luau_removed`. Returns `{ok, id, replaced, commands, views, hooks, contributions, generation?, abiVersion?, theme?, inputRules?, tagStyles?, replacedViews?, permissions}`; exit 6 when it does not load | yes |
 | `app unload <id>` | | take a live extension out (the page or built-in of its id runs again) | yes |
 | `app reload` | | load every extension again (live ones stay) | yes |
-| `app console` | `[--since N] [--limit N]` | the Luau console's lines `{lines [{n, kind, text, source}], next, first, last}` | |
+| `app console` | `[--since N] [--limit N]` | the plugin console's lines (Blood Scratch / REPL evaluations, results, `print` / `brulion.log` of WASM plugins, errors): `{lines [{n, kind, text, source}], next, first, last}` | |
 | `app settings` | | the settings a client may change: `{settings [{key, scope, group, kind, label, value, options?, min?, max?, size?}]}` — the device's (`scope: "device"`), then the open notebook's own (`"notebook"`: `.brulion/config.json`) | |
 | `app set <key> <value>` | a JSON value (a bare word is a string) | change one at once: `{key, value}` | yes |
 | `app theme` | `[--tokens JSON \| --stdin] [--clear] [--catalog]` | this client's theme tokens (checked first, exit 2 `bad_tokens`), cleared, or none: `{extensions, live, light, dark, catalog?}` | yes |
@@ -566,42 +566,50 @@ brulion-cli publish run Blog                                         # every pag
   server) are tools; adding targets, changing what they publish and their secrets are not — that is
   the user's to set up. `_unpublish` and `--force` need `--allow-destructive`.
 
-## Extensions
+## Extensions (WebAssembly Plugin Kernel)
 
-An agent can write Brulion's extensions (docs/EXTENSIONS.md: Luau pages tagged `#extension` that
-add commands, views and hooks) and try them without the app:
+Brulion runs all built-in and user extensions inside its pure-Rust WebAssembly Plugin Kernel
+(`wasmi`, ABI v1/v2 — `docs/PLUGIN-KERNEL.md`, `docs/WASM-PLUGINS.md`). Legacy Luau scripting was
+completely removed in Plugin Kernel Stage 2 (`#1357`): `extension check`, `extension run`,
+`extension eval`, and `extension settings` on legacy pages return `luau_removed` (exit 2).
 
-1. **Learn the API**: `extension docs` (all of it, about 55 kB) or a part (`extension docs views`,
-   `extension docs recipes`); `brulion-cli wasm check silownia` inspects a built-in WASM plugin.
-2. **Try code**: `extension eval 'brulion.query("type:tasks status:open").total'` runs Luau with the
-   notebook's `brulion`; `extension check <name> --stdin` loads a page text not written yet and names the
-   page's line of an error.
-3. **Write it**: `extension write "Word count" --code "$(cat wc.luau)" --description "…"
-   --permissions write` makes `Extensions/Word count.md` (`Rozszerzenia/` in a Polish notebook)
-   around the code; `--content` (or `--stdin`) writes a whole page of your own (properties, prose,
-   several ```` ```luau ```` blocks). It is checked first: code that does not load is not written
-   (exit 6, `--force` writes it anyway). Replacing a page needs `--expect-hash` with the `hash`
-   of `extension show` or `extension list`; the old text stays in the version history.
-4. **Test it**: `extension run "Word count" count --page Dom` (`--args '{"limit": 10}'` is the
-   command's `ctx.args`), `--view today --args '{"week": 2}'`, `--hook save --page Dom`, questions
-   answered with `--answers '["Przysiad", {"kg": 80}, null]'` (a form's text fields as texts:
-   `{"name": "Medytacja"}`). `--hook` takes every event (`save`, `change`, `task`, `journal`,
-   `open`, `day`, `timer`, `route`), each with the event the app would give (`--page`, `--block`
-   fill it in);
-   `--args` gives an event of its own.
+An agent can build, inspect, and apply Blood (`v0.0.30`, default per `.claude/rules/blood.md`) or
+Rust (`edition 2024`) plugins from the command line:
 
-The sandbox is the app's engine with the app's limits (2 s a call, 64 MB), a fresh one for every
-call, over the notebook as it is: what the code writes comes back as `writes` (unified diffs, later
-reads of the same run see them) and **nothing is written**; `print` and `brulion.log` go to `printed`;
-`brulion.ai` gets an error the code can `pcall` (no model is asked from the command line); a question
-without an answer left ends the run with `status: "waiting"` and the question.
+1. **Discover & inspect**:
+   * `extension docs [<section>]` reads `docs/EXTENSIONS.md` as built in (or `wasm docs [plugin]`
+     for embedded plugin README/topics, outlines, and single sections).
+   * `wasm list` lists built-in WASM plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) and
+     special-folder plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`).
+   * `wasm inspect [--app]` / `plugin inspect [--app]` reports active `(plugin_id, gen_id)`
+     generation leases, ABI versions, declared capabilities, dependency status, and the reversible
+     effect graph.
+   * `wasm profile [--project P] [--thread T] [--preset ID] [--app]`, `wasm seams`, `wasm presets`,
+     and `wasm toolset <key> --scope …` manage the 4-layer plugin profile and `switchedTools`.
+2. **Scaffold**: `plugin new <name> --lang blood|rust [--dir PATH] [--permissions LIST]` creates a
+   standalone ABI v2 plugin package with starter command, view, toolset, unit tests, and `README.md`.
+3. **Check & test**:
+   * `plugin check <path>` runs fail-closed Section-2 zero-WASI import validation, `wasmi` manifest
+     dry-run (64 KiB cap), `validate_manifest_v2` (`declaredCaps` vs permissions + cycle check),
+     and static `package.blood` `caps: [...]` checks.
+   * `plugin test <path>` runs guest unit tests (`blood test` / `cargo test`), full `plugin check`,
+     and dry-run `wasmi` smoke checks over declared views and commands.
+   * `wasm check <name>` and `wasm run <name> [<command>] [--view V [--action A]] [--args JSON]`
+     test a packed plugin note or built-in WASM plugin in a dry-run sandbox (writes come back as
+     unified diffs, never written to disk).
+4. **Apply**:
+   * `plugin apply <path> --vault-note [--out PATH] [--raw | --link]` compiles/relinks the plugin
+     and packs or updates a durable Markdown plugin note inside `Plugins/` / `Wtyczki/` /
+     `Erweiterungen/` (preserving surrounding prose).
+   * `plugin apply <path> --app` atomically hot-swaps generations into the running desktop app via
+     IPC `pluginApply` (rolling back on failure).
+   * `wasm pack <file>` packs a prebuilt `.wasm` binary directly into a plugin note.
 
-**Approval stays the user's.** Code from anywhere but the app's own editor waits until the user
-approves it on that device (Settings → Extensions, or **Read and run** on the page's state line,
-which shows the code against the version approved before — `extension diff` shows the same), and
-every change of the code waits again: `extension write` never approves, `extension list` shows
-`approval` until the user did. Tell the user to approve it, and what it does. `extension copy`
-takes an extension to another notebook, where it waits the same way.
+**Approval stays the user's.** Neither `wasm pack`, `plugin apply --vault-note`, `plugin export`,
+nor `extension write` ever writes `.brulion/ext-approvals.json`. Any synced or externally written
+plugin note waits in **Settings → Extensions** (or **Read and run**) until the user approves its
+SHA-256 hash and permissions on that device (`extension diff` shows what changed). `extension copy`
+copies an extension/plugin page to another notebook, where it waits for approval the same way.
 
 ## Web Clipper
 
@@ -1521,7 +1529,8 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   terminals stay in its folder, and the device names an id, never a folder or a program. The
   agent itself runs commands as the server's user all the same (above).
 * **The app's live tools** give an agent here what a granted agent of the device's desktop has —
-  drive the UI, read what it shows, run Luau with every permission (so change notes) — on the device:
+  drive the UI, read what it shows, evaluate Blood Scratch / REPL snippets or load ephemeral WASM
+  plugins — on the device:
   the device lets only an agent the user marked do so, for its own process, and each change shows
   and can be undone there. The tunnel's socket is this user's alone (owner-only, peer credentials
   checked); its tokens live in the MCP server's environment, never in a command line.
@@ -1842,8 +1851,9 @@ brulion-cli app wait --idle                      # nothing moving, nothing loadi
   `stale_handle`, `ambiguous_ref`, `busy` (a conversation's turn runs), `note_locked` (unlock the page
   in the app, then try again), `note_encrypted` and `conflict` (the note kept changing) 4, `not_ready` (no
   window yet, a window hidden in the tray for a screenshot) and `unauthorized` (a token that is
-  no grant) 5, `refused` (a disabled command, a password field's text) 7, `failed` 1; Luau that
-  fails in `app eval` or `app load` 6 (`extension_error`).
+  no grant) 5, `refused` (a disabled command, a password field's text) 7, `failed` 1; legacy Luau
+  options/commands return `luau_removed` (exit 2); compile, runtime, or missing-toolchain errors in
+  `app eval` or `app load` exit 6 (`extension_error` / `blood_toolchain_unavailable`).
 
 ### Protocol
 
@@ -1874,12 +1884,12 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `key` | `sequence`, `count` (at most 1000 keys in all) | `{keys, handled: [bool…], focusedItem}` |
 | `waitFor` | `route`, `text` / `objectName` / `type` / `exact` or `handle`, `gone`, `idle`, `ms` (5000, at most 120000) | `{waitedMs, route, item?}`; `timeout` with `{route, ready, idle, conflicts?}` |
 | `quit` | | `{quitting: true}`, then the app quits; it stays when a text in a Source editor cannot be saved, or a drawing, a comment, a table, a note on a PDF or a quick capture for an encrypted day is not saved, or a message to an agent is not sent or a new task not added, and asks the user about it |
-| `eval` | `code`, `extension` (its environment instead of the console's) | `{ok, value?, printed, error?, line?, traceback?}` (`ok` false: the code failed) |
+| `eval` | `code`, `extension` (optional context), `allowWrite` (false by default) | `{ok, value?, printed, error?, line?, traceback?}` (Blood Scratch / REPL in `wasmi`; `blood_toolchain_unavailable` when no desktop Blood toolchain is installed) |
 | `extensions` | | `{extensions: [{id, title, kind, state, message, path?, permissions, commands [{id, title, description?}], views [{id, title, icon?}], hooks, reactionsStopped?, description, enabled, builtIn, trusted}], live: [{id, title, who, permissions, state, hooks, reactionsStopped?, error?}]}` |
-| `load` | `id`, `source`, `title`, `permissions` (`"write, ai"` or a list) | `{ok, id, replaced, commands, views, hooks, contributions, theme?, inputRules?, tagStyles?, replacedViews?, permissions, error?, line?}` |
+| `load` | `id`, `wasmBase64`, `title`, `permissions` (`"write, ai"` or a list) | `{ok, id, replaced, commands, views, hooks, contributions, generation?, abiVersion?, theme?, inputRules?, tagStyles?, replacedViews?, permissions, error?, line?}` (legacy Luau `source` is rejected with `luau_removed`) |
 | `unload` | `id` | `{id, unloaded}`; `not_found` with `live` |
 | `reload` | | `{reloaded, live}` |
-| `console` | `since` (a line number), `limit` (200, at most 1000) | `{lines: [{n, kind, text, source}], next, first, last}` |
+| `console` | `since` (a line number), `limit` (200, at most 1000) | `{lines: [{n, kind, text, source}], next, first, last}` (plugin console output) |
 | `settings` / `set` | — / `key`, `value` (any JSON) | `{settings}` / `{key, value}`; a value that does not fit: `bad_params` with the reason |
 | `theme` | `tokens` (an object), `clear`, `catalog` | `{extensions: [{extension, tokens}], live: [{who, tokens}], light, dark, catalog?: [{name, kind, min?, max?}]}`; a bad token: `bad_params` |
 | `contributions` | `slot` | `{contributions: [{extension, title, slot, id, label, icon, tooltip, tone, command, view, params, page, run, insert, key, live}]}` |
@@ -1918,14 +1928,15 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 
 ### Live changes
 
-An agent can also **change** the running app, for this run: evaluate Luau in it, load extensions
-of its own, set theme tokens and settings, read the window's item tree and write an item's
-property — to try a design or an extension with the user watching, or to build one with them.
-Nothing of it is written to the notebook or survives a restart, and the user can undo all of it.
+An agent can also **change** the running app, for this run: evaluate Blood Scratch / REPL
+snippets in it, load ephemeral WASM plugins, set theme tokens and settings, read the window's item
+tree and write an item's property — to try a design or a plugin with the user watching, or to build
+one with them. Nothing of it is written to the notebook or survives a restart, and the user can undo
+all of it.
 
 ```sh
-brulion-cli app eval 'return brulion.app.state().view'          # Luau in the app: {ok, value, printed}
-brulion-cli app load licznik --file licznik.luau --permissions app   # a live extension
+brulion-cli app eval 'brulion.today()'                                # Blood Scratch / REPL (read-only)
+brulion-cli app load licznik --wasm licznik.wasm --permissions app    # ephemeral WASM plugin
 brulion-cli app theme --tokens '{"accent": "#3a7", "radius": 4, "dark": {"bg": "#0b0d10"}}'
 brulion-cli app set density compact
 brulion-cli app inspect --depth 4                          # the window's items: the "DOM"
@@ -1934,18 +1945,17 @@ brulion-cli app events --since 120 --wait 30000            # what happened since
 brulion-cli app changes && brulion-cli app revert          # what changed, and all of it undone
 ```
 
-* **eval** runs Luau in the Luau console's environment (or, with `--extension`, inside a running
-  extension's) with the notebook's `brulion` and every permission: `brulion.app` changes the app at once,
-  `brulion.write` notes (docs/EXTENSIONS.md "The app (`brulion.app`)", "Live code"). Its value comes back as
-  plain data with what it printed; it cannot wait for a question or `brulion.ai`. The console shows it
-  as the client's input.
-* **load** runs an extension's Luau as the extension `id` for this run only, without an approval
-  (the client was let in to change the app): its commands, views, hooks, UI items
-  (`brulion.app.contribute`: toolbar, statusbar, sidebar, pageMenu, blockMenu, slash, tabMenu, folderMenu,
-  bottomNav, keyboardToolbar, share) and theme take
-  effect at once. Loading it again replaces it; while loaded it **shadows** the page or built-in
-  extension of that id, which runs again after `unload`. Code that fails is not kept (the
-  version before it, if any, runs on): `ok: false` with the error and its line (exit 6).
+* **eval** compiles and evaluates a Blood Scratch / REPL snippet inside the running desktop app's
+  sandboxed `wasmi` runtime (read-only by default; pass `--allow-write` to grant write permission).
+  Returns `blood_toolchain_unavailable` when no external `blood` toolchain is installed, or exits 6
+  on compile/runtime/toolchain errors.
+* **load** loads a compiled `.wasm` binary (`--wasm`) or compiles+relinks a Blood/Rust plugin
+  directory (`--project`) as the ephemeral session plugin `id` for this run only (cleared on
+  restart). Read-only plugins activate immediately; privileged permissions (`write`, `ai`, `app`)
+  stage for explicit UI approval (`ShellExtensionApproval`). Legacy Luau `--file` / `--code` flags
+  are rejected with `luau_removed`. While loaded, a plugin **shadows** a vault note or built-in of
+  that id, which runs again after `unload`. A version that fails to load is refused (exit 6) and
+  any previous generation keeps running.
 * **theme** sets this client's layer of tokens over the extensions' (`app theme --catalog` lists
   every token: colours `#rgb` / `#rrggbb` / `#aarrggbb`, sizes within a range, fonts); `dark` and
   `light` hold tokens for one mode; it is over the extensions' and the theme page picked in
@@ -1969,7 +1979,7 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   fail to render until the attribute is written again (docs/TAURI.md "When a view fails to
   render").
 * **events**: the app keeps its last 500 events while the socket listens — `route` (the main
-  view's route), `toast`, `console` (a line of the Luau console), `live` (the live changes
+  view's route), `toast`, `console` (a line of the plugin console), `live` (the live changes
   changed), `extensions` (extensions, commands or UI items changed), `notes` (files of the
   notebook changed: their `paths`) — each with an increasing `id` and its time. `--since` gives
   those after an id; with `--wait` the request waits until a newer one comes (a long poll). The
@@ -2013,7 +2023,8 @@ brulion-cli app changes && brulion-cli app revert          # what changed, and a
   answering `unauthorized` until `hello {token}` matches the 256-bit token in constant time
   (`brulion-cli` refuses any non-loopback `tcp://` address in `BRULION_APP_SOCKET`). A granted
   live-control agent on Unix can do what the remote control can — drive the UI, read
-  what it shows — and run Luau with every permission, so it can change notes too: give it only to
+  what it shows — and evaluate Blood Scratch / REPL snippets (with `--allow-write` when passed) or
+  load ephemeral WASM plugins, so it can change notes too: give it only to
   an agent you trust with the notebook.
 * **An agent on another computer** (`acp serve`, the phone's case) with "Let it change the app while
   it runs" — set for it on this device, in the same dialog — uses an in-process grant

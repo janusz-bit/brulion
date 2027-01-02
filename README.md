@@ -133,14 +133,16 @@ Pandoc Markdown document for Word, LibreOffice, PDF or EPUB).
   lb, bodyweight, timed sets, runs), plans that add weight when every set was done, today's workout
   with steppers and a rest timer, records and a chart of each exercise's progress — shipped as a
   built-in WebAssembly plugin (customizable via a notebook extension page).
-* **Extensions in the notebook**, as in Emacs and TiddlyWiki: a page tagged `#extension` whose
-  ```` ```luau ```` blocks are code adds commands, views and reactions to saves and changes; saved,
-  it runs again at once (an error names the page's line, the previous version keeps running). Code
-  that arrives by sync or import runs on a device only once approved there. The gym's own source
-  can become a page of the notebook and run from there; the **Luau console** evaluates code with
-  the notebook's API and shows what extensions print. Everything a script can call, with recipes
-  to copy, is in the documentation notebook (**Extension API**, **Extension recipes**) and in
-  [docs/EXTENSIONS.md](docs/EXTENSIONS.md); the examples there are run by the tests.
+* **Extensions (WebAssembly Plugin Kernel, ABI v2)**: built-in modules (`nawyki`, `silownia`,
+  `fiszki`, `asystent`) and synced plugin notes inside `Plugins/` (`Wtyczki/` in Polish,
+  `Erweiterungen/` in German) run inside a pure-Rust `wasmi` sandbox with zero WASI imports —
+  compiled from **Blood (`v0.0.30`)** or **Rust** (`brulion-cli plugin new/check/test/apply` and
+  `wasm pack`). Code arriving by sync or import runs on a device only once approved there; the
+  desktop **Blood Scratch / REPL** evaluates snippets with the notebook's API (read-only by
+  default) when a local `blood` toolchain is installed. Legacy Luau scripting was retired in
+  Plugin Kernel Stage 2. See [docs/PLUGIN-KERNEL.md](docs/PLUGIN-KERNEL.md),
+  [docs/WASM-PLUGINS.md](docs/WASM-PLUGINS.md), and [docs/EXTENSIONS.md](docs/EXTENSIONS.md)
+  (also in the documentation notebook: **Extension API**, **Extension recipes**).
 * **AI in extensions**, also on the phone: `brulion.ai` asks Claude, any OpenAI-compatible API, a
   server of your own (Ollama) or a small model that runs **on the device itself** (Liquid AI's
   LFM3-VL and LFM3, or a GGUF file of your own — Qwen, Llama, Gemma, Phi …: no key, no internet,
@@ -352,12 +354,14 @@ Vite frontend (`web/`), packaged via **Tauri v2** (`src-tauri/` for desktop & An
   `dist-wasm-web/brulion-web-wasm-<version>.zip`; run headless Chromium E2E tests with
   `scripts/web-test.sh` ([docs/WASM.md](docs/WASM.md)).
 
-Developer docs: [architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT_MODEL.md),
+Developer docs: [Blood-first rule](.claude/rules/blood.md),
+[architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT_MODEL.md),
 [native platform UIs](docs/NATIVE-UI.md), [Rust architecture](docs/RUST.md),
 [Tauri v2 shell](docs/TAURI.md), [WebAssembly shell](docs/WASM.md),
 [Markdown dialect](docs/SYNTAX.md), [design system](DESIGN.md), [screens and flows](docs/REDESIGN.md),
 [the Qt interface's record](docs/UI.md),
-[extensions (Luau scripting)](docs/EXTENSIONS.md), [releases](docs/RELEASE_TAURI.md). License:
+[Plugin Kernel (ABI v2)](docs/PLUGIN-KERNEL.md), [WASM plugins](docs/WASM-PLUGINS.md),
+[extensions API](docs/EXTENSIONS.md), [releases](docs/RELEASE_TAURI.md). License:
 MIT; icons Lucide (ISC), ZIP `miniz_oxide` (MIT/Apache-2.0), QR codes Nayuki's
 `qrcodegen` (MIT, © Project Nayuki), the stroke outline of drawings ported from perfect-freehand
 (MIT, © Stephen Ruiz Ltd) in `rust/crates/brulion-drawing/src/stroke.rs`, the compression of
@@ -405,15 +409,17 @@ przykładowym notatnikiem.
   treningi zapisane w dzienniku (`- [[Przysiad]] 100 kg 5×5`), plany, które dokładają ciężaru, gdy
   wszystkie serie wyszły, dzisiejszy trening z licznikami i timerem przerwy, rekordy i wykres
   postępu każdego ćwiczenia — wbudowana wtyczka WebAssembly (którą można nadpisać stroną
-  rozszerzenia w notatniku). **Rozszerzenia w
-  notatniku**, jak w Emacsie i TiddlyWiki: strona z tagiem `#rozszerzenie`, której bloki
-  ```` ```luau ```` są kodem, dodaje polecenia, widoki i reakcje na zapis i zmiany; po zapisie działa od
-  razu (błąd wskazuje wiersz strony, a poprzednia wersja działa dalej). Kod, który przyszedł z
-  synchronizacji albo importu, działa na urządzeniu dopiero po zatwierdzeniu. Kod Siłowni można
-  przenieść na stronę notatnika i zmieniać tam, a **konsola Luau** wykonuje kod z API notatnika i
-  pokazuje, co wypisują rozszerzenia. Wszystko, co skrypt może wywołać, i gotowe przepisy do
-  skopiowania są w notatniku z dokumentacją (**API rozszerzeń**, **Przepisy na rozszerzenia**) i
-  w [docs/EXTENSIONS.md](docs/EXTENSIONS.md); tamtejsze przykłady uruchamiają testy.
+  rozszerzenia w notatniku). **Rozszerzenia (jądro wtyczek WebAssembly, ABI v2)**: wbudowane
+  moduły (`nawyki`, `silownia`, `fiszki`, `asystent`) oraz notatki wtyczek w folderze `Wtyczki/`
+  (`Plugins/` po angielsku, `Erweiterungen/` po niemiecku) działają w czysto rustowej piaskownicy
+  `wasmi` bez importów WASI — kompilowane z **Blood (`v0.0.30`)** albo **Rusta**
+  (`brulion-cli plugin new/check/test/apply` i `wasm pack`). Kod z synchronizacji albo importu
+  uruchamia się na urządzeniu dopiero po zatwierdzeniu, a desktopowa konsola
+  **Blood Scratch / REPL** wykonuje fragmenty z API notatnika (domyślnie tylko do odczytu), gdy
+  zainstalowany jest lokalny kompilator `blood`. Starsze skrypty Luau zostały usunięte w etapie 2
+  jądra wtyczek. Patrz [docs/PLUGIN-KERNEL.md](docs/PLUGIN-KERNEL.md),
+  [docs/WASM-PLUGINS.md](docs/WASM-PLUGINS.md) i [docs/EXTENSIONS.md](docs/EXTENSIONS.md)
+  (także w notatniku z dokumentacją: **API rozszerzeń**, **Przepisy na rozszerzenia**).
   **AI w rozszerzeniach**, także na telefonie: `brulion.ai` pyta
   Claude'a, dowolne API zgodne z OpenAI, własny serwer (Ollama) albo mały model działający
   **na samym urządzeniu** (LFM3-VL i LFM3 firmy Liquid AI albo Twój własny plik GGUF — Qwen, Llama,
@@ -858,13 +864,13 @@ Wiersz poleceń (`nix build .#brulion-cli` albo
 `cargo build --release --manifest-path rust/Cargo.toml -p brulion-cli`) i serwer MCP/ACP:
 [docs/CLI.md](docs/CLI.md).
 
-Dokumentacja: [architektura](docs/ARCHITECTURE.md) · [model zagrożeń](docs/THREAT_MODEL.md) ·
-[natywne UI](docs/NATIVE-UI.md) · [Rust](docs/RUST.md) ·
+Dokumentacja: [zasada Blood-first](.claude/rules/blood.md) · [architektura](docs/ARCHITECTURE.md) ·
+[model zagrożeń](docs/THREAT_MODEL.md) · [natywne UI](docs/NATIVE-UI.md) · [Rust](docs/RUST.md) ·
 [Tauri v2](docs/TAURI.md) · [WebAssembly](docs/WASM.md) · [składnia](docs/SYNTAX.md) ·
 [szablony](docs/TEMPLATES.md) · [system wizualny](DESIGN.md) · [ekrany](docs/REDESIGN.md) ·
-[zapis interfejsu Qt](docs/UI.md) ·
-[rozszerzenia (skrypty Luau)](docs/EXTENSIONS.md) · [Android](docs/ANDROID.md) ·
-[przeglądarka](docs/WASM.md) · [NixOS](docs/NIXOS.md) ·
+[zapis interfejsu Qt](docs/UI.md) · [jądro wtyczek (ABI v2)](docs/PLUGIN-KERNEL.md) ·
+[wtyczki WASM](docs/WASM-PLUGINS.md) · [API rozszerzeń](docs/EXTENSIONS.md) ·
+[Android](docs/ANDROID.md) · [przeglądarka](docs/WASM.md) · [NixOS](docs/NIXOS.md) ·
 [wydania](docs/RELEASE_TAURI.md). Historyczny prototyp (TypeScript + Tauri) jest zachowany na
 gałęzi `archive/web-v1`.
 

@@ -135,10 +135,17 @@ fails a full run (`--check-coverage`), so delete it when the finding is fixed.
    scripts/app-control.sh down --name qa
    ```
 
-## Native Desktop GUI QA (Blood `pkg/ui` — parallel Phase 1)
+## Blood Engine & Paused Native Desktop Reference
 
-When auditing or modifying the unified native desktop GUI (`blood/packages/brulion_desktop_ui/`),
-run the Blood `pkg/ui` verification pipeline in addition to (or instead of) the Tauri v2 sweep:
+**Tauri v2 + `web/` is the active shipped desktop shell** (`docs/DECISIONS.md`, 2026-12-31). Built
+with `--features blood-engine`, `src-tauri/` embeds `libbrulion_blood` (`src-tauri/src/blood_engine.rs`)
+with **12 live contract-exact RPCs** and 12 audited Rust TCB methods pinned; verify with
+`./blood/scripts/test-tauri-blood.sh` (add `--desktop` for live Xvfb E2E).
+
+Native-shell cutover (`GTK4`, `SwiftUI`, `WinUI 3`, `Compose`) is **paused side by side in CI**
+(`docs/DECISIONS.md`, 2026-12-31), and `blood/packages/brulion_desktop_ui/` is a **paused
+reference artifact** (`docs/DECISIONS.md`, 2026-12-27). If specifically auditing that reference
+artifact, run:
 
 ```bash
 export PATH="$HOME/.local/blood:$PATH"
@@ -146,7 +153,7 @@ export PATH="$HOME/.local/blood:$PATH"
 (cd blood && blood --all-errors check && blood lint brulion_desktop_ui && blood test brulion_desktop_ui brulion_ui_state brulion_shell)
 ```
 
-Checklist (zero-skip across every Phase 1 surface):
+Checklist when checking `blood/packages/brulion_desktop_ui/`:
 
 1. **Automated layout & state checks (`blood/packages/brulion_desktop_ui/gui_desktop_tests.blood`):**
    - `ui.lint_layout` with zero findings across all 9 views (`Journal`, `Page` + `Outline`/`Links`,
@@ -161,7 +168,6 @@ Checklist (zero-skip across every Phase 1 surface):
    Check for: hidden inactive pane toggles in `Settings`, no duplicate dates on journal tasks, no
    tofu/raw metadata emoji in snippets or tasks, no unescaped hex codes parsed as `#tags`, and
    proper Nocny 2 / Papier 2 surface contrast (`DESIGN.md`).
-3. **Production isolation:** verify `git diff main -- src-tauri web` stays empty until full parity.
 
 ## Reporting Rules
 

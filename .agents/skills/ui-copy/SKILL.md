@@ -15,12 +15,13 @@ Apply `docs/UI-COPY.md` to every user-visible string you add or change.
    git diff origin/main... -- web/src/i18n/en.ts web/src/i18n/pl.ts web/src/i18n/de.ts
    git diff origin/main... -- 'web/src/**/*.tsx'
    git diff origin/main... -- rust/crates/brulion-tr/src/catalog.rs 'rust/crates/**/*.rs'
-   git diff origin/main... -- 'blood/packages/brulion_desktop_ui/*.blood' 'mobile/shared/src/**/*.kt' 'mobile/androidApp/src/**/*.kt' 'contracts/i18n/*'
+   git diff origin/main... -- 'blood/packages/brulion_ui_state/i18n.blood' 'blood/packages/brulion_desktop_ui/*.blood' 'mobile/shared/src/**/*.kt' 'mobile/androidApp/src/**/*.kt' 'contracts/i18n/*'
    ```
 
    Scan `.tsx` diffs for hard-coded user-visible literals in text nodes, `placeholder=`, `title=`,
-   `aria-label=`, and `alt=`, Rust diffs for new or edited `tr!(` calls, Blood `pkg/ui` diffs
-   (`blood/packages/brulion_desktop_ui/views.blood`, `blood/packages/brulion_desktop_ui/model.blood`),
+   `aria-label=`, and `alt=`, Rust diffs for new or edited `tr!(` calls, Blood diffs
+   (`blood/packages/brulion_ui_state/i18n.blood`, `blood/packages/brulion_desktop_ui/views.blood`,
+   `blood/packages/brulion_desktop_ui/model.blood`),
    and Kotlin Compose diffs
    (`mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileApp.kt`,
    `mobile/shared/src/commonMain/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileController.kt`)
@@ -32,7 +33,7 @@ Apply `docs/UI-COPY.md` to every user-visible string you add or change.
    - *Terms* (established `en` / `pl` / `de` terms; German uses *Lernkarten*, never *Karteikarten*)
    - *Punctuation* (`…` U+2026, language quotes “ ” / „ ” / „ “, spaced ` — `, `·`, `→`, full stops)
    - *Errors and empty states* (`Could not …` / `Nie udało się …` / `… konnte nicht …`; one-line empty states)
-   - *No hard-coded strings* (for native Phase 1 UI strings not yet wired to `contracts/i18n/`, still
+   - *No hard-coded strings* (for native UI strings not yet wired to `contracts/i18n/`, still
      enforce sentence case, clean singular/plural forms, no raw metadata emoji, and honest status copy)
 
 3. **Verify parity and plurals:**

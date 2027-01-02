@@ -1,181 +1,134 @@
-# Extensions (Luau)
+# Extensions (WebAssembly Plugin Kernel)
 
-Brulion is scripted in [Luau](https://luau.org), a small, fast Lua with optional types. An
-**extension** is a script that adds commands to the palette, views of its own — shown on their
-own, inside a page (a ```` ```view ```` block) or in the side panel —, macros that show a value in
-the text of any note (`{{ext:silownia/rekord Przysiad}}`), variables for templates and reactions
-to saves and changes, and that reads and writes the open notebook — and changes the running app
-itself: its theme, settings, toolbar, menus and status bar (`brulion.app`) — through one API, the table `brulion`.
-Extensions come from two places:
+Brulion runs **all** extensions and plugins inside its pure-Rust **WebAssembly Plugin Kernel**
+(`brulion-wasm-plugins` over `wasmi`, ABI v1/v2) — zero WASI imports, zero C/C++ scripting engine.
+An **extension / plugin** adds commands to the palette, views of its own (shown on their own, inside
+a page via a ```` ```view ```` block, or in the side panel), typed UI slots and `<BuiltIn />`
+decorators (`single`, `list`, `keyed`, `chain`, `wrap`), macros (`{{ext:silownia/rekord Przysiad}}`),
+template variables, reactions to saves and changes, scoped agent `toolsets` / capability `seams`,
+bounded `waterfall` middleware, and app customization (`brulion.app`) through one host API
+(`brulion`). Legacy Luau scripting (`mlua` / `luau0-src`) was **completely removed** in Plugin
+Kernel Stage 2 (#1357); see [docs/PLUGIN-KERNEL.md](PLUGIN-KERNEL.md) and
+[docs/WASM-PLUGINS.md](WASM-PLUGINS.md).
 
-* **the notebook itself** — pages tagged `#extension` (`#rozszerzenie`) whose ```` ```luau ````
-  blocks are code (docs/SYNTAX.md §13): the notebook carries its own code, edited, synced, linked
-  and versioned like any note. Saved, a page's code runs again at once;
-* **built in** — the **gym** (`silownia`), **habits** (`nawyki`), **flashcards** (`fiszki`), and
-  **AI assistant** (`asystent`), available as compiled **WebAssembly (WASM) plugins** under
-  `plugins/` + `brulion-wasm-plugins` (`wasmi`, 100% pure Rust across desktop, Android, CLI, and
-  browser WASM; see `docs/WASM-PLUGINS.md`), with Luau sources in
-  `rust/crates/brulion-extensions/builtin/` that can still be shadowed and edited as notebook pages;
+Plugins come from three sources:
+
+* **Built in** — the **gym** (`silownia`), **habits** (`nawyki`), **flashcards** (`fiszki`), and
+  **AI assistant** (`asystent`), shipped as reproducible compiled **WebAssembly (WASM) plugins**
+  under `plugins/` + `brulion-wasm-plugins` (identical across desktop, Android, CLI, and browser
+  WASM; see `docs/WASM-PLUGINS.md`). Bundled read-only gym data catalogs live in
+  `rust/crates/brulion-extensions/builtin/`.
 * **WASM plugin notes in the special folder** — Markdown notes inside `Plugins/` (`Wtyczki/` in
   Polish, `Erweiterungen/` in German) carrying an embedded ```` ```wasm+gzip ```` / ```` ```wasm ````
-  base64 payload or a companion `wasm: <file>.wasm` link, packed with `brulion-cli wasm pack` and
-  executed inside `wasmi` over the exact same `brulion` API and `brulion.ui` view tree (see
-  `docs/WASM-PLUGINS.md`).
+  base64 payload or a companion `wasm: <file>.wasm` link, packed with `brulion-cli wasm pack` or
+  `brulion-cli plugin apply --vault-note` and executed inside `wasmi` over the exact same `brulion`
+  API and `brulion.ui` view tree (see `docs/WASM-PLUGINS.md`).
+* **Ephemeral session plugins** — compiled `.wasm` modules loaded strictly in memory for the current
+  session via `brulion-cli app load <id> --wasm <file.wasm>` (or `--project <dir>` to compile and
+  relink locally). Read-only plugins activate immediately; privileged permissions (`write`, `ai`,
+  `app`) stage for explicit UI approval.
 
-The idea is Emacs' and TiddlyWiki's: the program you use is made of code you can read and change
-from inside it. Emacs gives every user an init file and `eval-buffer`, a `*scratch*` buffer and a
-`*Messages*` log; TiddlyWiki keeps its own code in tiddlers, and a tiddler with a built-in one's
-title replaces it (a "shadow tiddler"). Brulion has the same pieces: extension pages, the Luau
-console, and the source of the built-in gym or habits as a page that then runs instead of the
-built-in code.
-
-The first part of this document is for whoever **writes** an extension; "Sandbox and limits",
-"Layers" and "Tests" at the end are for whoever changes Brulion. Users find the same in the app:
-the documentation notebook's pages **Extensions**, **Extension API** and **Extension recipes**
-(`docs/guide/en/`, in Polish `docs/guide/pl/`: **Rozszerzenia**, **API rozszerzeń**, **Przepisy
-na rozszerzenia**; in German `docs/guide/de/`). Every ```` ```luau ```` example here and there is
-run by `rust/crates/brulion-extensions/tests/docs.rs`, which also checks that this document and the
-pages name every function of `brulion`, while `tests/scripts/tst_extensions_manifest.py` checks
-`tests/scripts/extensions-api-manifest.json` against the Rust engine and the running app's gaps.
+The first part of this document describes the **shared `brulion` host API contract** (historical
+API examples below illustrate the call semantics and return shapes; guest plugins call the exact
+same operations via `blood/packages/brulion_plugin_sdk/` or `plugins/brulion-plugin-sdk/`).
+"Sandbox and limits", "Current app status and known gaps", "Layers", and "Tests" at the end are for
+whoever changes Brulion. Users find the API overview in the documentation notebook (**Extensions**,
+**Extension API**, **Extension recipes** under `docs/guide/{en,pl,de}/`).
+`tests/scripts/tst_extensions_manifest.py` checks `tests/scripts/extensions-api-manifest.json`
+against the live WASM Plugin Kernel (`rust/crates/brulion-wasm-plugins/src/host_dispatch.rs`,
+`plugins/brulion-plugin-sdk/src/ui.rs`, `rust/crates/brulion-extensions/src/types.rs`, and
+`rust/crates/brulion-extensions/src/appapi.rs`) and the running app's gaps.
 
 | To … | read |
 |---|---|
-| write a first extension | [Quick start](#quick-start), [How the code runs](#how-the-code-runs) |
+| scaffold, test, and apply a Blood or Rust WASM plugin | [Quick start](#quick-start), [docs/WASM-PLUGINS.md](WASM-PLUGINS.md), [docs/PLUGIN-KERNEL.md](PLUGIN-KERNEL.md) |
 | look a function up | [The API (`brulion`)](#the-api-brulion), [Commands](#commands), [Views](#views), [Macros](#macros), [Hooks](#hooks), [Questions](#questions), [Settings](#settings), [Timers](#timers), [Notifications](#notifications), [Shared code](#shared-code), [AI](#ai-brulionai) |
 | show a value in a note, a view in a page or the side panel | [Macros](#macros), [Template variables](#template-variables), [View blocks and panels](#view-blocks-and-panels) |
 | copy something that works | [Recipes](#recipes) |
-| find out why it does not work | [Errors](#errors), [Troubleshooting](#troubleshooting), [The Luau console](#the-luau-console) |
-| know what a page may do and when it runs | [Extensions in the notebook](#extensions-in-the-notebook), [Sandbox and limits](#sandbox-and-limits) |
-| use an extension in another notebook | [Sharing between notebooks](#sharing-between-notebooks) |
+| find out why it does not work | [Errors](#errors), [Troubleshooting](#troubleshooting), [Plugin console (Blood Scratch / REPL)](#plugin-console-blood-scratch--repl) |
+| know what a plugin may do and when it runs | [Extensions in the notebook](#extensions-in-the-notebook), [Sandbox and limits](#sandbox-and-limits) |
+| use a plugin in another notebook | [Sharing between notebooks](#sharing-between-notebooks) |
 | change the app itself — its theme, settings, toolbar, menus, what it shows | [The app (`brulion.app`)](#the-app-brulionapp) |
 | write one as an AI agent, from the command line | [Written by an AI agent](#written-by-an-ai-agent) |
 | let an AI agent change the running app, at once | [Live code](#live-code) |
 
 ## Quick start
 
-1. The palette's **New extension** (or Settings → Extensions → **New extension**) writes
-   `Extensions/My extension.md` (`Rozszerzenia/Moje rozszerzenie.md` with a Polish interface) with
-   a command, a view and a hook to start from, approves it on this device and opens it.
-2. The smallest extension is a page with the tag and one code block:
+Brulion's default plugin language is **Blood (`v0.0.30`)** (`.claude/rules/blood.md`,
+`.agents/skills/blood-dev/SKILL.md`), with **Rust** (`edition 2024`, `plugins/brulion-plugin-sdk/`)
+also supported as a first-class guest SDK.
 
-   ````markdown
-   ---
-   tags: [extension]
-   description: My first extension.
-   ---
-   ```luau
-   brulion.command("hello", function(ctx)
-       return "Hello! Today is " .. brulion.today()
-   end, { label = "Hello" })
+1. **Scaffold a standalone ABI v2 plugin**:
+
+   ```sh
+   brulion-cli plugin new my-plugin --lang blood   # or --lang rust
    ```
-   ````
 
-3. Run **Hello** from the palette (Ctrl+K): the text the function returns shows as a message.
-4. Change the code. When the page is saved (the editor saves by itself), Brulion loads it again
-   **at once**; an error names the page's line, and the version before it keeps running.
-5. Try the API in the **Luau console** (the palette): `brulion.today()`, `#brulion.pages()`,
-   `brulion.query("type:tasks status:open").total`. **Run Luau block** (the palette, the caret in a
-   ```` ```luau ```` block of any page) evaluates that block there.
+2. **Check and test it** (zero-WASI Section-2 import audit, `validate_manifest_v2`, guest unit
+   tests, and dry-run `wasmi` smoke checks):
 
-What the page may do beyond reading is written in its properties: `permissions: [write]` to change
-notes, `ai` to ask a model ("Extensions in the notebook" below).
+   ```sh
+   brulion-cli plugin check ./my-plugin
+   brulion-cli plugin test ./my-plugin
+   ```
+
+3. **Pack into your notebook or hot-swap into the running app**:
+
+   ```sh
+   # Durable Markdown plugin note inside Plugins/ (never auto-approves in ext-approvals.json):
+   brulion-cli --vault ~/Notes plugin apply ./my-plugin --vault-note
+
+   # Or ephemeral session load into the running desktop app:
+   brulion-cli app load my-plugin --project ./my-plugin
+   ```
+
+4. **Try snippets interactively** on desktop via **Extensions → Plugin console** (or
+   `brulion-cli app eval`) when an external `blood` toolchain is installed (read-only by default
+   unless `--allow-write` is passed).
+
+See [docs/WASM-PLUGINS.md](WASM-PLUGINS.md) for full Blood, Rust, TinyGo, Zig, C, and
+AssemblyScript guest examples.
 
 ## How the code runs
 
-* **Loading.** The page's code — every ```` ```luau ```` block, in order, as one script — runs once
-  from top to bottom whenever it is loaded: when the notebook opens, when the page is approved or
-  changed, after "Reload extensions". This is where it defines its functions and **registers**
-  them: `brulion.command`, `brulion.view`, `brulion.on`. Code at the top level runs on every load (every save of the
-  page), so it should only set things up; it cannot ask a question or a model (`brulion.ask`, `brulion.choose`,
-  `brulion.form`, `brulion.ai` are errors while loading).
-* **Calls.** Afterwards Brulion calls what was registered: a command when it is chosen, a view's
-  function whenever the view is drawn, an action when its control is tapped, a hook when its
-  event happens. Every call has its own time limit (5 s in the app, 2 s in the console, not counting the time it waits for an
-  answer) and ends with a value or an error ("Errors" below).
-* **State.** The script's variables stay in memory between calls — until its code is loaded again
-  (the page changed, the extension was switched off and on, "Reload extensions", another
-  interface language), the notebook is closed or the app quits. Nothing else is kept: what has to
-  survive belongs in the notebook (`brulion.write`, `brulion.appendToJournal`).
-* **One at a time.** One call executes at a time; a call that waits for an answer (a question, a
-  model) lets others run meanwhile, and a hook never interrupts a call.
-* **Apart.** Every extension has its own global variables and its own `brulion`; one extension cannot
-  see or change another's, the standard library or `brulion` itself. Code shared between extensions
-  ("Shared code") runs in each of them as a copy of its own.
-* **What the top level returns** is no result: a page of shared code returns its table there,
-  which its own load ignores and `brulion.require` gives the extensions that use it.
+* **Loading.** On notebook open, plugin approval, or reload, `wasmi` instantiates each `.wasm`
+  module with zero WASI imports, calls `brulion_abi_version()` (`1` or `2`), and reads
+  `brulion_manifest()` (64 KiB cap). ABI v2 validates `declaredCaps` against granted permissions
+  and checks `requires` for dependency cycles before registering anything.
+* **Calls.** Afterwards Brulion invokes `brulion_call` with `{"kind","name","action","params"}`:
+  a command when chosen, a view whenever drawn, an action when tapped, a hook when its event fires,
+  or a tool/seam/middleware step. Every call is bounded by `wasmi` fuel metering (5 s / 500 M
+  instructions default; 2 s in console; 50 M for macros; `<= 250 ms` per middleware step).
+* **Generations & atomic rollback.** Every active instance owns a monotonically increasing `gen_id`.
+  Reloading stages and validates the new generation before swapping; on any compile, import,
+  manifest, or init error, the previous generation keeps running untouched and the failed candidate
+  is discarded.
+* **Apart.** Each plugin runs in its own isolated `wasmi::Store` (64 MiB linear memory cap) with
+  zero access to files, sockets, environment variables, or the OS clock outside `Host`.
 
-```luau
-local runs = 0                          -- kept until this code is loaded again
+## Retired Luau runtime (removed in Stage 2)
 
-brulion.command("count", function(ctx)
-    runs += 1
-    return `Run {runs} since the code was loaded`
-end, { label = "Count the runs" })
-```
+Luau (`0.748`) was **completely removed** in Plugin Kernel Stage 2 (#1357):
 
-## Luau in Brulion
-
-Luau 0.748 (stock via `mlua` / `luau0-src` `0.24.1+luau748` in `rust/Cargo.lock`; see
-`rust/crates/brulion-extensions/src/lib.rs`). It is Lua 5.1 plus: `continue`, `+=` and `..=`, `if … then … else …`
-as an expression, string interpolation `` `Today: {brulion.today()}` `` (a literal brace is `\{`),
-`for i, v in list do` without `ipairs` / `pairs`, `//` (floor division) and optional type
-annotations (`local n: number = 0`). `src-tauri/src/main.rs` pins `LC_NUMERIC=C` at startup so
-numbers keep `.` regardless of system locale.
-
-* **Type checking is not active in the Rust build** ("Types" below): `brulion.d.luau` exists for
-  external Luau tooling, while the in-app checker uses `NoTypeChecker` until a Rust binding to
-  Luau's C++ Analysis library exists.
-* **Colours.** A ```` ```luau ```` (or ```` ```lua ````) block of any page — an extension page's
-  code — is shown in Luau's colours, as edited and as read, and so is such a fence in the source
-  mode: keywords, `nil` / `true` / `false`, the library's globals and `brulion` with its fields, the name
-  a `function` statement defines, numbers, strings (an interpolation's braces apart) and comments
-  (`rust/crates/brulion-syntax/src/luau.rs`: a lexer of one line that carries long strings and
-  comments to the next).
-* **The library**: `string`, `table`, `math`, `utf8`, `bit32`, `buffer`, `vector`, `coroutine`,
-  `os.date` / `os.time` / `os.clock` / `os.difftime`, `debug.traceback` / `debug.info`, and the
-  base functions (`pcall`, `error`, `assert`, `tonumber`, `tostring`, `type`, `select`, `next`,
-  `unpack`, `setmetatable` …). Not there: `io`, `require`, `load` / `loadstring` / `dofile`,
-  `os.execute` / `os.getenv` / `os.remove`, `string.dump`, `collectgarbage` (`gcinfo()` tells the
-  memory in use), the rest of `debug`. `print(…)` writes to the Luau console.
-* **Text is UTF-8 bytes.** `#s` counts bytes (`#"żółw"` is 7), `string.upper` and the pattern
-  classes `%a`, `%w`, `%l`, `%u` know ASCII only, `<` compares bytes. For people's text use
-  `utf8.len(s)` (characters), `brulion.fold(s)` (to compare and search whatever the case and the
-  diacritics) and `brulion.sorted(list)` (alphabetical order, Polish letters in their places).
-* **Numbers** are written with `.` whatever the device's language (`82.5`, `tonumber("82.5")`,
-  `string.format("%.1f", x)`). A number from a note may have a comma:
-  `tonumber((s:gsub(",", ".")))`. Show numbers with `brulion.formatNumber`.
-* **Dates** are text: `brulion.today()` gives `"2026-11-13"`, and such dates compare with `<` as they
-  should. `brulion.now()` is the local date and time, `brulion.addDays` / `brulion.addMonths` move a date
-  ("Helpers"); `os.date` and `os.time` follow the system's clock, not the app's.
-* **Patterns backtrack**: `^(%d+[,.]?%d*)%s*(%a+)` on a line of 20 000 digits is quadratic
-  (seconds, then the time limit). Read long input in anchored steps.
+* Dependencies, the VM engine, `brulion.d.luau`, the `typecheck.rs` trait, the syntax lexer, and
+  the `LC_NUMERIC=C` startup workaround in `src-tauri/src/main.rs` are gone.
+* Legacy Luau endpoints (`extension check/run/eval/settings`, `app load --file/--code`,
+  `file:*.luau`, and ```` ```luau ```` notes) return explicit `luau_removed` errors rather than
+  executing scripts.
+* Blood syntax highlighting lives in `rust/crates/brulion-syntax/src/blood.rs`.
+* Some illustrative code blocks in the API reference sections below retain concise pseudo-script
+  syntax to show parameter names and return shapes of the shared `brulion.*` host contract; guest
+  code should always be written against `blood/packages/brulion_plugin_sdk/` or
+  `plugins/brulion-plugin-sdk/`.
 
 ## Types
 
-The legacy Luau declaration file (`brulion.d.luau`) and `typecheck.rs` trait were removed in Plugin Kernel Stage 2 along with the Luau VM. WebAssembly plugins built in Blood or Rust are statically type-checked by their own compilers (`blood check` / `cargo check`). `brulion.checkExtension` remains an explicit honest gap until static WASM ABI v2 manifest/capability validation replaces it.
-
-* **Nonstrict** by default when run under a Luau checker: unknown globals and functions
-  (`brulion.raed`, `brulion.ui.colum`), a call with a wrong count of arguments, a `nil` called.
-  `--!strict` as the first line checks every annotation too (`local n: number = brulion.today()` is a
-  warning there); `--!nocheck` turns it off for a page.
-* **Lints** that point at mistakes: code that cannot be reached, a local used before it has a
-  value, a duplicate key of a table, a format string that does not fit its values, `a and b or c`
-  that can mislead … (not the ones about style: unused locals, shadowing).
-* `brulion.checkExtension` and `brulion-cli extension check` reserve the `types` field
-  (`[{line, column, message, kind}]`), which is empty until a `TypeChecker` implementation is
-  wired in Rust.
-* **Where.** Not active in the current Rust desktop, Android, CLI, or browser builds. The table
-  below keeps the historical size measurement of Luau's C++ Analysis library from 2026-11-20 for
-  reference:
-
-  | Platform | VM + compiler | with the type checker | added (compressed) |
-  |---|---|---|---|
-  | desktop (x86_64, Clang) | 1.17 MB | 5.22 MB | 4.0 MB (1.7 MB) |
-  | Android (arm64, GCC's code as an estimate of the NDK's Clang) | 1.31 MB | 4.99 MB | 3.7 MB (1.6 MB) |
-  | browser (wasm32, Emscripten, wasm exceptions) | 0.85 MB | 3.42 MB | 2.6 MB (0.8 MB) |
-
-  Those numbers were measured on the earlier C++ build; in the current pure-Rust build,
-  `NoTypeChecker` is used on every platform (no warnings, the code runs as everywhere).
+The legacy Luau declaration file (`brulion.d.luau`) and `typecheck.rs` trait were removed in
+Plugin Kernel Stage 2 along with the Luau VM. WebAssembly plugins built in Blood or Rust are
+statically type-checked by their own compilers (`blood check` / `cargo check`), and
+`brulion-cli plugin check` enforces zero-WASI import validation plus ABI v2 manifest and
+`declaredCaps` checking. `brulion.checkExtension` remains tracked in [Current app status and known gaps](#current-app-status-and-known-gaps)
+below until a dedicated `e2e_smoke.wasm` desktop E2E assertion covers it.
 
 ## The API (`brulion`)
 
@@ -294,7 +247,7 @@ brulion.command("outline", function(ctx)
         table.insert(lines, string.rep("  ", depth) .. block.text)
     end)
     print(table.concat(lines, "\n"))
-    return `{#lines} blocks of {ctx.page} are in the Luau console`
+    return `{#lines} blocks of {ctx.page} are in the Plugin console`
 end, { label = "Print this page's outline" })
 ```
 
@@ -455,7 +408,7 @@ end, { label = "Mark the first TODO as seen" })
 | `brulion.fromUtc(iso)` | such a moment (`"…Z"`, `"…+01:00"`, with or without milliseconds) as the local `"2026-11-20 18:30"`; `nil` for anything else, a time without its zone too |
 | `brulion.lang()` | the language to write notes in: one of the app's, `"en"`, `"pl"` or `"de"` (the built-in extensions write English for any but Polish) |
 | `brulion.uiLang()` | the interface's language (labels, messages): `"en"`, `"pl"` or `"de"`. The app gives both the interface's language today; ask each for what it means |
-| `brulion.log(text)`, `print(…)` | a line in the Luau console and in the event log, under the extension's name (at most 4000 characters). `print` joins its values with tabs and writes a table as `table`: build the text yourself |
+| `brulion.log(text)`, `print(…)` | a line in the Plugin console and in the event log, under the extension's name (at most 4000 characters). `print` joins its values with tabs and writes a table as `table`: build the text yourself |
 | `brulion.status(text?)` | what the running command is doing now, for the user to see while it waits (a question, a model): "Reading “Home”…". The AI chat shows it under the AI's dots (the assistant says what each tool does); elsewhere nothing shows it yet. Whitespace made single, at most 300 characters; `""` or nothing clears it. Not a text: an error |
 | `brulion.timer(seconds, label?)`, `brulion.timer(seconds, { label, message })` | starts the extension's own timer (1 … 86 400 s): its countdown shows in a banner under the top bar in every view; at the end a notification "`label` is over" with `message` (else the app's words), the message as a toast, and the extension's `"timer"` hooks ("Timers") |
 | `brulion.stopTimer()` | ends the extension's timer without a word |
@@ -503,7 +456,7 @@ give it. The app's VM is started for this only when the notebook has such an ext
 control lists the same as `ext.<extension>.<name>` and `extview.<extension>.<name>`, `<extension>`
 being the id of `extensions.list` (`page:Extensions/Word count.md`), and runs one with
 `brulion-cli app command <id>`. The browser edition runs the commands of the built-ins and of WASM
-plugins, with their questions; Luau of the notebook does not run there and offers nothing.
+plugins, with their questions; legacy Luau was removed in Plugin Kernel Stage 2.
 
 The function gets one table, `ctx`:
 
@@ -866,17 +819,16 @@ keeps what is costly to compute). An event is a control's **action**: its name a
 actions and its `args`, plain data stored with the drawn view and given back with what the user
 chose (`value`: a stepper's number, an input's text, a select's option, a slider's value, a date,
 a toggle's state). An action changes the notebook or the extension's state and may answer with a
-toast; the view is drawn again at once. Nothing else crosses: no callbacks into Luau while
-drawing, no element objects kept by the extension, no Luau run by a tap other than the action — so
+toast; the view is drawn again at once. Nothing else crosses: no callbacks into WASM while
+drawing, no element objects kept by the plugin, no guest code run by a tap other than the action — so
 the sandbox and the permissions do not change ("Sandbox and limits"): drawing reads a tree of
 data, an action is a call like a command's.
 
 **Identity.** A view drawn again with lines of the same kinds in the same order changes them in
 place: a field being typed into keeps its text, its caret and the touch keyboard, a scrolled list
-its place. Atrament keys each line's elements by its index and kind (a line of another kind is a
-new element), the QML list by its delegates (dataChanged).
+its place.
 
-**The tree, typed.** The render function's result is parsed once, where it comes in from Luau,
+**The tree, typed.** The render function's result is parsed once, where it comes in from the plugin,
 into a typed tree of lines (`rust/crates/brulion-extensions/src/viewtree.rs`, `parse_view`): each
 line one kind with its own fields (a stepper's value, step and unit; a month's days, each with its
 state and its action), each tap a typed target — the view's action with its args, another view
@@ -913,11 +865,10 @@ and a timer. These nodes let any extension render the same page chrome without c
 that drew a page's title with `heading` and `text` and tabs with `open`s keep working; `header` and
 `tabs` draw them as the built-ins do.
 
-**Types.** `rust/crates/brulion-extensions/builtin/brulion.d.luau` declares every node's function
-with its arguments for external Luau checkers (`rust/crates/brulion-extensions/tests/docs.rs` checks
-the examples). The in-app Rust build currently ships `NoTypeChecker` ("Types" above). The options
-are loose tables there: what the typed tree does not know is left out where the tree is parsed (a
-misspelt option draws as if it were not given).
+**Types.** Guest UI builders are typed directly in `blood/packages/brulion_plugin_sdk/ui.blood`
+and `plugins/brulion-plugin-sdk/src/ui.rs` (the legacy `brulion.d.luau` declaration file and
+`docs.rs` example runner were removed in Plugin Kernel Stage 2). What the typed tree does not know
+is left out where the tree is parsed (a misspelt option draws as if it were not given).
 
 ## Macros
 
@@ -961,7 +912,7 @@ brulion.macro("open", function(ctx)
 end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, example = "projekt" })
 ```
 
-* **Never waiting.** Drawing a page never runs Luau: the app keeps every macro's value
+* **Never waiting.** Drawing a page never runs guest WASM code: the app keeps every macro's value
   (`rust/crates/brulion-extensions/src/macros.rs`, `MacroCache`) and shows it — "…" until the first one is there — while it
   computes the macros asked for after the frame that asked, a slice of 25 ms at a time.
 * **Kept current.** A call is recorded with what it read of the notebook (`Reads`: the notes it
@@ -984,7 +935,7 @@ end, { description = "Open tasks, of a tag or all of them", args = { "tag" }, ex
   extension's code to approve, as "Read and run" on its page does (ShellExtensionApproval: "Run
   this version" approves the version read), asks to switch it on, opens the code at its error, or
   says that no running extension offers it (ShellMacroDialog). An error is in the
-  Luau console and the event log too.
+  Plugin console and the event log too.
 * **Wherever the app shows a note's text.** The rows of the Tasks view, the linked references (and
   a tag's blocks), the results of a ```` ```query ```` or ```` ```dataview ```` block and the cells
   of a database view show a macro as the editor does: from the same cache, for the note the macro
@@ -1084,9 +1035,9 @@ waits for the model (`brulion.ai`) lets the others go on; the next calls of the 
 their turn. A notebook in which nothing calls `brulion.on` keeps no record of what changed and
 starts no thread for it.
 
-**Where they run.** In the desktop and the Android app, for Luau and for WASM plugins (the
+**Where they run.** In the desktop and the Android app, for WASM plugins (the
 manifest's `hooks`, docs/WASM-PLUGINS.md), while the app runs. **The browser edition runs no
-hooks**, not those of WASM plugins either. `brulion-cli extension run --hook` runs one by hand.
+hooks**, not those of WASM plugins either. (Legacy `brulion-cli extension run --hook` returns `luau_removed`.)
 
 **What a reaction may write.** The hooks of one extension make at most 5 000 writes and add at most
 4 MB to the notebook in an hour, and ask the model (`brulion.ai`) at most 30 times; the write or the
@@ -1302,7 +1253,7 @@ values stay.
   use `brulion-cli extension settings` for those. An extension loaded for a run has no
   **Approve** button either: it runs without the notebook's approval and nothing of it is in the
   notebook to approve.
-* Every host reads and writes the same values. The desktop app's Luau/WASM VM worker
+* Every host reads and writes the same values. The desktop app's WASM VM worker
   (`src-tauri/src/extensions_vm/`, the commands and views of the Extensions view and of a
   built-in's page) opens the notebook on the device state folder `AppShell` resolved for it
   (`VmNotebook`: `<app data>/vaults/<id>`, the one `brulion-cli` uses), reads `store.json` again
@@ -2080,7 +2031,7 @@ end, { label = "Pirate", chat = true })
 `brulion.app` is the running app itself: what it shows, its commands, the device's settings and the
 notebook's, its theme and its UI — the Emacs idea taken to the app's window. An extension reads all of it; changing it
 needs the permission **`app`** (`permissions: [app]`, Polish `aplikacja`), which the approval shows
-as "change the app". The Luau console has it (what is typed there is the user's own), and so has
+as "change the app". The Plugin console has it (when **Allow writes** / `--allow-write` is enabled), and so has
 live code an agent sends ("Live code" below).
 
 | Function | |
@@ -2321,7 +2272,7 @@ brulion.app.contribute("bottomNav", { id = "bookmarks", label = "Bookmarks", ico
 
 `brulion.app.inputRule({ match, replace, word? })` replaces text as it is typed in the block editor and in source mode —
 `->` becomes `→` the moment `>` is typed, as a word processor's autocorrect. The rule is a
-declaration the app keeps: typing never waits for Luau, and no code of the extension runs while
+declaration the app keeps: typing never waits for guest WASM code, and no code of the plugin runs while
 the user writes.
 
 * `match` is the text just typed before the caret (1 … 32 characters of one line, compared as
@@ -2506,7 +2457,7 @@ Word count:9: brulion.replaceBlock: stale: the block changed since it was read (
 * Where it shows: a command's or an action's as a message ("The extension failed: …"), a view's in
   the view's header ("The view could not be drawn: …"), a hook's in the console only, a loading
   error on the page's state line and in Settings → Extensions — with the line, and a button to it.
-  Every error is also in the Luau console and in the event log.
+  Every error is also in the Plugin console and in the event log.
 
 | Message | Means |
 |---|---|
@@ -2652,203 +2603,115 @@ end, { label = "Errors, caught and raised" })
 
 ## Extensions in the notebook
 
-A page is an extension when its page-level tags have `rozszerzenie` or `extension` (frontmatter
-`tags:` or a `tags::` line; a `#rozszerzenie` inside a block does not count). Its code is every
-```` ```luau ```` (or ```` ```lua ````) block, in order, also inside a list item as Logseq writes it;
-prose, headings and other blocks around it are documentation (literate programming, as an
-Emacs `config.org`). The page's properties (docs/SYNTAX.md §13), in English or Polish:
+Legacy `#extension` / `#rozszerzenie` Luau pages (```` ```luau ```` / ```` ```lua ```` blocks) are
+no longer executed since Plugin Kernel Stage 2 (#1357): attempting to run, check, eval, or load
+them returns `luau_removed`. Executable notebook plugins are now **WebAssembly plugin notes** inside
+the special folder (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) carrying a ```` ```wasm+gzip ```` /
+```` ```wasm ```` base64 payload or a companion `wasm: <file>.wasm` file (see
+[docs/WASM-PLUGINS.md](WASM-PLUGINS.md)).
 
 | Property | |
 |---|---|
-| `tags: [extension]` (`rozszerzenie`) | makes the page an extension |
+| `tags: [plugin, wasm]` | marks a note in `Plugins/` / `Wtyczki/` / `Erweiterungen/` as a WASM plugin |
 | `permissions: [write, ai, app]` (`uprawnienia: [zapis, ai, aplikacja]`) | what it may do beyond reading: `write` (`zapis`) changes notes, `ai` asks a model, `app` (`aplikacja`) changes the app — its settings, theme, UI items, what it shows ("The app (`brulion.app`)"). An unknown word is reported and grants nothing |
 | `description: …` (`opis:`) | shown in Settings → Extensions |
-| `overrides: silownia` (`zastępuje:`) | the built-in extension the page replaces |
+| `overrides: silownia` (`zastępuje:`) | the built-in plugin the note replaces |
+| `sha256: …` | SHA-256 of the decoded `.wasm` bytes and sorted permissions |
+| `wasm: my-plugin.wasm` | optional companion `.wasm` filename inside the same special folder |
 
-* **Its id** is its title folded ("Licznik słów" → `licznik-slow`): commands are
-  `ext.licznik-slow.<name>`. Two pages with one id: the first by path runs, the other says so.
-* **Line numbers**: the code is loaded with every other line of the page blanked, so an error names
-  the page's own line ("Licznik słów:14: attempt to index nil") — in Settings, in the page's state
-  line, in the console and the event log. The page's state line has a button to that line.
-* **Approval, per notebook.** Code can arrive from anywhere: a sync, an import, a shared folder. A
-  page's code runs only after it has been approved (Settings → Extensions, or "Read and run" on the
-  page's state line). In the current app, approvals are stored in `.brulion/ext-approvals.json`
-  inside the notebook (`rust/crates/brulion-app-shell/src/extensions_m9b.rs`), not in `LocalStore`;
-  the hash covers the entire page (so even changing prose around the code requires a new approval),
-  and saving a page in the app's own editor does not automatically re-approve it.
-* **The version that was read.** "Read and run" first shows the code (`web/src/shell/ShellExtensionApproval.tsx`):
-  the lines added and removed against the version approved before — or all of it when new, or what
-  a page overriding a built-in changes — plus the permissions it asks for. **Run this version**
-  approves the hash of what was shown (`extensions.approveVersion` with `enable`): if the file
-  changed while it was read, nothing is approved, the dialog says so and shows the new version only
-  on "Show the new version". A request whose `path` does not match the extension or leaves the
-  notebook is refused. In the browser edition, which does not run Luau (`src-wasm/Cargo.toml`),
-  the dialog shows the code without the button. Any change to the file (a sync, another program,
-  an extension's `brulion.write`, or an edit in the editor) waits for approval again, and until it
-  is approved the extension does not run at all — neither the new code nor the one before it (a page
-  that overrides a built-in leaves the built-in code running meanwhile). The code is what the page
-  shows as code: `luau` blocks after the frontmatter the parser finds — nothing among the page's
-  properties runs.
-* **Live.** Whenever a page changes, its code is loaded again (only that extension; while a
-  question waits, after its answer); its commands and views follow, its variables start anew and
-  its calls waiting for an answer are dropped. A save that does not load (a syntax error, an error
-  at the top level) keeps the version before it running and shows the error: half-written code
-  never takes a working extension away. "Reload extensions" (the palette) starts every extension
-  in a fresh VM.
-* **Its state** shows in the page's bottom-left corner and in Settings → Extensions: runs (with its
-  commands, views and reactions counted), an error with its line, new or changed elsewhere ("Read and run"),
-  off on this device, another page has the same name, the built-in one it replaces is off, no
-  ```` ```luau ```` block yet.
-* **Switched off** on this device in Settings → Extensions (`extensions/off`).
-* **Built-ins as pages.** "Edit the code" of the gym, the habits, the flashcards or the AI assistant
-  (Settings → Extensions; the assistant's in Settings → AI) writes its source into `Rozszerzenia/Siłownia.md` /
-  `Rozszerzenia/Nawyki.md` / `Rozszerzenia/Fiszki.md` / `Rozszerzenia/Asystent AI.md` (`Extensions/Gym.md`,
-  `Extensions/Habits.md`, `Extensions/Flashcards.md`, `Extensions/AI assistant.md` in an English notebook):
-  `zastępuje: silownia` (`nawyki`, `fiszki`, `asystent`), one
-  ```` ```luau ```` block per section of the source under its heading. While that page exists and
-  is approved, the built-in runs from it — with its bundled data (`brulion.data`) — and a change there
-  works at once; "Restore" puts the page in the trash and the built-in code runs again. An
-  extension page titled like a built-in ("Siłownia", "Gym", "Nawyki", "Habits", "Fiszki",
-  "Flashcards", "Asystent AI", "AI assistant") overrides it too, as TiddlyWiki's shadow tiddlers. The built-in's switch still
-  decides whether it runs at all.
+* **Approval, per device.** Code arriving from sync, import, or `brulion-cli` never runs until the
+  user approves it in **Settings → Extensions** (or **Read and run**). Approvals are stored in
+  `.brulion/ext-approvals.json` (`rust/crates/brulion-app-shell/src/extensions_m9b.rs`).
+* **The version that was read.** "Read and run" opens `web/src/shell/ShellExtensionApproval.tsx`
+  showing the digest, permissions, declared capabilities, and declared commands/views/slots/seams.
+  **Run this version** approves the exact hash shown (`extensions.approveVersion` with `enable`);
+  if the file changed while open, approval is refused.
+* **Built-in plugins.** The four built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`) ship
+  as compiled `.wasm` modules embedded into every Brulion binary (`plugins/{nawyki,silownia,fiszki,asystent}`).
+  A WASM plugin note in `Plugins/` / `Wtyczki/` with `overrides: silownia` (or matching title)
+  replaces a built-in once approved and inherits its bundled data catalogs (`brulion.data`).
+* **Switched off** on this device in Settings → Extensions (`enabledExtensions` / `disabledExtensions`).
 
 ## Sharing between notebooks
 
-An extension is a page of its notebook: it syncs, it is versioned and it can be linked with it — and
-to use it in another notebook, it is copied there.
-
-* **Copy to another notebook** (Settings → Extensions, the row's copy button) lists the notebooks
-  this device knows (the recent ones of "Switch notebook", not the documentation) and writes the
-  page into the chosen one at the same path (`Rozszerzenia/Licznik słów.md`), with the extension
-  pages its code requires (`brulion.require` with the name written out, and theirs). The copy is
-  **approved there on this device** (the user chose to run that code; the hashes and the code go
-  into that notebook's device state, `extensions::approveInStore`): it runs as soon as that
-  notebook is opened here. Other devices of that notebook approve it as code from elsewhere.
-* A page there with the same text is left as it is; one with other text is replaced only after a
-  yes (its text stays in that notebook's history).
-* From then on the copies are two pages: a change of one reaches the other only by copying again.
-* `brulion-cli extension copy <name> --to <notebook> [--replace]` does the same from the command
-  line — and approves nothing (the command line never does).
-* An extension page is a Markdown file: it travels by any way a note does (an export, a file sent
-  by mail, a shared folder) and waits for approval wherever it arrives.
+A WASM plugin note is a normal Markdown file inside `Plugins/` (`Wtyczki/` / `Erweiterungen/`): it
+syncs, is versioned, and can be copied to another notebook (`brulion-cli extension copy <name> --to
+<notebook> [--replace]`). Copied notes are never auto-approved on the target notebook or device —
+the command line never writes `.brulion/ext-approvals.json`.
 
 ## Written by an AI agent
 
-The built-in **AI assistant** writes one when asked ("a command that counts today's words"): it
-reads this reference, checks the page and writes it with the user's yes ("AI" below). An agent
-outside the app (Claude Code, Codex, Hermes …) writes and tries extensions with `brulion-cli` or its MCP
-tools (docs/CLI.md "Extensions"), without the app:
+An AI agent outside the app (Claude Code, Codex, OpenCode…) builds, checks, tests, and applies
+**Blood (`v0.0.30`)** or **Rust** ABI v2 plugins with `brulion-cli` (docs/CLI.md "Extensions
+(WebAssembly Plugin Kernel)"):
 
-| Step | Command (MCP tool `brulion_extension_…`) |
+| Step | Command |
 |---|---|
-| read this reference, or a part of it | `extension docs`, `extension docs views` |
-| see what there is, learn from a built-in | `extension list`, `extension show silownia` |
-| try code over the notebook | `extension eval 'brulion.query("type:tasks status:open").total'` |
-| check a page text before writing it | `extension check "Word count" --stdin` — the error with the page's `line` |
-| write the page | `extension write "Word count" --code … --description … --permissions write` (or `--content`, the whole page); replacing one needs `--expect-hash` |
-| see what changed since it was approved here | `extension diff "Word count"` — the code against the version approved on this device |
-| its settings on this device | `extension settings "Gym"`, `--set rest=90` |
-| copy it to another notebook | `extension copy "Word count" --to ~/Notes/Work` (with the pages it requires; approves nothing) |
-| try a command, view, action or hook | `extension run "Word count" count --page Home`, `--view today --args '{…}'`, `--hook save --page Home`, `--answers '["…"]'` |
+| read this reference or embedded plugin docs | `extension docs [views]`, `wasm docs [plugin] [--outline \| --section H]` |
+| list built-in and vault plugins / inspect kernel | `wasm list`, `wasm inspect [--app]`, `plugin inspect [--app]` |
+| inspect profiles, seams, presets, toolsets | `wasm profile`, `wasm seams`, `wasm presets`, `wasm toolset <key> --scope …` |
+| scaffold a standalone ABI v2 plugin | `plugin new <name> --lang blood\|rust` |
+| validate zero-WASI + ABI v2 manifest | `plugin check <path>` |
+| run guest tests + dry-run `wasmi` smoke checks | `plugin test <path>` |
+| test a packed plugin note or built-in | `wasm check <name>`, `wasm run <name> [<command>] [--view V] [--args '{…}']` |
+| pack into a durable vault note (no auto-approve) | `plugin apply <path> --vault-note` or `wasm pack <file>` |
+| inspect approval diff / copy to another notebook | `extension diff <name>`, `extension copy <name> --to ~/Notes/Work` |
 
-Every check and run is a fresh engine with the limits below, over the notebook as it is, and
-**writes nothing**: `NotebookHost`'s dry run (`Options::dryRun`) computes each write with the same
-edits and returns it as a diff; `brulion.ai` gets an error; `print` comes back as `printed`. The page
-`extension write` makes is code "changed elsewhere": it runs in the app only once the user approves
-it there, like code from a sync — the command line never approves anything.
+Legacy Luau commands (`extension check`, `extension run`, `extension eval`, `extension settings`)
+return `luau_removed` (exit 2). `plugin apply --vault-note`, `wasm pack`, and `plugin export` never
+approve plugins automatically.
 
 ## Live code
 
-An AI agent working with the user — Claude Code, Codex, OpenCode in a terminal, or in Brulion's
-AI chat — can change the **running app** at once, without writing a page and waiting for its
-approval: try a theme, put a button into the top bar, change a setting, add a command, look at the
-result in a screenshot, and go on. It reaches the app through the remote control
-(docs/CLI.md "Remote control", "Live changes"): `brulion-cli app …`, the MCP tools
-`brulion_app_…` of `brulion-cli mcp --app-control`, or — for an agent of the AI chat set up with
-"Let it change the app" — the same tools with a token the app gave that agent alone.
+An AI agent working with the user can load ephemeral session WASM plugins, inspect the live kernel,
+set theme tokens and settings, and evaluate Blood Scratch / REPL snippets through the remote control
+(docs/CLI.md "Remote control", "Live changes"): `brulion-cli app …` or `brulion-cli mcp --app-control`.
 
-| To … | `brulion-cli` (MCP tool `brulion_app_…`) |
+| To … | `brulion-cli` |
 |---|---|
-| run Luau in the app's engine, as the console does | `app eval 'brulion.app.state().view'`, `--extension <id>` in an extension's environment |
-| load an extension for this run of the app | `app load word-count --file wc.luau --title "Word count" --permissions write,app` |
-| take it out again (its page or built-in runs again) | `app unload word-count` |
-| see every extension, its state and errors | `app extensions` |
-| read what extensions print and their errors | `app console --since N` |
-| set a theme of the agent's own, over the extensions' | `app theme --tokens '{"accent":"#1f8a80","dark":{"bg":"#101418"}}'` |
-| change a device setting | `app set density '"compact"'`, `app settings` |
-| see the UI items extensions added | `app contributions --slot toolbar` |
-| read the window's items and their properties | `app inspect --depth 4 --properties` |
-| follow what happens (routes, messages, the console) | `app events --since N --wait 10000` |
-| see and undo what it changed | `app changes`, `app revert` |
+| evaluate a Blood Scratch / REPL snippet (read-only by default) | `app eval 'brulion.today()'` (`--allow-write` to permit writes) |
+| load an ephemeral WASM plugin for this session | `app load word-count --wasm wc.wasm --permissions write,app` (or `--project ./wc`) |
+| atomically hot-swap a Blood/Rust project into the app | `plugin apply ./word-count --app` |
+| promote an active ephemeral plugin into a vault note | `plugin export word-count` |
+| unload a live session plugin | `app unload word-count` |
+| see every plugin, its state, generation, and errors | `app extensions`, `wasm inspect --app` |
+| read plugin console output and errors | `app console --since N` |
+| set a theme override or device setting | `app theme --tokens '{"accent":"#1f8a80"}'`, `app set density '"compact"'` |
+| see contributed UI items / inspect DOM tree | `app contributions --slot toolbar`, `app inspect --depth 4 --properties` |
+| follow live events / undo live changes | `app events --since N --wait 10000`, `app changes`, `app revert` |
 
-* **Live code** (`load`) runs at once — the client was let in to change the app — with the
-  permissions it names, and **shadows** an extension page or a built-in of the same id while it is
-  loaded: an agent improving the gym loads `silownia` with its new code, and the built-in runs again
-  when it unloads. A version that does not load is refused with its error and line, and the version
-  before it (the agent's earlier one, else the page's) keeps running. Live code lives in memory
-  only: it is gone when the app quits or the notebook closes, and it never syncs. To keep it, the
-  agent writes the page (`brulion-cli extension write`), which then waits for the user's approval
-  as any code from elsewhere.
-* **Evaluations** (`eval`) run in the console's environment (its globals stay for the next one),
-  with the console's permissions; what the code prints comes back with its value, and the line in
-  the console shows the user what the agent ran. They cannot wait: a question or `brulion.ai` there is an
-  error.
-* **Visible and reversible.** Every live change — a setting, a theme, live code, a property — is in
-  a journal with what was there before. While there is one, the top bar shows **Live** with the
-  agents' names; its menu undoes everything (or one agent's changes), as `app revert` does.
-  The Extensions page shows live code as rows of their own ("Live", who sent it, Remove instead of a
-  switch: there is nothing in the notebook to switch on or to approve) and follows `load`, `unload`
-  and `reload` while it is open; a page or built-in that live code shadows keeps its row, with the
-  same mark and button. Code loaded again under the same name has the permissions of that `load`,
-  and ends the calls of the code before it that wait for a model.
+* **Ephemeral session plugins** (`app load --wasm` / `--project`) stay in memory only and clear on
+  restart or notebook switch. Read-only plugins activate immediately; privileged permissions (`write`,
+  `ai`, `app`) stage for explicit UI approval (`ShellExtensionApproval`). Legacy `--file` / `--code`
+  Luau flags are rejected with `luau_removed`.
+* **Visible and reversible.** Every live change is tracked in the live journal (`app changes` /
+  `app revert`). The top bar shows **Live** while live changes are active.
 
-## The Luau console
+## Plugin console (Blood Scratch / REPL)
 
-The palette's "Luau console" (route `console`): a line of Luau runs in an environment of its own
-with the notebook's `brulion` and the permissions to write and to use AI (what is typed there is the
-user's own). An expression shows its value (`brulion.today()`, `#brulion.pages({})`; tables as Luau literals),
-statements run, globals stay for the next line (Emacs' `ielm`); Up / Down go through the history.
-Below, as in Emacs' `*Messages*`: what extensions `print()` and `brulion.log`, their errors with lines,
-"loaded again". "Run Luau block" (the palette, in the editor) evaluates the ```` ```luau ```` block
-under the caret there — a block of any page, with the page's line numbers in errors — and shows the
-result as a message too (Emacs' `C-x C-e`). Code typed in the console may register commands and
-views (`brulion.command` …) until the extensions are reloaded; it cannot see an extension's variables.
-
-```text
-> brulion.today()
-2026-11-13
-> #brulion.pages()
-214
-> brulion.page("Home").tags
-{"project"}
-> for _, t in brulion.query("type:tasks status:open due:today").items do print(t.page, t.text) end
-Home	Pay the rent 📅 2026-11-13
-> rent = brulion.search("rent")[1]
-> rent.page .. ":" .. rent.line
-Home:7
-```
+The palette's **Plugin console** (**Extensions → Plugin console**, route `console`) shows output
+from WASM plugins (`print`, `brulion.log`, errors, generation swaps) and, on desktop builds with an
+external `blood` toolchain installed on `PATH` (or configured in **Settings → Extensions → Blood
+toolchain path**), evaluates **Blood Scratch / REPL** snippets inside `wasmi` (`timeout_ms = 2000`,
+`64 MiB`, zero WASI imports, read-only by default unless **Allow writes** / `--allow-write` is
+enabled). On Browser WASM, Android, or desktop machines without `blood`/`wasm-ld`, Brulion honestly
+reports `blood_toolchain_unavailable`.
 
 ## Troubleshooting
 
 | What happens | Why, and what to do |
 |---|---|
-| The command is not in the palette | The page's state line says why: an error (the version before it still runs, without the new command), "new or changed elsewhere" (press **Read and run**), off on this device, or another page with the same title. A command with `block = true` shows only while the caret is in an editor |
-| "new or changed elsewhere" after every sync | The file changed on another device or in the note editor: each device approves what it runs. Because the approval hash covers the entire page (and any companion `.wasm`), editing text around the code also asks for approval via **Read and run** |
-| It asks for approval after I added `permissions` | More permissions are a new approval, also on the device that wrote them |
-| `permission denied: write` | `permissions: [write]` is missing in the page's properties (frontmatter or a `permissions::` line), or misspelt: Settings → Extensions shows "May: change notes" when it is understood |
-| `attempt to index nil with …` | Something was not there: `brulion.read`, `brulion.page` and `ctx.block` are `nil` for what does not exist, a block has no `task` when it is no task, `ctx.page` is `""` outside a page |
-| `stale:` | The line changed after it was read. In a view, pass `ref` and `text` in the control's `args`; in a command, read the block again |
-| A check or a stepper does not show | They are drawn inside `brulion.ui.row` only |
-| "The view could not be drawn: … returned nothing" | `render` ended without `return`, or returned a text: return `brulion.ui.column({ … })` |
-| The view shows old numbers | `render` reads variables a hook or a command filled: read the notebook in `render` instead |
-| Polish letters sort or match wrongly | `table.sort`, `%a` and `string.lower` are ASCII: `brulion.sorted`, `brulion.fold`, `utf8.len` |
-| "The extension took too long" | One call has 5 s in the app (2 s in the console or CLI). Ask the index for less (`brulion.query` with filters and a limit instead of reading every page), do not read long text with backtracking patterns |
-| Nothing is printed | `print` writes to the Luau console (the palette), not to a message; a command's message is the text it returns |
-| A variable is gone | Variables live until the code is loaded again — every save of the page. Keep what must stay in a note (or in a setting: `brulion.setSetting`) |
-| "waits for approval" from `brulion.require` | The page of shared code changed on another device (or is new): read it and run it (Settings → Extensions); the extensions using it load again by themselves |
-| A hook writes the same line twice | Both devices' hooks answered: the second heard the first one's write through the sync. Answer `"app"` and `"extension"` only ("Hooks") |
-| A hook does not run | The app is locked, Restricted mode is on, the extension is off or its page changed since it was approved, the hook was taken off after three failures (the console says so) — or this is the browser edition, which runs none |
-| The command's shortcut does nothing | Settings → Keyboard shortcuts shows whose it is: the app's own commands and earlier ones win; give it another there |
+| `luau_removed` error | Legacy Luau scripting was removed in Plugin Kernel Stage 2 (#1357). Migrate the plugin to Blood (`v0.0.30`) or Rust with `brulion-cli plugin new` and pack it into `Plugins/` / `Wtyczki/` |
+| `blood_toolchain_unavailable` in Plugin console or `app eval` | No external `blood` toolchain (`blood` + `wasm-ld`) was found on `PATH` or in **Settings → Extensions → Blood toolchain path** |
+| The command is not in the palette | Check **Settings → Extensions** for load errors, pending approval (**Read and run**), disabled state, or missing `requires` dependencies |
+| "new or changed elsewhere" after sync | Each device approves `.wasm` hashes and permissions locally in `.brulion/ext-approvals.json` |
+| `permission denied: write` / `ai` / `app` | Missing permission in frontmatter / approval, or `declaredCaps` exceeds granted permissions (`brulion-cli plugin check` catches mismatches before loading) |
+| `stale:` | The line changed since its `ref` was read: read the block again before editing |
+| "The view could not be drawn" | The plugin returned an invalid node tree or trapped/timed out; wrapped `<BuiltIn />` slots fall back cleanly to the unwrapped host subtree |
+| "The extension took too long" | Exceeded `wasmi` fuel budget (5 s in app, 2 s in console, 250 ms per middleware step). Read less via `brulion.query` filters and use `ffi::call_host_as` |
+| Nothing is printed | `print` and `brulion.log` write to the Plugin console, not to a toast; return text from a command to show a toast |
+| A hook does not run | App is locked, Restricted Mode is on, plugin is off or awaiting approval, hook hit 3 consecutive failures, or you are in Browser WASM (which runs no reactions) |
+| The command's shortcut does nothing | Settings → Keyboard shortcuts shows which command owns it |
 
 ## Sandbox and limits
 
@@ -2876,8 +2739,11 @@ Home:7
 * **Luau was removed in Plugin Kernel Stage 2.** Extensions run exclusively as WebAssembly modules
   inside the pure-Rust `wasmi` interpreter (`rust/crates/brulion-wasm-plugins/`) with zero WASI,
   zero filesystem imports, zero network imports, and zero process imports. Legacy Luau endpoints
-  (`app eval`, `app load --code/--file/--stdin`, `extensions.sandboxEvalConsole`, built-in Luau
-  overrides, and `file:*.luau` / ```` ```luau ```` notes) return explicit `luau_removed` errors.
+  (`extension check/run/eval/settings`, `app load --code/--file/--stdin`,
+  `extensions.sandboxEvalConsole`, built-in Luau overrides, and `file:*.luau` / ```` ```luau ````
+  notes) return explicit `luau_removed` errors; `app eval` runs desktop Blood Scratch / REPL
+  snippets inside `wasmi` (returning `blood_toolchain_unavailable` when no local `blood` toolchain
+  is installed).
 * **Notes only**: `brulion.write` and `brulion.appendToPage` make and change pages (`.md` files; a name's
   leading dots and `..` are taken out), `brulion.appendToJournal` writes daily notes, and `brulion.replaceBlock`,
   `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` and `brulion.setProperty` take only the ref of a line of a
@@ -2916,6 +2782,7 @@ In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the fo
 | Where | What |
 |---|---|
 | `rust/crates/brulion-wasm-plugins/` & `plugins/` | Pure-Rust `wasmi` runtime (`src/engine.rs`, `src/host_dispatch.rs`, `src/abi.rs`, `src/builtin.rs`), guest SDK (`plugins/brulion-plugin-sdk/`), built-in WASM plugins (`plugins/{nawyki,silownia,fiszki,asystent}`), and ABI v2 E2E fixtures (`plugins/{e2e-smoke,e2e-hooks,example-hello}`) |
+| `blood/packages/brulion_plugin_sdk/` | Default Blood (`v0.0.30`) ABI v2 guest SDK (`PluginManifestV2`, `builtin_slot`, 5-cardinality `slot_resolver.blood`) |
 | `rust/crates/brulion-extensions/src/types.rs` | Shared pure-Rust metadata, result, `HOOK_EVENTS`, `Limits`, and resource types |
 | `rust/crates/brulion-extensions/src/appapi.rs` | `brulion.app` validation: theme tokens, `contribution_slots()`, `decorator_slots()`, `replaceable_views()`, `app_operations()`, `is_app_change()`, input rules, tag styles |
 | `rust/crates/brulion-extensions/src/host.rs` | `Host` trait and `Variant` bridge values exchanged between plugins and the app |
@@ -2932,8 +2799,8 @@ In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the fo
 | `rust/crates/brulion-syntax/src/blood.rs` | Blood syntax highlighting lexer (replaces the retired Luau lexer) |
 | `rust/crates/brulion-ai/` | Provider request/response formatting, HTTP client, local model metadata and chat formats |
 | `rust/crates/brulion-app-shell/src/` | Shared RPC contract, slot resolver (`slot_resolver.rs`), and overlay (`ext_overlay.rs`, `ext_command.rs`, `ext_registry.rs`, `extensions_m9b.rs`, `protocol/`, `shell/`) |
-| `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `wasm.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
-| `src-tauri/src/extensions_vm/` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android WASM worker actor (`WasmEngine`), console ring buffer, approvals, and AI provider execution |
+| `rust/crates/brulion-cli/src/commands/` | CLI subcommands: `extensions.rs`, `wasm.rs`, `plugin.rs`, `plugin_scaffolds.rs`, `habits.rs`, `cards.rs`, `gym.rs` |
+| `src-tauri/src/extensions_vm/` & `src-tauri/src/extensions_ai.rs` | Dedicated desktop/Android WASM worker actor (`WasmEngine`), console ring buffer, approvals, Blood Scratch / REPL, and AI provider execution |
 | `src-tauri/src/reactions.rs` | `ReactionFeed` collects app events and dispatches rounds to the VM thread (`VmSession::react`) |
 | `web/src/views/ExtensionsView.tsx` & `web/src/views/ExtensionHostView.tsx` | Settings → Extensions management screen and routed extension view host |
 | `web/src/views/{GymView,HabitsView,FlashcardsView}.tsx` | Built-in domain screens |
@@ -2944,17 +2811,17 @@ In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the fo
 
 To add a new host operation to the WASM Plugin Kernel: implement it in
 `rust/crates/brulion-wasm-plugins/src/host_dispatch.rs` (and expose it in
-`plugins/brulion-plugin-sdk/src/`), add any needed host method to `Host` (`src/host.rs`,
-`src/notebookhost.rs`, and fakes), add unit tests in `rust/crates/brulion-wasm-plugins/tests/`,
-add it to `tests/scripts/extensions-api-manifest.json` (with a desktop test or honest gap), and
-document it here and in `docs/guide/{en,pl,de}/`. `tests/scripts/tst_extensions_manifest.py` fails
-until everything stays in sync.
+`blood/packages/brulion_plugin_sdk/` and `plugins/brulion-plugin-sdk/src/`), add any needed host
+method to `Host` (`src/host.rs`, `src/notebookhost.rs`, and fakes), add unit tests in
+`rust/crates/brulion-wasm-plugins/tests/`, add it to `tests/scripts/extensions-api-manifest.json`
+(with a desktop test or honest gap), and document it here and in `docs/guide/{en,pl,de}/`.
+`tests/scripts/tst_extensions_manifest.py` fails until everything stays in sync.
 
 ## Tests
 
 ### Rust unit and integration tests
 
-* `rust/crates/brulion-extensions/tests/`: `encrypted_page_collisions.rs`, `macros.rs`, `pages.rs`, `reactions.rs`, `themes.rs`, `flashcards.rs`, `habits.rs`, `gym.rs`, `assistant.rs`.
+* `rust/crates/brulion-extensions/tests/`: `encrypted_page_collisions.rs`, `events.rs`, `macros.rs`, `pages.rs`, `reactions.rs`, `themes.rs`, `gym.rs`.
 * `rust/crates/brulion-markdown/tests/macros.rs` and `proptests_macros.rs`: macro and view-block syntax and property tests.
 * `rust/crates/brulion-syntax/tests/blood.rs`: Blood lexer highlighting.
 * `rust/crates/brulion-sync/tests/cardmerge.rs`: merging card review states across devices.

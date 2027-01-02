@@ -30,12 +30,12 @@ live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 │  web/ (React 19, TypeScript, Vite — Tauri desktop/Android & Browser WASM; Nocny 2 tokens)  │
 │  blood/native-shells/{linux-gtk4,apple-swiftui,windows-winui3} & mobile/ (Jetpack Compose) │
 ├──── Typed JSON-RPC, C11 ABIs & Language-Neutral Contracts (contracts/) ────────────────────┤
-│  229 RPC methods & ShellEvent · protocol.generated.ts · rpc-contract.v1.json               │
+│  243 RPC methods & ShellEvent · protocol.generated.ts · rpc-contract.v1.json               │
 │  brulion_ffi.h (brulion-platform-ffi) · libbrulion_blood C11 ABI · design-tokens.v1.json   │
 │  contracts/i18n/{en,pl,de}.json · blood/native-clients/{gtk4,swift,kotlin,csharp}/         │
 ├──── Platform Hosts & Engines ──────────────────────────────────────────────────────────────┤
 │  rust/crates/brulion-app-host (HostRuntime, HostEventSink, keychain, paths, tokens)        │
-│  blood/ (38 pure-Blood packages + blood/ffi-bridge/ hybrid router to audited Rust E2EE)    │
+│  blood/ (38 pure-Blood packages, v0.0.30 + blood/ffi-bridge/ hybrid router to Rust E2EE)   │
 │  src-tauri/ (Linux, Windows, macOS, Android + plugins/brulion-android Kotlin plugin)       │
 │  src-wasm/  (brulion-wasm: MemFs + BrowserClock over wasm-bindgen)                         │
 │  rust/crates/brulion-cli (standalone CLI, MCP, ACP, remote-control client)                 │
@@ -43,7 +43,7 @@ live desktop remote control (`brulion-cli app …`) — see `docs/CLI.md`.
 │  brulion-app-shell · host · editor · ui · io · attachments · code · widgets · terminal ... │
 ├──── Core crates (rust/crates/brulion-*, 93 crates total) & plugins/ ───────────────────────┤
 │  markdown · dates · calc · vault · index · search · sync · reminders · crypto · encryption │
-│  · drawing · canvas · dataview · views · extensions (Luau) · wasm-plugins (wasmi) · ...    │
+│  · drawing · canvas · dataview · views · extensions (host API) · wasm-plugins (wasmi) · .. │
 │  plugins/ (wasm32-unknown-unknown guest SDK + built-in WASM plugins: nawyki, silownia, …)  │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -83,6 +83,11 @@ Android shell).
    `brulion-app-host::paths`), and TLS (`rustls`) stay in audited Rust across every shell. Host
    capabilities unavailable in a given environment fail closed with explicit error codes rather
    than silent stubs (`docs/THREAT_MODEL.md`).
+9. **Blood-first for new code (`2027-01-02`).** All new domain logic, parsers, validators, codecs,
+   state machines, orchestration, CLI features, and WASM plugins are written in pure Blood
+   (`v0.0.30`, `blood/packages/`, `caps: []` by default, zero `std.crypto` imports) unless
+   technically impossible or covered by an explicit exception in `.claude/rules/blood.md`
+   (`docs/DECISIONS.md`).
 
 Current build, test, and packaging commands live in `CLAUDE.md` ("Commands & verification") and
 `docs/RELEASE_TAURI.md`; the Tauri v2 desktop/Android shell and RPC contract in `docs/TAURI.md`;
@@ -126,12 +131,14 @@ offsets. Key groups:
   `brulion-webhook`, `brulion-ai`, `brulion-chat`, `brulion-aireport`, `brulion-agentlimits`,
   `brulion-agentusage`, `brulion-acp`, `brulion-tailscale`, `brulion-gitcli`, `brulion-codethreads`,
   `brulion-codefiles`, `brulion-codeai`, `brulion-term`, `brulion-ipc`, `brulion-log`.
-* **Extensions & WebAssembly plugins:** `brulion-extensions` (sandboxed Luau VM, `brulion.*` API,
-  reactions, approval hashes) and `brulion-wasm-plugins` (pure-Rust `wasmi` interpreter hosting
+* **Extensions & WebAssembly plugins:** `brulion-extensions` (extension host contract, pure-Rust
+  types, view tree, reactions, app API, themes, macros, and built-in metadata; Luau was removed in
+  Plugin Kernel Stage 2) and `brulion-wasm-plugins` (pure-Rust `wasmi` interpreter hosting
   `plugins/{nawyki,silownia,fiszki,asystent}` built against `plugins/brulion-plugin-sdk`, verified
-  against `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`).
+  against `rust/crates/brulion-wasm-plugins/builtin/SOURCE_SHA256`, plus pure-Blood ABI v2 SDK in
+  `blood/packages/brulion_plugin_sdk/`).
 * **Application & host layer (`brulion-app-*` + `brulion-platform-ffi`):** `brulion-app-shell`
-  (229 typed JSON-RPC methods and `ShellEvent`, TypeScript & JSON Schema codegen via
+  (243 typed JSON-RPC methods and `ShellEvent`, TypeScript & JSON Schema codegen via
   `brulion-rpc-tsgen`), `brulion-app-host` (Tauri-free `HostRuntime`, `HostEventSink`, OS keychain,
   vault path jail, `shell-state.json`, Nocny 2 token export), `brulion-platform-ffi` (C11 ABI
   `contracts/brulion_ffi.h`, including `brulion_session_host_effect`), plus domain app crates
@@ -144,11 +151,11 @@ offsets. Key groups:
 
 * **Tauri v2 desktop & Android (`src-tauri/`):** Connects `brulion-app-shell` and `brulion-app-host`
   to OS services: recursive watcher (`watch.rs`), sync (`sync.rs`), reminders (`reminders.rs`),
-  Luau/WASM extension VM (`extensions_vm.rs`, `reactions.rs`), AI & ACP (`ai.rs`, `local_ai.rs`,
+  WASM plugin runtime (`extensions_vm/`, `reactions.rs`), AI & ACP (`ai.rs`, `local_ai.rs`,
   `acp_agents.rs`, `remote_threads.rs`), Code mode (`code_mode.rs`, `code_tools.rs`, `code_pty.rs`),
   remote MCP & hook supervisors (`services.rs`), desktop tray/windows (`tray.rs`,
   `notebook_windows.rs`, `platform_desktop.rs`), local IPC remote control (`ipc_server/`), and
-  optional `libbrulion_blood` bridge (`blood_engine.rs`).
+  optional `libbrulion_blood` bridge (`blood_engine.rs`, 12 live contract-exact RPCs).
 * **Android Kotlin plugin (`src-tauri/plugins/brulion-android/`):** Native exact alarms and
   reminders (`AndroidReminder` in `Reminder.kt`), background sync/reminder worker, home-screen
   widgets, Share Target intake, Storage Access Framework folder sync, `BrulionFileProvider`
@@ -158,12 +165,14 @@ offsets. Key groups:
   `BrowserClock` to `wasm32-unknown-unknown` via `wasm-bindgen`, exposing `window.__BRULION_WASM__`
   with IndexedDB snapshot persistence (`docs/WASM.md`).
 * **Blood engine & four native platform UIs (`blood/`, `mobile/`, `contracts/`):** 38 pure-Blood
-  packages implementing the 229 RPCs, 272 host commands (`brulion_host`), UI orchestration state
-  (`brulion_ui_state`), and C11 ABI (`libbrulion_blood`), paired via `blood/ffi-bridge/` with
-  audited Rust `brulion-platform-ffi` for E2EE/App Lock/TLS/`HostEffect` executors, driving native
-  shells in GTK4/Libadwaita (`blood/native-shells/linux-gtk4/`), SwiftUI
-  (`blood/native-shells/apple-swiftui/`), WinUI 3 (`blood/native-shells/windows-winui3/`), and
-  Android Jetpack Compose (`mobile/`). See `docs/NATIVE-UI.md` and `docs/BLOOD-MIGRATION-REPORT.md`.
+  (`v0.0.30`) packages (`34/38` `caps: []`, `253` files, `180,679` `.blood` LOC) implementing the
+  243 RPCs (`231 NativeBlood + 12 RustCryptoFfi + 0 deferred`), 285 host commands (`brulion_host`),
+  UI orchestration state (`brulion_ui_state`), and C11 ABI (`libbrulion_blood`), paired via
+  `blood/ffi-bridge/` with audited Rust `brulion-platform-ffi` for E2EE/App Lock/TLS/`HostEffect`
+  executors, driving CI-verified native shells (cutover paused `2026-12-31`, `docs/DECISIONS.md`) in
+  GTK4/Libadwaita (`blood/native-shells/linux-gtk4/`), SwiftUI (`blood/native-shells/apple-swiftui/`),
+  WinUI 3 (`blood/native-shells/windows-winui3/`), and Android Jetpack Compose (`mobile/`). See
+  `docs/NATIVE-UI.md` and `docs/BLOOD-MIGRATION-REPORT.md`.
 
 ### The model on the device
 

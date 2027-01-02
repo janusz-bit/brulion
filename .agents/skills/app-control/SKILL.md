@@ -186,41 +186,41 @@ debug build of the pull request's merge commit; `up` prints its commit and CI ru
   `node scripts/desktop-qa-sweep.mjs --run --name <name> --out /tmp/brulion-desktop-qa` (`app state`
   also exposes live `qaCoverage` and `layoutHealth`).
 
-## Native Desktop GUI (Blood `pkg/ui` — parallel Phase 1)
+## Blood Engine & Native Desktop Shells
 
-While production Tauri v2 + `web/` remains shipped unchanged (`docs/DECISIONS.md`), the unified
-native Desktop rewrite in `blood/packages/brulion_desktop_ui/` is built, tested, and screenshotted
-through `blood/scripts/verify-desktop-ui.sh` (Blood `pkg/ui` + `brulion_shell` + `brulion_ui_state`
-+ audited Rust E2EE/TLS FFI via `blood/ffi-bridge/`):
+**Tauri v2 + `web/` is the active shipped desktop shell** (`docs/DECISIONS.md`, 2026-12-31). Built
+with `--features blood-engine`, `src-tauri/` embeds `libbrulion_blood` (`src-tauri/src/blood_engine.rs`)
+serving **12 live contract-exact RPCs** (`writing.diff`, `qr.encode`, `dates.parse`,
+`writing.presets`, `writing.request`, `writing.finish`, `editor.inputRule`, `editor.pasteHtml`,
+`io.formats`, `page.qr`, `tags.list`, `editor.headings`) with 12 audited Rust TCB methods pinned.
+Verify with `./blood/scripts/test-tauri-blood.sh` (or `--desktop` for live Xvfb E2E).
+
+Native-shell cutover (`GTK4`, `SwiftUI`, `WinUI 3`, `Compose`) is **paused side by side in CI**
+(`docs/DECISIONS.md`, 2026-12-31), and `blood/packages/brulion_desktop_ui/` is a **paused
+reference artifact** (`docs/DECISIONS.md`, 2026-12-27). When specifically inspecting that reference
+binary (no display server required; headless wgpu-native Vulkan/Lavapipe), run:
 
 ```bash
 export PATH="$HOME/.local/blood:$PATH"
 ./blood/scripts/verify-desktop-ui.sh
 ```
 
-What it verifies in one pass (no display server required; uses headless wgpu-native Vulkan/Lavapipe):
-
-- `blood --all-errors check`, `blood lint brulion_desktop_ui`, and headless `pkg/ui` tests
-  (`blood/packages/brulion_desktop_ui/gui_desktop_tests.blood`, including `ui.lint_layout` across
-  all 9 desktop views, inspector tabs, and the Unsaved Changes modal).
-- Builds the native binary and renders **11 headless PNGs** at `1440x900@2x` covering every window,
-  dirty-draft state, modal, and both themes (Nocny 2 & Papier 2), verifying ground/coral/ink pixel
-  telemetry (`blood/packages/brulion_desktop_ui/build/screenshots/*.png`).
-- CLI flags supported by the built binary (`--headless-render <out.png>`): `--width`, `--height`,
-  `--theme dark|light`, `--view journal|page|allPages|tasks|search|agents|settings`,
-  `--page <path>`, `--query <text>`, `--inspector-tab outline|links|day`, `--demo-dirty`,
-  `--demo-unsaved-modal`, `--frames <N>`.
-- Always Read the generated PNGs before reporting a Desktop UI change; record the label
-  `native desktop (Blood pkg/ui headless)` alongside the commit SHA. Full Blood `pkg/ui` QA rules
-  live in `.agents/skills/desktop-qa/SKILL.md`.
+It runs `blood --all-errors check`, `blood lint brulion_desktop_ui`,
+`blood/packages/brulion_desktop_ui/gui_desktop_tests.blood`, and renders **11 headless PNGs** at
+`1440x900@2x` (`blood/packages/brulion_desktop_ui/build/screenshots/*.png`). Supported flags with
+`--headless-render <out.png>`: `--width`, `--height`, `--theme dark|light`,
+`--view journal|page|allPages|tasks|search|agents|settings`, `--page <path>`, `--query <text>`,
+`--inspector-tab outline|links|day`, `--demo-dirty`, `--demo-unsaved-modal`, `--frames <N>`.
+Label screenshots `native desktop (Blood pkg/ui headless)` alongside the commit SHA.
 
 ## Android
 
-The remote control does not exist on Android. The production Tauri v2 app on an emulator or a phone
+The remote control does not exist on Android. The shipped Tauri v2 app on an emulator or a phone
 is driven over adb and the WebView's DevTools protocol with the driver of `tests/android/lib/`
 (docs/TAURI.md "Android end-to-end tests" → "Driving the app as an agent").
 
-For the parallel native Mobile GUI rewrite in `mobile/` (Kotlin / Jetpack Compose Multiplatform
-over C11 JNI, no WebView), run `./mobile/scripts/verify-mobile-compose.sh` to execute JNI/E2EE
-tests and render all 18 headless Phone (`412x915 dp`) and Tablet (`820x1024 dp`) PNGs in
-`mobile/build/screenshots/*.png`, and follow `.agents/skills/mobile-qa/SKILL.md`.
+Native Compose (`mobile/`, Kotlin / Jetpack Compose Multiplatform over C11 JNI, no WebView) is
+**paused for cutover** (`docs/DECISIONS.md`, 2026-12-31) while continuing to verify in CI alongside
+the shipped Tauri v2 Android app via `./mobile/scripts/verify-mobile-compose.sh` (18 headless Phone
+`412x915 dp` and Tablet `820x1024 dp` PNGs in `mobile/build/screenshots/*.png`). See
+`.agents/skills/mobile-qa/SKILL.md`.
