@@ -299,7 +299,7 @@ and the `brulion-android` plugin).
 | `link_preview_cache_status` | – | `LinkPreviewCacheStatusDto` (`{ count, totalBytes, maxBytes, cacheDir }`); reports cached link preview metadata and thumbnail file count and byte usage in `<app data>/vaults/link-previews` for Settings → Editor (skips symlinks) |
 | `link_preview_cache_clear` | – | `LinkPreviewCacheClearDto` (`{ removedFiles, freedBytes }`); removes all cached link preview metadata and thumbnail files from `<app data>/vaults/link-previews` (and `thumbs/`) without recursing or following symlinks |
 | `offline_archive_url` | `{ url, isAuto?, pagePath?, saveImages? }` | `OfflineArchiveResultDto` (`{ ok, kind?, url?, markdown?, archivePagePath?, archivePageTitle?, savedImages, errorCode?, error? }`); archives a public `http(s)` URL (X, Bluesky, Reddit, YouTube, Vimeo, Spotify, SoundCloud, Loom, CodePen, Figma, or arbitrary web article) offline exclusively in Rust via `brulion_clipper::offline` + SSRF-guarded `reqwest` (`Policy::none()`, `verify_resolved_host_is_public` DNS check on every URL, redirect hop, enrichment endpoint, and image URL; zero `Cookie`/`Referer`/`Authorization` headers; strict streaming byte caps; raster-only sniffing excluding SVG). Saves downloaded images to `assets/` via `page.saveAttachment`, writes full web articles to `Clippings`/`Wycinki`/`Ausschnitte`, refuses App Lock (`locked`), locked encrypted `.mdenc` notes (`note_locked`), and disabled auto-archives (`disabled` when `autoSaveLinksOffline` is off), and returns `browser_unsupported` honestly in the browser WASM shell |
-| `blood_engine_status` | – | `BloodEngineStatus` (`{ available, linkMode, mode, abiVersion, bloodVersion, activeVaultSynced, syncedPageCount, persistenceRev, routedCalls, shadowChecks, shadowMismatches, lastTrapCode, routedMethods, rustTcbPinnedMethods }`); reports live status of the embedded Blood (`v0.0.30`) C11 ABI engine (`libbrulion_blood`) inside `src-tauri` when linked via `--features blood-engine` or loaded via `BRULION_BLOOD_LIB` |
+| `blood_engine_status` | – | `BloodEngineStatus` (`{ available, linkMode, mode, abiVersion, bloodVersion, activeVaultSynced, syncedPageCount, persistenceRev, routedCalls, shadowChecks, shadowMismatches, lastTrapCode, routedMethods, rustTcbPinnedMethods }`); reports live status of the embedded Blood (`v0.0.30`) C11 ABI engine (`libbrulion_blood`) inside `src-tauri` when linked via `--features blood-engine` or loaded via `BRULION_BLOOD_LIB`. Routes **12** contract-exact RPCs (`writing.diff`, `qr.encode`, `dates.parse`, `writing.presets`, `writing.request`, `writing.finish`, `editor.inputRule`, `editor.pasteHtml`, `io.formats`, `page.qr`, `tags.list`, `editor.headings`) while keeping all 12 `encryption.*`/`lock.*` RPCs pinned to audited Rust (see `.claude/rules/blood.md`) |
 
 ### Shell Events
 
@@ -1318,13 +1318,13 @@ bookkeeping, the backups' folder, flashcard schedules, saved task queries, favou
   is not JSON is set aside as `store.json.corrupt` with a toast. The write is one atomic save of the whole file (about 1 MB
   for 5000 rated cards: about 5 ms on an NVMe disk, the request holding the shell meanwhile, as a
   note's save does). Before saving, the store reads the file again and, when another writer of the
-  file changed it — `brulion-cli` on the same notebook, the Luau VM's own vault
-  (`src-tauri/src/extensions_vm.rs`, which saves `brulion.setSetting` at once) —, applies only its
+  file changed it — `brulion-cli` on the same notebook, the WASM plugin runtime's own vault
+  (`src-tauri/src/extensions_vm/session.rs`, which saves `brulion.setSetting` at once) —, applies only its
   own pending changes on top, so both sides' keys are kept. Known limits: there is no lock
   between two processes saving the file at the same moment (the later rename wins, as before —
   each re-reads the file just before writing, which makes it rare), and the save, its fsync
   included, is made while the request holds the shell. A change still pending (a failed save)
-  wins over a newer value of the same key that `brulion-cli` or the Luau VM saved meanwhile. Up to version 0.53 the store was written only when the notebook was
+  wins over a newer value of the same key that `brulion-cli` or the WASM plugin runtime saved meanwhile. Up to version 0.53 the store was written only when the notebook was
   closed or the shell dropped, which a quit, killed or backgrounded app never did reliably.
 * **Upgrading.** Earlier versions kept the state in `<notebook>/.brulion/state/` (desktop up to
   version 0.48, Android before private app-data storage). Opening a notebook on either desktop or

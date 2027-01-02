@@ -75,7 +75,7 @@ Path traversal (`..`, absolute paths, or paths outside the special folder) is al
 
 ### Overriding a built-in plugin
 
-Just like Luau shadow pages, a WASM plugin note with `overrides: silownia` (`zastępuje: silownia`)
+Like legacy shadow pages, a WASM plugin note with `overrides: silownia` (`zastępuje: silownia`)
 or a title matching a built-in plugin (`Siłownia`, `Gym`, `Nawyki`, `Habits`, `Fiszki`,
 `Flashcards`, `Asystent AI`) runs instead of the built-in module and inherits its bundled data
 catalogs (`brulion.data(...)`).
@@ -550,7 +550,9 @@ The desktop and the Android app make these calls; the browser edition makes none
 * `brulion-cli plugin check <path>` and `plugin test <path>` run guest tests, enforce zero WASI imports via the pure-Rust Section-2 relinker (`rust/crates/brulion-wasm-plugins/src/relink.rs`), validate `declaredCaps` against requested permissions, and dry-run `brulion_manifest` inside `wasmi`.
 * `brulion-cli plugin apply <path>` compiles Blood (`blood build --target wasm32-unknown --emit cdylib --opt=z --lto=full` + Section-2 `env -> brulion` relink) or Rust (`wasm32-unknown-unknown` with `--remap-path-prefix`), repacks `--vault-note` files preserving surrounding prose without ever writing `ext-approvals.json`, or hot-swaps generations atomically via IPC `pluginApply` with rollback on failure.
 
+* **Blood SDK (ABI v2, `v0.0.30`):** `blood/packages/brulion_plugin_sdk/` implements full ABI v2 (`PluginManifestV2`, `builtin_slot`, and the 5-cardinality `slot_resolver.blood`) under the Blood-first engineering rule (`.claude/rules/blood.md`, `.agents/skills/blood-dev/SKILL.md`). `blood/packages/brulion_shell/` implements all 9 Plugin Kernel RPCs natively (`231 NativeBlood + 12 RustCryptoFfi + 0 deferred` = `243` total RPCs).
+
 ### Optional Desktop Blood Scratch / REPL
 
-* In **Extensions → Plugin console** (and `brulion-cli app eval`), desktop builds with an external `blood` toolchain on `PATH` (or configured per device in **Settings → Extensions → Blood toolchain path**, persisted in `shell-state.json` only) compile Blood snippets into zero-WASI `wasm32-unknown` modules inside an owner-only `0o700` cache directory and run them in `wasmi` (`timeout_ms = 2000`, `64 MiB`, read-only by default unless **Allow writes** is toggled on).
+* In **Extensions → Plugin console** (and `brulion-cli app eval`), desktop builds with an external `blood` toolchain on `PATH` (or configured per device in **Settings → Extensions → Blood toolchain path**, persisted in `shell-state.json` only) compile Blood snippets into zero-WASI `wasm32-unknown` modules inside an owner-only `0o700` cache directory and run them in `wasmi` (`timeout_ms = 2000`, `64 MiB`, read-only by default unless **Allow writes** / `--allow-write` is enabled).
 * On Browser WASM, Android, or desktop machines without `blood`/`wasm-ld`, Brulion honestly reports `blood_toolchain_unavailable` in both UI and CLI.

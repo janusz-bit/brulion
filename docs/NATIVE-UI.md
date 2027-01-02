@@ -9,19 +9,26 @@ backed by the unified [Blood](https://github.com/anomalyco/blood) (`v0.0.30`) en
 (`src-tauri/` + `web/`) since `v0.58.0` while keeping the browser **WebAssembly** edition
 (`src-wasm/` + `web/`) intact.
 
-Sections below preserve the original Phase N0 coupling baseline and Blood `v0.0.23` evaluation
-notes alongside the implemented Phases N1–N4 status at the end of the document.
+Sections below preserve the original Phase N0 coupling baseline (`229` RPCs / `272` Tauri
+commands) and Blood `v0.0.23` evaluation notes alongside the implemented Phases N1–N4 status at the
+end of the document. **Current status (`v0.60.0+`):** the canonical contract now holds **243**
+JSON-RPC methods (`231 NativeBlood + 12 RustCryptoFfi + 0 deferred`) and **285** non-`rpc` host
+commands (`brulion_host`, verified 1:1 with `src-tauri/src/lib.rs`). Per `docs/DECISIONS.md`,
+`src-tauri/` cutover to the native shells is **paused** (`2026-12-31`) while all four native
+shells remain CI-verified, Luau (`mlua`) was **removed in Stage 2** (`#1357`), and new code follows
+the **Blood-first rule** (`2027-01-02`, `.claude/rules/blood.md`).
 
 ## Principles
 
 1. **Incremental preparation, zero GUI disruption.** The shipped Tauri v2 + React/Vite/WASM app
    stays green, tested, and unchanged in behaviour while backend host logic and platform-neutral
    contracts are extracted underneath it (the same incremental principle as `docs/RUST.md` R1).
-2. **One pure-Rust core and host engine.** Domain crates (`rust/crates/brulion-*`,
-   `#![forbid(unsafe_code)]`), `brulion-app-shell` (229 typed JSON-RPC methods), and the new
-   Tauri-independent `brulion-app-host` crate remain the single source of truth for notebook data,
-   encryption, sync, indexing, search, reminders, extensions, AI/ACP orchestration, and design
-   tokens.
+2. **One pure-Rust core and host engine (plus pure-Blood `brulion_shell` / `brulion_host`).** Domain
+   crates (`rust/crates/brulion-*`, `#![forbid(unsafe_code)]`), `brulion-app-shell` (243 typed
+   JSON-RPC methods; 229 in the Phase N0 baseline below), and the Tauri-independent
+   `brulion-app-host` crate remain the single source of truth for notebook data, encryption, sync,
+   indexing, search, reminders, WASM plugins, AI/ACP orchestration, and design tokens. New domain
+   code follows the Blood-first rule (`.claude/rules/blood.md`).
 3. **One language-neutral contract directory (`contracts/`).** Native frontends never parse
    TypeScript or CSS. They consume versioned, CI-verified generated artifacts:
    * `contracts/rpc-contract.v1.json` — Draft 2020-12 JSON Schema IR for all 229 RPC methods and
@@ -232,12 +239,15 @@ be respected:
   `contracts/design-tokens.v1.json`, `contracts/i18n/{en,pl,de}.json`, CI freshness verification,
   and architectural baseline. Zero GUI changes.
 * **Phase N1 (Implemented in Blood — Unified Host Layer, `blood/packages/brulion_host/`):**
-  All **272** non-`commands::rpc` host commands registered in `src-tauri/src/lib.rs` (501 total
-  backend methods together with the 229 canonical JSON-RPC methods) are catalogued, typed, and
-  dispatched in pure Blood (`caps: []`, zero `std.crypto`) over `HostServices` and typed
-  `HostEffect` descriptors, verified 1:1 against `src-tauri/src/lib.rs` by
-  `tests/scripts/tst_blood_host_parity.py`. Operations requiring audited cryptography/TLS or
-  external native runtimes (`mlua`, `wasmi`, PTY, Whisper STT, OS shell adapters, remote LLM calls)
+  In the Phase N1 baseline, all **272** non-`commands::rpc` host commands registered in
+  `src-tauri/src/lib.rs` (501 total backend methods together with the 229 canonical JSON-RPC
+  methods) were catalogued, typed, and dispatched in pure Blood (`caps: []`, zero `std.crypto`)
+  over `HostServices` and typed `HostEffect` descriptors, verified 1:1 against
+  `src-tauri/src/lib.rs` by `tests/scripts/tst_blood_host_parity.py`. *(Current post-`v0.60.0`
+  total: **285** non-`rpc` host commands — `144` `.NativeBlood`, `51` `.HostTlsRequired`, `63`
+  `.HostRuntimeRequired`, `25` `.PlatformAdapter`, `2` `.RetireWebview` — alongside **243** canonical
+  RPCs.)* Operations requiring audited cryptography/TLS or external native runtimes (`wasmi`, PTY,
+  Whisper STT, OS shell adapters, remote LLM calls; `mlua` Luau was removed in Stage 2 `#1357`)
   fail closed with explicit typed codes (`delegate_rust_ffi`, `host_tls_required`,
   `host_sandbox_vm_required`, `host_pty_required`, `host_stt_runtime_required`,
   `host_llm_provider_required`, `host_os_adapter_required`, `webview_retired`) — zero green stubs.
@@ -258,7 +268,8 @@ be respected:
     `libbrulion_platform_ffi.so` and everything else to `libbrulion_blood.so`.
   * **Audited Rust `HostEffect` executors (`#1112`, `rust/crates/brulion-platform-ffi/` +
     `contracts/brulion_ffi.h`):** Additive C11 symbol #11 `brulion_session_host_effect` (ABI v1
-    unchanged, `#![forbid(unsafe_code)]`) executing Luau + `wasmi` (4 built-in plugins),
+    unchanged, `#![forbid(unsafe_code)]`) executing `wasmi` (4 built-in plugins; Luau removed in
+    Stage 2 `#1357`),
     `brulion-pdfoutline`/`brulion-docscan`/`image` (JPEG + PNG IHDR; honest
     `host_pdf_renderer_unavailable` for `pdf_render_page`), `ureq`+`rustls` `ring` HTTPS
     (`max_redirects(0)`, strict SSRF/DNS/plaintext rejection, webhook token masking), read-only
@@ -301,7 +312,7 @@ be respected:
     * **Linux GTK4 (`#1118`):** Fixed Windows `\` root normalization in `brulion_vault` (still rejecting `\` in relative/resolved paths), eliminated phone-width `Adwaita-WARNING` messages (`412×915`), wired `dlsym("brulion_session_host_effect")`, added `scripts/native-linux-pack.sh` (`.tar.gz`/`.deb`).
     * **Windows WinUI 3 (`#1117`):** Configured unpackaged self-contained `Brulion.WinUI.csproj` (`App.xaml`, `App.xaml.cs`, `app.manifest`), wired unsafe-free `brulion_session_host_effect` auto-discovering `brulion_platform_ffi.dll` beside the exe, added `scripts/native-windows-pack.ps1` (`.zip`).
     * **Android Jetpack Compose (`#1119`):** Wired `brulion_session_host_effect` JNI, added `BrulionAlarmReceiver`, `BrulionGlanceWidgetProvider`, and `OpenDocument` picker hook with **zero forbidden permissions**, added `scripts/native-android-build.sh` (`arm64-v8a` APK with `aapt2`/`apkanalyzer` audit).
-* **Phase N4 (Native release pipeline & `v0.58.0` side-by-side cutover):** `.github/workflows/native-release.yml` builds and verifies all four platform-native packages on Linux (`x86_64`), macOS (`arm64`), Windows (`x86_64`), and Android (`arm64-v8a`), wired into `.github/workflows/tauri-release.yml` alongside the existing Tauri v2, F-Droid, browser WASM (`src-wasm/` + `web/`), `brulion-cli`, Web Clipper, and source release assets. Remaining long-tail parity checks (physical device/emulator E2E, Wayland/Orca AT-SPI, UIA E2E, retiring `src-tauri/` once F-Droid migrates) stay tracked in `TODO.md` and `docs/MANUAL_CHECKS.md`.
+* **Phase N4 (Native release pipeline & `v0.58.0` side-by-side cutover):** `.github/workflows/native-release.yml` builds and verifies all four platform-native packages on Linux (`x86_64`), macOS (`arm64`), Windows (`x86_64`), and Android (`arm64-v8a`), wired into `.github/workflows/tauri-release.yml` alongside the existing Tauri v2, F-Droid, browser WASM (`src-wasm/` + `web/`), `brulion-cli`, Web Clipper, and source release assets. Remaining long-tail parity checks and retiring `src-tauri/` are **paused** as of `2026-12-31` (`docs/DECISIONS.md`): Brulion stays on Tauri v2 + `web/` for now while all four native shells remain CI-verified (manual physical-device checks stay in `docs/MANUAL_CHECKS.md`).
 
 ### Nix & NixOS Packaging (Linux GTK4 / Libadwaita)
 

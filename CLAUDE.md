@@ -34,7 +34,7 @@ Read before changing code:
   content, desktop/Android vault jail, E2EE & secrets, IPC remote control, MCP/ACP & preview
   isolation, WASM plugin sandbox), assumptions, and known open security hardening items.
 * `docs/TAURI.md` — the Tauri v2 desktop and Android shell (`src-tauri/`), native commands, the
-  `brulion-android` Kotlin plugin, and the 229-method typed JSON-RPC & `ShellEvent` contract served
+  `brulion-android` Kotlin plugin, and the 243-method typed JSON-RPC & `ShellEvent` contract served
   by `brulion-app-shell` (its TypeScript generated from the Rust types).
 * `docs/CLI.md` — `brulion-cli`, the MCP server, webhooks, and the live app remote-control
   protocol for scripts and AI agents.
@@ -66,7 +66,7 @@ Read before changing code:
   compiled built-in plugins (`plugins/{nawyki,silownia,fiszki,asystent}`), guest Rust SDK
   (`plugins/brulion-plugin-sdk`), special-folder Markdown plugin notes (`Plugins/`, `Wtyczki/`,
   `Erweiterungen/`), ABI v1, and `brulion-cli wasm` commands.
-* `docs/PLUGIN-KERNEL.md` — RFC for pure-WASM Plugin Kernel (ABI v2), typed UI slots, Blood/Rust hot-compile, and Luau removal.
+* `docs/PLUGIN-KERNEL.md` — pure-WASM Plugin Kernel (ABI v2, Stages 1–5 shipped), typed UI slots, hot-compile, Luau removed.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
   release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 6 manifests,
@@ -94,6 +94,7 @@ Skills live in `.agents/skills/<name>/` (`.claude/skills/<name>` links there). L
 work it covers:
 
 * When running, driving, checking or screenshotting the app, load `app-control`.
+* When writing, porting, testing, or wiring Blood code, load `blood-dev` (`.claude/rules/blood.md`).
 * When doing a desktop QA pass, load `desktop-qa`.
 * When doing a mobile QA pass, load `mobile-qa`.
 * When adding or changing user-visible text, load `ui-copy` (`docs/UI-COPY.md`).
@@ -104,7 +105,7 @@ work it covers:
   * `rust/crates/brulion-*` — UI-free core crates (Markdown, dates, calc, vault, index, search,
     sync, reminders, encryption, drawing, canvas, WASM extension host types, import/export, publishing,
     Web Clipper, MCP/ACP), application-layer crates (`brulion-app-*`), `brulion-app-shell` (the
-    shared 229-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
+    shared 243-method typed JSON-RPC & `ShellEvent` engine), and `brulion-cli` (standalone CLI
     binary `brulion-cli-rs`, installed as `brulion-cli` in Nix and releases).
   * `rust/crates/atrament-*` — superseded GPU UI crates kept in their separate `rust/atrament`
     workspace as a record (`docs/DECISIONS.md`).
@@ -144,16 +145,8 @@ work it covers:
   in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
   (password-protected published pages).
 * `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
-* `.agents/skills/app-control/` — the skill for coding agents: start the real desktop app aside
-  with `scripts/app-control.sh`, drive it with `brulion-cli app …`, take its pictures.
-* `.agents/skills/desktop-qa/` — the partially-automated desktop QA skill for coding agents:
-  desktop surface plan, kitchen-sink QA vault, 8-profile 2-way pairwise option matrix, live
-  `qaCoverage` / `layoutHealth` in `app state`, and `scripts/desktop-qa-sweep.mjs` (also run on
-  Linux, macOS, and Windows by `tests/desktop/desktop-qa-sweep.test.mjs`).
-* `.agents/skills/mobile-qa/` — the partially-automated mobile QA skill for coding agents:
-  canonical surface manifest (`tests/android/mobile-surface-manifest.json`), kitchen-sink QA vault
-  seeder, 2-way pairwise option matrix, runtime coverage tracker (`window.__BRULION_QA_COVERAGE__`),
-  and automated Android sweep (`scripts/mobile-qa-sweep.mjs`).
+* `.agents/skills/{app-control,blood-dev,desktop-qa,mobile-qa,ui-copy}/` — coding-agent skills
+  (see `## Skills`; `.claude/skills/*` links here).
 * `clipper/` — Web Clipper browser extension (Chromium & Firefox).
 
 ## Working with the user

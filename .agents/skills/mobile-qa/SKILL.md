@@ -137,19 +137,21 @@ fails a full run (`--check-coverage`), so delete it when the finding is fixed.
 4. **Query live coverage before finishing:** read `window.__BRULION_QA_COVERAGE__.snapshot()` (including
    `menus`) and verify every surface in the chosen scope is accounted for.
 
-## Native Mobile GUI QA (Kotlin / Jetpack Compose — parallel Phase 1)
+## Native Mobile GUI QA (Kotlin / Jetpack Compose — paused cutover, kept green in CI)
 
-While production Tauri v2 + `web/` remains shipped unchanged (`docs/DECISIONS.md`), the dedicated
-native mobile rewrite in `mobile/` (Kotlin / Jetpack Compose Multiplatform over hybrid C11 JNI:
+Tauri v2 Android (`src-tauri/` + `web/`) is the active shipped mobile shell (`docs/DECISIONS.md`,
+2026-12-31). Native Compose (`mobile/`, Kotlin / Jetpack Compose Multiplatform over hybrid C11 JNI:
 `libbrulion_blood` + audited Rust `libbrulion_platform_ffi` via `mobile/jni/brulion_mobile_jni.c`)
-is verified and screenshotted without a WebView or CDP through:
+is **paused for cutover** (`docs/DECISIONS.md`, 2026-12-31) while continuing to verify in CI
+alongside the shipped Tauri v2 Android app. When auditing or maintaining `mobile/` (no WebView or
+CDP), run:
 
 ```bash
 ./mobile/scripts/verify-mobile-compose.sh
 (cd mobile && ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}" gradle --no-daemon :androidApp:assembleDebug)
 ```
 
-Checklist (zero-skip across every Phase 1 phone and tablet surface):
+Checklist across the phone and tablet surfaces:
 
 1. **Automated JNI, E2EE, controller & headless render suite
    (`mobile/shared/src/desktopTest/kotlin/io/github/januszbit/brulion/mobile/BrulionMobileIntegrationAndScreenshotTest.kt`):**
@@ -171,10 +173,9 @@ Checklist (zero-skip across every Phase 1 phone and tablet surface):
    - Check for: touch targets `>= 44 dp` (`BrulionMobileMetrics.MinTouchTarget`), in-tree Layer 3
      modals over `scrimModal`, no duplicate journal dates in `Tasks`/`Calendar`, clean singular/plural
      copy, no unescaped hex colors parsed as `#tags`, and Nocny 2 / Papier 2 contrast (`DESIGN.md`).
-3. **Android emulator/device verification (Phase 2):** WebView CDP (`scripts/mobile-qa-sweep.mjs`)
-   applies only to the production Tauri v2 APK; native Compose emulator tests use Android
-   Compose Semantics / UI Automator once Phase 2 connects live Android services.
-4. **Production isolation:** verify `git diff main -- src-tauri web` stays empty until full parity.
+3. **Android emulator/device verification:** WebView CDP (`scripts/mobile-qa-sweep.mjs`) applies to
+   the shipped Tauri v2 APK; native Compose emulator tests use Android Compose Semantics / UI
+   Automator when run (`native-android-e2e.yml`).
 
 ## Reporting Rules
 

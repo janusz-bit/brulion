@@ -20,7 +20,7 @@ introspection, and layered declarative profiles), together with the **complete r
 | Area | Decision | Summary |
 | --- | --- | --- |
 | **UI extensibility** | **1A** | Strictly declarative `ExtNodeDto` (`web/src/shell/ExtensionViewRenderer.tsx`) + 5 typed slot cardinalities (`single`, `list`, `keyed`, `chain`, `wrap` with `<BuiltIn />` decoration) under production CSP (`script-src 'self' 'wasm-unsafe-eval'`). Zero untrusted JS/HTML in WebView; identical behavior on Desktop, Android, and Browser WASM. |
-| **Runtime & languages** | **2A (remove Luau)** | Retire Luau (`mlua` / `luau0-src`) completely after WASM ABI v2 achieves 100% parity (Stage 1 → Stage 2). Standardize on pure-Rust `wasmi` executing ABI v2 `.wasm` modules compiled from **Blood** (`v0.0.28+`) or **Rust** (`plugins/brulion-plugin-sdk`). Add local hot-compile `plugin apply` and an optional desktop **Blood Scratch / REPL** backed by an external `blood` toolchain (never bundling a ~40 MB compiler binary). |
+| **Runtime & languages** | **2A (remove Luau)** | Retire Luau (`mlua` / `luau0-src`) completely after WASM ABI v2 achieves 100% parity (Stage 1 → Stage 2). Standardize on pure-Rust `wasmi` executing ABI v2 `.wasm` modules compiled from **Blood** (`v0.0.30`, following the Blood-first rule in `.claude/rules/blood.md` and `.agents/skills/blood-dev/SKILL.md`) or **Rust** (`plugins/brulion-plugin-sdk`). Add local hot-compile `plugin apply` and an optional desktop **Blood Scratch / REPL** backed by an external `blood` toolchain (never bundling a ~40 MB compiler binary). |
 | **Trust & scope** | **3A** | Single-user offline-first + Tailscale/ACP (no multi-user RBAC spaces or server-hosted multi-tenant workspaces from Pi Roam). Preserve every invariant in `docs/THREAT_MODEL.md`: device-local SHA-256 approval for vault plugins, Restricted Mode, `is_restricted_app_setting`, App Lock, `.mdenc` isolation, and `#![forbid(unsafe_code)]`. |
 | **Active shell** | Unchanged | Tauri v2 + pure-Rust backend (`brulion-app-shell`) + React 19 (`web/`) remains the active shipped shell (`docs/DECISIONS.md`, 2026-12-31). |
 
@@ -46,12 +46,12 @@ introspection, and layered declarative profiles), together with the **complete r
 
 ### Why Retire Luau
 
-Brulion currently carries two overlapping plugin runtimes:
+Previously, Brulion carried two overlapping plugin runtimes:
 
-* **Luau** (`rust/crates/brulion-extensions`, `mlua` + `luau0-src` C++ amalgamation), used for `#extension` pages, the Luau console, and `app load`.
-* **WebAssembly** (`rust/crates/brulion-wasm-plugins`, pure-Rust `wasmi`), already powering all 4 built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`), special-folder plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`), and Browser WASM / CLI execution identically.
+* **Luau** (`mlua` + `luau0-src` C++ amalgamation), used for `#extension` pages, the Luau console, and legacy `app load`.
+* **WebAssembly** (`rust/crates/brulion-wasm-plugins`, pure-Rust `wasmi`), powering all 4 built-in plugins (`nawyki`, `silownia`, `fiszki`, `asystent`), special-folder plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`), and Browser WASM / CLI execution identically.
 
-Maintaining both runtimes splits documentation, manifests, `app load`, UI views, E2E suites, and host glue in two. All 4 built-in plugins already migrated off embedded `.luau` sources to `wasmi` (#1332, #1344). Removing Luau completes that consolidation.
+Maintaining both runtimes split documentation, manifests, `app load`, UI views, E2E suites, and host glue in two. Stage 2 (#1357) completed the removal of Luau after all 4 built-in plugins migrated to `wasmi` (#1332, #1344).
 
 ### What Stays vs What Is Removed (Stage 2)
 
@@ -69,7 +69,7 @@ Maintaining both runtimes splits documentation, manifests, `app load`, UI views,
 
 Both guest SDKs compile to standalone `wasm32-unknown` modules with **zero WASI imports** and **zero SIMD128 requirement**, executed inside unmodified pure-Rust `wasmi`:
 
-1. **Blood (`v0.0.28+`)** — `blood/packages/brulion_plugin_sdk/` (`host.blood`, `types.blood`, `ui.blood`, `wasm_relink.blood`) and `blood/wasm-plugins/`:
+1. **Blood (`v0.0.30`, default per `.claude/rules/blood.md` & `.agents/skills/blood-dev/SKILL.md`)** — `blood/packages/brulion_plugin_sdk/` now implements full ABI v2 (`PluginManifestV2`, `builtin_slot`, 5-cardinality `slot_resolver.blood`, `host.blood`, `types.blood`, `ui.blood`, `wasm_relink.blood`) alongside `blood/wasm-plugins/`. In `blood/packages/brulion_shell/`, all 9 Plugin Kernel RPCs are implemented natively (`231 NativeBlood + 12 RustCryptoFfi + 0 deferred` = `243` total RPCs):
    * Compiles via `blood build --target wasm32-unknown --emit cdylib --opt=z --lto=full` with `BLOOD_CPU=-mno-simd128` and Section-2 import relinking (`env.{host_call,host_read_result}` → `brulion.*`).
    * Blood's static effect declarations (`caps: [...]`) provide an extra compile-time check aligned with Brulion's runtime `permissions` (`write`, `ai`, `app`): a pure read-only/UI plugin declares `caps: []`, and `plugin check` warns or fails if declared host capabilities exceed the plugin's approved permissions.
 2. **Rust (`edition 2024`)** — `plugins/brulion-plugin-sdk/` (`src/{lib,ffi,brulion,ui}.rs`):
@@ -193,7 +193,7 @@ Manifest validation rules (performed **before** instantiating guest code or gran
 
 ### Host Dispatch Parity (`brulion.app.*`)
 
-`rust/crates/brulion-wasm-plugins/src/host_dispatch.rs` already implements initial `AppState` tracking (`themes`, `contributions`, `input_rules`, `tag_styles`, `view_replacements`). Stage 1 completes full host dispatch parity across all operations previously exclusive to Luau:
+Stage 1 completed full host dispatch parity in `rust/crates/brulion-wasm-plugins/src/host_dispatch.rs` (`themes`, `contributions`, `input_rules`, `tag_styles`, `view_replacements`, and all operations previously exclusive to Luau):
 
 * `app.state`, `app.commands`, `app.settings`, `app.get`, `app.set` (enforcing `is_restricted_app_setting` from `rust/crates/brulion-app-shell/src/ext_overlay.rs`).
 * `app.navigate`, `app.open`, `app.back`, `app.run`, `app.toast`.
@@ -342,7 +342,7 @@ Stages land sequentially as small, independently verified PRs (tracked in `TODO.
 
 | Stage | Priority | Summary | Key Crates / Files |
 | --- | :---: | --- | --- |
-| **Stage 0** *(this doc)* | — | Specification RFC, settled decisions, and phased backlog. | `docs/PLUGIN-KERNEL.md`, `docs/DECISIONS.md`, `TODO.md`, `CLAUDE.md` |
+| **Stage 0** *(done)* | — | Specification RFC, settled decisions, and phased backlog. | `docs/PLUGIN-KERNEL.md`, `docs/DECISIONS.md`, `TODO.md`, `CLAUDE.md` |
 | **Stage 1** *(done)* | **P2** | Unified Plugin Kernel & WASM ABI v2 parity (`PluginManifestV2`, full `brulion.app.*`, timers, `notify`, `requires`, `docs`), reversible `(plugin_id, gen_id)` effect graph with atomic rollback, `app load --wasm`, and `runtime.inspect` / `plugin.docs.*` (RPC/CLI/MCP). | `rust/crates/brulion-wasm-plugins/`, `rust/crates/brulion-app-shell/src/ext_overlay.rs`, `src-tauri/src/extensions_vm/`, `rust/crates/brulion-cli/src/commands/wasm.rs`, `plugins/brulion-plugin-sdk/`, `blood/packages/brulion_plugin_sdk/` |
 | **Stage 2** *(done)* | **P2** | Complete Luau removal (`mlua` / `luau0-src`) after Stage 1 reaches 100% parity & desktop E2E tests migrate to WASM. Refactor language-neutral core out of `brulion-extensions`, delete `brulion-syntax/src/luau.rs`, remove `unsafe` `LC_NUMERIC=C` in `src-tauri/src/main.rs`, update docs/guides (`en`/`pl`/`de`) and `tst_extensions_manifest.py`. | `rust/Cargo.toml`, `rust/crates/brulion-extensions/`, `src-tauri/`, `src-wasm/`, `web/src/`, `tests/`, `docs/` |
 | **Stage 3** *(done)* | **P2** | Typed UI slot tree (5 cardinalities: `single`, `list`, `keyed`, `chain`, `wrap` with `builtinSlot` `<BuiltIn />` decorator), `data-slot`/`data-plugin`/`data-plugin-gen` boundaries, and new Page/Agents/Composer extension points inside CSP-safe `ExtNodeDto`. | `rust/crates/brulion-app-shell/src/slot_resolver.rs`, `web/src/shell/{slotResolver.ts,ExtensionSlotHost.tsx,ShellContributionItems.tsx,ExtensionViewRenderer.tsx}`, `web/src/views/{PageView,AgentsView,ChatRichCards}.tsx`, `tests/desktop/extension-slot-tree.test.mjs` |
@@ -352,5 +352,5 @@ Stages land sequentially as small, independently verified PRs (tracked in `TODO.
 ### Verification Baseline per Stage
 
 * Rust / Tauri / WASM / Plugins: `cargo fmt`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, `cargo deny`, `python3 scripts/rust-bridge-check.py .`.
-* RPC & docs sync: `brulion-rpc-tsgen` (`web/src/rpc/protocol.generated.ts`), `tst_docs_integrity.py`, `tst_extensions_manifest.py` (replaced by plugin-kernel manifest check in Stage 2), `tst_agent_skills.py`.
+* RPC & docs sync: `brulion-rpc-tsgen` (`web/src/rpc/protocol.generated.ts`), `tst_docs_integrity.py`, `tst_extensions_manifest.py` (tracks the live WASM Plugin Kernel), `tst_agent_skills.py`.
 * Frontend & real app: `npm --prefix web run check && npm --prefix web run build`, `scripts/desktop-test.sh`, `scripts/web-test.sh`, and desktop + phone-width screenshots via `app-control` for UI stages (Stage 3, Stage 5).
