@@ -1,7 +1,7 @@
 Package {
     name: "brulion_crypto_ffi"
     version: "0.55.0"
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     test_deps: [

@@ -4,7 +4,7 @@ namespace brulion_cabi
 pub const BRULION_BLOOD_ABI_VERSION: u32 = 1u32
 
 /// Current Brulion crate / package SemVer version string.
-pub const BRULION_BLOOD_VERSION: str = "0.59.0"
+pub const BRULION_BLOOD_VERSION: str = "0.60.0"
 
 /// Deterministic Nocny 2 / Papier 2 design-tokens JSON document matching `contracts/design-tokens.v1.json`
 /// byte-for-byte.

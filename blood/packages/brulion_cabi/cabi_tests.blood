@@ -92,22 +92,26 @@ test "ABI version, SemVer string, and canonical Nocny 2 / Papier 2 design tokens
     assert abi_version() == 1u32
 
     // Version two-phase probe
+    let expected_ver_len = BRULION_BLOOD_VERSION.len()
+    assert expected_ver_len >= 5u64
+    assert BRULION_BLOOD_VERSION != "0.55.0"
+
     let empty: Vec<u8> = []
     let needed = 0u64
     assert write_version(mut empty.view_of_mut(), mut needed) == STATUS_BUFFER_TOO_SMALL
-    assert needed == 6u64
+    assert needed == expected_ver_len
 
-    let short = alloc_bytes(5u64, 0xCCu8)
+    let short = alloc_bytes(expected_ver_len - 1u64, 0xCCu8)
     let needed_s = 0u64
     assert write_version(mut short.view_of_mut(), mut needed_s) == STATUS_BUFFER_TOO_SMALL
-    assert needed_s == 6u64
+    assert needed_s == expected_ver_len
     assert bytes_all_eq(short.view_of(), 0xCCu8)
 
     let exact = alloc_bytes(needed, 0u8)
     let needed_ok = 0u64
     assert write_version(mut exact.view_of_mut(), mut needed_ok) == STATUS_OK
-    assert needed_ok == 6u64
-    assert std.text.from_utf8_slice(exact.view_of())? == "0.59.0"
+    assert needed_ok == expected_ver_len
+    assert std.text.from_utf8_slice(exact.view_of())? == BRULION_BLOOD_VERSION
 
     // Design tokens JSON two-phase probe & JSON validity check
     let tok_needed = 0u64

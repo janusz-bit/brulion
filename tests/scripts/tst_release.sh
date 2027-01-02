@@ -1096,7 +1096,7 @@ synced() {
   local dir=$1 pkg
   cp -- "$scripts_dir/sync-versions.py" "$scripts_dir/build-wasm-plugins.sh" "$dir/scripts/"
   mkdir -p "$dir/src-tauri/plugins/brulion-android/android" "$dir/src-wasm" "$dir/web" "$dir/plugins" \
-    "$dir/packaging/fdroid"
+    "$dir/blood/packages/brulion_cabi" "$dir/packaging/fdroid"
   lock 0.3.5 brulion-core >"$dir/rust/Cargo.lock"
   printf '%s\n' '[package]' 'name = "brulion"' 'version = "0.3.5"' >"$dir/src-tauri/Cargo.toml"
   lock 0.3.5 brulion brulion-core >"$dir/src-tauri/Cargo.lock"
@@ -1108,6 +1108,8 @@ synced() {
   printf '%s\n' '{' '  "name": "brulion-web",' '  "version": "0.3.5"' '}' >"$dir/web/package.json"
   printf '%s\n' '{' '  "name": "brulion-web",' '  "version": "0.3.5",' '  "packages": {' \
     '    "": { "name": "brulion-web", "version": "0.3.5" }' '  }' '}' >"$dir/web/package-lock.json"
+  printf '%s\n' 'Package {' '    name: "brulion_cabi"' '    version: "0.3.5"' '}' >"$dir/blood/packages/brulion_cabi/package.blood"
+  printf '%s\n' 'namespace brulion_cabi' 'pub const BRULION_BLOOD_VERSION: str = "0.3.5"' >"$dir/blood/packages/brulion_cabi/tokens.blood"
   cat >"$dir/packaging/fdroid/io.github.januszbit.brulion.yml" <<'EOF'
 Categories:
   - Note

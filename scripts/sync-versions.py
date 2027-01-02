@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Synchronize and validate Brulion's canonical SemVer (X.Y.Z) across all manifests, lockfiles, and the F-Droid recipe.
 
-Managed files (6 manifests + 5 lockfiles + 1 F-Droid recipe):
+Managed files (8 manifests + 5 lockfiles + 1 F-Droid recipe):
   1. rust/Cargo.toml            [workspace.package] version = "X.Y.Z" (canonical source)
      rust/Cargo.lock            local `brulion*` [[package]] entries (no `source =`)
   2. src-tauri/Cargo.toml       [package] version = "X.Y.Z"
@@ -17,7 +17,11 @@ Managed files (6 manifests + 5 lockfiles + 1 F-Droid recipe):
                                 registry packages and members with their own version stay)
   6. web/package.json           top-level `"version": "X.Y.Z"`
      web/package-lock.json      top-level `"version"` and `packages[""].version`
-  7. packaging/fdroid/io.github.januszbit.brulion.yml
+  7. blood/packages/brulion_cabi/package.blood
+                                `Package { version: "X.Y.Z" }`
+  8. blood/packages/brulion_cabi/tokens.blood
+                                `pub const BRULION_BLOOD_VERSION: str = "X.Y.Z"`
+  9. packaging/fdroid/io.github.januszbit.brulion.yml
                                 latest Builds entry (`versionName`, `versionCode`, `commit`),
                                 `CurrentVersion` / `CurrentVersionCode`, plus prebuild Rust
                                 toolchain (against `src-tauri/rust-toolchain.toml`) and Android
@@ -51,6 +55,8 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
 
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
+BLOOD_CABI_MANIFEST = "blood/packages/brulion_cabi/package.blood"
+BLOOD_CABI_TOKENS = "blood/packages/brulion_cabi/tokens.blood"
 FDROID_RECIPE = "packaging/fdroid/io.github.januszbit.brulion.yml"
 TAURI_RUST_TOOLCHAIN = "src-tauri/rust-toolchain.toml"
 ANDROID_PLUGIN_GRADLE = "src-tauri/plugins/brulion-android/android/build.gradle.kts"
@@ -68,6 +74,8 @@ MANAGED_FILES: tuple[str, ...] = (
     "plugins/Cargo.lock",
     "web/package.json",
     "web/package-lock.json",
+    BLOOD_CABI_MANIFEST,
+    BLOOD_CABI_TOKENS,
     FDROID_RECIPE,
 )
 
@@ -118,6 +126,10 @@ FDROID_RUST_TOOLCHAIN_RE = re.compile(
 FDROID_SDKMANAGER_LINE_RE = re.compile(r"^([ \t]*-[ \t]+sdkmanager[ \t]+)(.+)$")
 FDROID_SDK_PLATFORM_RE = re.compile(r"^platforms;android-([0-9]+)$")
 FDROID_SDK_BUILD_TOOLS_RE = re.compile(r"^build-tools;([0-9]+(?:\.[0-9]+)*)$")
+BLOOD_PACKAGE_VERSION_RE = re.compile(r'^([ \t]*version:[ \t]*")([^"]+)(".*)$')
+BLOOD_VERSION_CONST_RE = re.compile(
+    r'^([ \t]*pub const BRULION_BLOOD_VERSION:[ \t]*str[ \t]*=[ \t]*")([^"]+)(".*)$'
+)
 
 
 def is_tracked_local_crate(name: str) -> bool:
@@ -302,6 +314,121 @@ def read_gradle_compile_sdk(text: str, rel_path: str) -> int:
     if found is None:
         raise ValueError(f"{rel_path}: no compileSdk = <api> found")
     return found
+
+
+def _blood_single_line_version(
+    text: str,
+    pattern: re.Pattern[str],
+    label: str,
+    rel_path: str,
+    new_version: str | None = None,
+) -> tuple[str, str]:
+    lines = text.splitlines(keepends=True)
+    found_version: str | None = None
+    found_idx: int | None = None
+
+    for idx, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        m = pattern.match(stripped)
+        if m:
+            if found_version is not None:
+                raise ValueError(f"{rel_path}: duplicate {label} entry")
+            found_version = m.group(2)
+            found_idx = idx
+            if new_version is not None:
+                ending = line[len(stripped) :]
+                lines[idx] = f"{m.group(1)}{new_version}{m.group(3)}{ending}"
+
+    if found_version is None or found_idx is None:
+        raise ValueError(f"{rel_path}: no {label} found")
+    validate_semver(found_version)
+
+    updated = "".join(lines)
+    if new_version is not None:
+        validate_semver(new_version)
+        verify = pattern.match(lines[found_idx].rstrip("\r\n"))
+        if verify is None or verify.group(2) != new_version:
+            raise ValueError(f"{rel_path}: verification failed for {label}")
+    return found_version, updated
+
+
+def read_blood_package_version(text: str, rel_path: str) -> str:
+    in_package = False
+    depth = 0
+    lines = text.splitlines(keepends=True)
+    found_version: str | None = None
+
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if not in_package:
+            if re.match(r"^[ \t]*Package[ \t]*\{[ \t]*$", stripped):
+                in_package = True
+                depth = 1
+            continue
+        if depth == 1:
+            m = BLOOD_PACKAGE_VERSION_RE.match(stripped)
+            if m:
+                if found_version is not None:
+                    raise ValueError(f"{rel_path}: duplicate version field in Package block")
+                found_version = m.group(2)
+        depth += stripped.count("{") - stripped.count("}")
+        if depth <= 0:
+            in_package = False
+
+    if found_version is None:
+        raise ValueError(f"{rel_path}: no version field found inside Package block")
+    return validate_semver(found_version)
+
+
+def update_blood_package_version(text: str, rel_path: str, new_version: str) -> str:
+    validate_semver(new_version)
+    in_package = False
+    depth = 0
+    lines = text.splitlines(keepends=True)
+    found_version: str | None = None
+    found_idx: int | None = None
+
+    for idx, line in enumerate(lines):
+        stripped = line.rstrip("\r\n")
+        if not in_package:
+            if re.match(r"^[ \t]*Package[ \t]*\{[ \t]*$", stripped):
+                in_package = True
+                depth = 1
+            continue
+        if depth == 1:
+            m = BLOOD_PACKAGE_VERSION_RE.match(stripped)
+            if m:
+                if found_version is not None:
+                    raise ValueError(f"{rel_path}: duplicate version field in Package block")
+                found_version = m.group(2)
+                found_idx = idx
+                ending = line[len(stripped) :]
+                lines[idx] = f"{m.group(1)}{new_version}{m.group(3)}{ending}"
+        depth += stripped.count("{") - stripped.count("}")
+        if depth <= 0:
+            in_package = False
+
+    if found_version is None or found_idx is None:
+        raise ValueError(f"{rel_path}: no version field found inside Package block")
+    validate_semver(found_version)
+    updated = "".join(lines)
+    if read_blood_package_version(updated, rel_path) != new_version:
+        raise ValueError(f"{rel_path}: verification failed for Package.version")
+    return updated
+
+
+def read_blood_const_version(text: str, rel_path: str) -> str:
+    version, _ = _blood_single_line_version(
+        text, BLOOD_VERSION_CONST_RE, "BRULION_BLOOD_VERSION", rel_path
+    )
+    return version
+
+
+def update_blood_const_version(text: str, rel_path: str, new_version: str) -> str:
+    _, updated = _blood_single_line_version(
+        text, BLOOD_VERSION_CONST_RE, "BRULION_BLOOD_VERSION", rel_path, new_version=new_version
+    )
+    return updated
 
 
 @dataclass
@@ -999,6 +1126,30 @@ def run_check(reader: SourceReader, expected: str | None = None, quiet: bool = F
         )
     )
 
+    blood_manifest_ver = read_blood_package_version(
+        reader.read_text(BLOOD_CABI_MANIFEST), BLOOD_CABI_MANIFEST
+    )
+    rows.append(
+        CheckRow(
+            path=BLOOD_CABI_MANIFEST,
+            kind="manifest",
+            found=blood_manifest_ver,
+            ok=(blood_manifest_ver == canonical),
+        )
+    )
+
+    blood_const_ver = read_blood_const_version(
+        reader.read_text(BLOOD_CABI_TOKENS), BLOOD_CABI_TOKENS
+    )
+    rows.append(
+        CheckRow(
+            path=BLOOD_CABI_TOKENS,
+            kind="const",
+            found=blood_const_ver,
+            ok=(blood_const_ver == canonical),
+        )
+    )
+
     expected_fdroid_code = fdroid_version_code(canonical)
     expected_fdroid_commit = f"v{canonical}"
     expected_rust_toolchain = read_toml_string(
@@ -1164,6 +1315,23 @@ def run_set(reader: SourceReader, target_version: str) -> int:
                 (("version",), ("packages", "", "version")),
                 "web/package-lock.json",
                 version,
+            ),
+        )
+    )
+
+    updates.append(
+        (
+            BLOOD_CABI_MANIFEST,
+            update_blood_package_version(
+                reader.read_text(BLOOD_CABI_MANIFEST), BLOOD_CABI_MANIFEST, version
+            ),
+        )
+    )
+    updates.append(
+        (
+            BLOOD_CABI_TOKENS,
+            update_blood_const_version(
+                reader.read_text(BLOOD_CABI_TOKENS), BLOOD_CABI_TOKENS, version
             ),
         )
     )

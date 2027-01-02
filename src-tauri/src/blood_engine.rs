@@ -1,4 +1,4 @@
-//! Optional native Blood (`v0.0.28`) C11 ABI engine bridge for Brulion's Tauri v2 shell.
+//! Optional native Blood (`v0.0.30`) C11 ABI engine bridge for Brulion's Tauri v2 shell.
 //!
 //! Keeps the shipped Tauri v2 + React 19 UI (`web/`) and audited Rust cryptography/TLS TCB
 //! (`encryption.*`, `lock.*`, `rustls`) intact while allowing verified pure-domain RPCs and a
@@ -52,7 +52,7 @@ const BLOOD_QR_SINGLE_CHUNK_MAX_BYTES: usize = 256;
 
 /// Audited Rust TCB methods that MUST NEVER be routed to Blood under any mode.
 ///
-/// Upstream Blood `v0.0.28` explicitly marks `std.crypto` and `pkg/tls` unaudited; all 12
+/// Upstream Blood `v0.0.30` explicitly marks `std.crypto` and `pkg/tls` unaudited; all 12
 /// encryption and app-lock RPCs remain unconditionally pinned to audited Rust.
 pub const RUST_TCB_PINNED_METHODS: [&str; 12] = [
     "encryption.status",

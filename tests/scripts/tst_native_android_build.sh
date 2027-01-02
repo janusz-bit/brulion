@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Tests scripts/native-android-build.sh:
-#   - syntax check, --help documentation, Blood v0.0.28 --abi arm64-v8a enforcement
+#   - syntax check, --help documentation, Blood v0.0.30 --abi arm64-v8a enforcement
 #   - F-Droid cutover --application-id validation & canonical per-ABI versionCode (> Tauri v2)
 #   - deterministic --print-build-plan output (never stubs unsupported ABIs)
 #   - --audit-manifest XML permission audit (zero forbidden permissions, ignores XML comments)
@@ -221,7 +221,7 @@ make_apk "$apk_bad_elf" \
 run_script --audit-apk "$apk_bad_elf"
 expect "non-ELF .so inside APK exits non-zero" test "$status" != 0
 
-# 13. Blood v0.0.28 --abi enforcement (only arm64-v8a / android-arm64 is supported)
+# 13. Blood v0.0.30 --abi enforcement (only arm64-v8a / android-arm64 is supported)
 for bad_abi in x86_64 android-x86_64 armeabi-v7a x86; do
   run_script --abi "$bad_abi" --print-build-plan
   expect "unsupported --abi $bad_abi exits non-zero" test "$status" != 0

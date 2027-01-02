@@ -866,7 +866,7 @@ priv fn tool_info(policy: McpPolicy) -> mcp.Tool.Result needs { std.sys.Fs } {
     structured_or_error(McpVaultInfo {
         ok: true
         version: "0.55.0"
-        engine: "blood-0.0.28"
+        engine: "blood-0.0.30"
         vault_root: policy.vault_root.clone()
         read_only: policy.read_only
         allow_destructive: policy.allow_destructive

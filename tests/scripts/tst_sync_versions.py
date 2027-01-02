@@ -298,6 +298,29 @@ def package_lock(version: str) -> str:
 """
 
 
+BLOOD_CABI_MANIFEST = "blood/packages/brulion_cabi/package.blood"
+BLOOD_CABI_TOKENS = "blood/packages/brulion_cabi/tokens.blood"
+
+
+def blood_package_manifest(version: str) -> str:
+    return f"""Package {{
+    name: "brulion_cabi"
+    version: "{version}"
+    caps: [.Fs, .Clock]
+}}
+"""
+
+
+def blood_tokens_file(version: str) -> str:
+    return f"""namespace brulion_cabi
+
+pub const BRULION_BLOOD_ABI_VERSION: u32 = 1u32
+
+/// Current Brulion crate / package SemVer version string.
+pub const BRULION_BLOOD_VERSION: str = "{version}"
+"""
+
+
 def tree_files(version: str = OLD) -> dict[str, str]:
     """Every managed file (and the plugin members' manifests) at `version`."""
     files = {
@@ -314,6 +337,8 @@ def tree_files(version: str = OLD) -> dict[str, str]:
         "plugins/Cargo.lock": plugins_lock(version),
         "web/package.json": package_json(version),
         "web/package-lock.json": package_lock(version),
+        BLOOD_CABI_MANIFEST: blood_package_manifest(version),
+        BLOOD_CABI_TOKENS: blood_tokens_file(version),
         FDROID_RECIPE: fdroid_recipe(version),
         TAURI_RUST_TOOLCHAIN: rust_toolchain_toml(),
         ANDROID_PLUGIN_GRADLE: android_plugin_gradle(),
@@ -337,6 +362,8 @@ MANAGED = (
     "plugins/Cargo.lock",
     "web/package.json",
     "web/package-lock.json",
+    BLOOD_CABI_MANIFEST,
+    BLOOD_CABI_TOKENS,
     FDROID_RECIPE,
 )
 
@@ -690,6 +717,35 @@ class SyncVersionsTest(unittest.TestCase):
         )
         self.assertEqual(self.read(FDROID_RECIPE), fdroid_recipe(NEW))
         self.assertEqual(module.run_check(reader, expected=NEW, quiet=True), 0)
+
+    def test_blood_cabi_mismatch_detected_and_synced(self) -> None:
+        files = tree_files()
+        files[BLOOD_CABI_MANIFEST] = blood_package_manifest("0.3.4")
+        files[BLOOD_CABI_TOKENS] = blood_tokens_file("0.3.3")
+        self.write_tree(files)
+        chk = self.run_script("--check")
+        self.assertEqual(chk.returncode, 1, chk.stdout)
+        self.assertIn(BLOOD_CABI_MANIFEST, chk.stdout)
+        self.assertIn(BLOOD_CABI_TOKENS, chk.stdout)
+        self.assertIn(f"Version mismatch in 2 of {len(MANAGED)} managed files", chk.stderr)
+        upd = self.run_script("--set", NEW)
+        self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+        self.assertEqual(self.read(BLOOD_CABI_MANIFEST), blood_package_manifest(NEW))
+        self.assertEqual(self.read(BLOOD_CABI_TOKENS), blood_tokens_file(NEW))
+        self.assertEqual(self.run_script("--check", "--expect", NEW, "--quiet").returncode, 0)
+
+    def test_blood_cabi_rejects_duplicate_or_missing_version(self) -> None:
+        files = tree_files()
+        files[BLOOD_CABI_MANIFEST] = 'Package {\n    name: "brulion_cabi"\n}\n'
+        self.write_tree(files)
+        self.assertNotEqual(self.run_script("--check").returncode, 0)
+
+        files = tree_files()
+        files[BLOOD_CABI_TOKENS] = (
+            blood_tokens_file(OLD) + f'\npub const BRULION_BLOOD_VERSION: str = "{OLD}"\n'
+        )
+        self.write_tree(files)
+        self.assertNotEqual(self.run_script("--check").returncode, 0)
 
 
 if __name__ == "__main__":
