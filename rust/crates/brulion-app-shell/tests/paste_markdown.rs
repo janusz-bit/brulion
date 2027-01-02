@@ -662,3 +662,60 @@ fn a_paste_into_a_row_that_was_saved_replaces_its_block_in_one_undo_step() {
         assert_eq!(undone.source, note);
     }
 }
+
+#[test]
+fn archived_x_blockquote_with_photo_splits_into_x_embed_and_image_blocks_and_reloads() {
+    let (mut shell, fs) = shell_with(
+        "Post.md",
+        "![](https://x.com/TheEllenShow/status/440322224407314432)\n",
+    );
+    let opened = open(&mut shell, "Post.md");
+    let id = opened.blocks[0].id.clone();
+    let bq = concat!(
+        r#"<blockquote class="twitter-tweet">"#,
+        r#"<p lang="en" dir="ltr">If only Bradley&#39;s arm was longer. Best photo ever.</p>"#,
+        r#"&mdash; The Ellen Show (@TheEllenShow) "#,
+        r#"<a href="https://x.com/TheEllenShow/status/440322224407314432">March 3, 2014</a>"#,
+        r#"</blockquote>"#,
+    );
+    let md = format!("{bq}\n\n![[assets/BhxWutnCEAAtEQ6.jpg]]");
+
+    let after = command(
+        &mut shell,
+        "Post.md",
+        json!({
+            "type": "pasteMarkdown",
+            "blockId": id,
+            "text": "",
+            "from": 0,
+            "to": 0,
+            "markdown": md,
+            "plain": true,
+        }),
+    );
+
+    assert_eq!(after.blocks.len(), 2, "blocks: {:?}", after.blocks);
+    assert_eq!(after.blocks[0].text, bq);
+    assert_eq!(after.blocks[1].text, "![[assets/BhxWutnCEAAtEQ6.jpg]]");
+
+    let disk = read(&fs, "Post.md");
+    assert!(disk.contains(bq), "disk missing blockquote: {disk}");
+    assert!(
+        disk.contains("![[assets/BhxWutnCEAAtEQ6.jpg]]"),
+        "disk missing photo embed: {disk}"
+    );
+
+    let rich = shell
+        .handle_rpc("page.richBlocks", json!({ "pageId": "Post.md" }))
+        .expect("page.richBlocks");
+    let x_embeds = rich["xEmbeds"].as_array().expect("xEmbeds array");
+    assert_eq!(x_embeds.len(), 1, "rich: {rich}");
+    assert_eq!(x_embeds[0]["statusId"], "440322224407314432");
+    assert_eq!(x_embeds[0]["authorHandle"], "TheEllenShow");
+
+    // Reload from disk and verify both blocks survive cleanly.
+    let reloaded = open(&mut shell, "Post.md");
+    assert_eq!(reloaded.blocks.len(), 2);
+    assert_eq!(reloaded.blocks[0].text, bq);
+    assert_eq!(reloaded.blocks[1].text, "![[assets/BhxWutnCEAAtEQ6.jpg]]");
+}

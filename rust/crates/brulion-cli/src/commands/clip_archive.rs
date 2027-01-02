@@ -15,9 +15,9 @@ use brulion_clipper::offline::{
     clippings_folder_for_language, extract_bluesky_at_uri_from_html, extract_readable_html,
     parse_bluesky_thread_json, parse_oembed_payload, parse_reddit_post_json,
     parse_verified_social_oembed_html, parse_verified_x_oembed_html, parse_webpage_preview,
-    parse_x_syndication_json, render_bluesky_offline_blockquote, render_embed_markdown,
+    parse_x_enrichment_json, render_bluesky_offline_blockquote, render_embed_markdown,
     render_reddit_offline_blockquote, render_webpage_archive_note, render_webpage_inline_summary,
-    render_x_offline_blockquote, sanitize_archive_title,
+    render_x_offline_blockquote, sanitize_archive_title, x_image_fallback_url,
 };
 use brulion_dates::UiLocale;
 use brulion_notebook::{append_block, day_note, new_page_text, planned_page};
@@ -236,37 +236,44 @@ fn download_and_save_images(
             failed += 1;
             continue;
         }
-        let fetched = fetch_guarded_bytes(
-            agent,
-            url,
-            "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
-            MAX_ARCHIVE_IMAGE_BYTES,
-            |ct| {
-                let media = ct
-                    .split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase();
-                media.is_empty()
-                    || media == "application/octet-stream"
-                    || (media.starts_with("image/") && media != "image/svg+xml")
-            },
-        );
-        let Ok((_, bytes)) = fetched else {
+        let fetch_and_validate = |candidate: &str| -> Option<(String, Vec<u8>, &'static str)> {
+            let (_, bytes) = fetch_guarded_bytes(
+                agent,
+                candidate,
+                "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5",
+                MAX_ARCHIVE_IMAGE_BYTES,
+                |ct| {
+                    let media = ct
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    media.is_empty()
+                        || media == "application/octet-stream"
+                        || (media.starts_with("image/") && media != "image/svg+xml")
+                },
+            )
+            .ok()?;
+            let fmt = sniff_format(&bytes);
+            if !ALLOWED_IMAGE_FORMATS.contains(&fmt) {
+                return None;
+            }
+            Some((candidate.to_owned(), bytes, fmt))
+        };
+        let Some((effective_url, bytes, fmt)) = fetch_and_validate(url)
+            .or_else(|| x_image_fallback_url(url).and_then(|fb| fetch_and_validate(&fb)))
+        else {
             out.push(None);
             failed += 1;
             continue;
         };
-        let fmt = sniff_format(&bytes);
-        if !ALLOWED_IMAGE_FORMATS.contains(&fmt)
-            || total_bytes.saturating_add(bytes.len()) > MAX_ARCHIVE_TOTAL_IMAGE_BYTES
-        {
+        if total_bytes.saturating_add(bytes.len()) > MAX_ARCHIVE_TOTAL_IMAGE_BYTES {
             out.push(None);
             failed += 1;
             continue;
         }
-        let qurl = web_url(url)
+        let qurl = web_url(&effective_url)
             .unwrap_or_else(|| Url::parse("https://example.invalid/image", ParsingMode::Strict));
         let name = attachment_name(&qurl, fmt);
         let dest = paths::join(&attachments, &name);
@@ -352,11 +359,15 @@ pub(crate) fn clip_archive(call: &mut Call<'_>) -> CommandResult {
                 .as_ref()
                 .and_then(|o| o.html.as_deref())
                 .and_then(parse_verified_x_oembed_html);
-            let enr: Option<SocialEnrichment> = plan
-                .enrichment
-                .as_ref()
-                .and_then(|s| fetch_step(&agent, s).ok())
-                .and_then(|(_, b)| parse_x_syndication_json(&b));
+            let mut enr: Option<SocialEnrichment> = None;
+            for step in plan.enrichment_steps() {
+                if let Ok((_, b)) = fetch_step(&agent, step)
+                    && let Some(parsed) = parse_x_enrichment_json(&b)
+                {
+                    enr = Some(parsed);
+                    break;
+                }
+            }
             if parsed_bq.is_none() && enr.is_none() {
                 return call.fail(
                     EXIT_UNAVAILABLE,
