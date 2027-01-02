@@ -1,0 +1,6 @@
+Neu in 0.61.0:
+• Blood v0.0.30, zero deferred RPCs & ABI v2 SDK
+• AI agent skills & documentation sync
+• Code mode & Agents reliability fixes
+
+Vollständige Versionshinweise: https://github.com/janusz-bit/brulion/releases/tag/v0.61.0
