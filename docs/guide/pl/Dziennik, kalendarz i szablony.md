@@ -55,7 +55,7 @@ Wszystko o innych kalendarzach jest zapisane na tym urządzeniu: inne urządzeni
 ### Kalendarz z ikony w zasobniku
 Na komputerze (Windows i Linux) mały kalendarz otworzysz bez wyciągania okna Brulionu: z ikony Brulionu w zasobniku systemowym, obok zegara. Wystarczy kliknąć ikonę (albo wybrać **Kalendarz** z jej menu, prawy przycisk myszy). Okienko pokazuje dzisiejszą datę, miesiąc z kropkami w dniach z wpisami i listę zadań i przypomnień wybranego dnia. Kliknięcie zadania albo **Otwórz dziennik** pokazuje ten dzień w oknie Brulionu, a na dole są **Otwórz Brulion** i **Szybka notatka…**. Kalendarz znika po kliknięciu obok, po Escape albo po ponownym kliknięciu ikony.
 
-Co robi kliknięcie ikony, wybierzesz w *Ustawienia → Aplikacja → Kliknięcie ikony w zasobniku*: **Kalendarz** (domyślnie) albo **Okno**. Podwójne kliknięcie zawsze pokazuje okno. Kalendarza zegara Windows Brulion nie zastępuje — Windows na to nie pozwala — ale możesz ukryć zegar systemowy i przypiąć ikonę Brulionu na pasku zadań. Jak to zrobić, opisuje `docs/WINDOWS.md` w repozytorium (rozdział „Kalendarz z zasobnika”).
+Co robi kliknięcie ikony, wybierzesz w *Ustawienia → System → Kliknięcie ikony w zasobniku*: **Kalendarz** (domyślnie) albo **Okno**. Podwójne kliknięcie zawsze pokazuje okno. Kalendarza zegara Windows Brulion nie zastępuje — Windows na to nie pozwala — ale możesz ukryć zegar systemowy i przypiąć ikonę Brulionu na pasku zadań. Więcej o integracji z Windows znajdziesz w `docs/WINDOWS.md` w repozytorium.
 
 Zobacz [[Zadania|Zadania]] i [[Przypomnienia i alarmy|Przypomnienia i alarmy]].
 

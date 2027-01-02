@@ -119,8 +119,9 @@ instead of a path) is skipped with a warning, and Brulion keeps its own.
   and a ```` ```base ```` block show its views in the note (docs/SYNTAX.md §10 "Obsidian Bases"). Editing a cell writes the note's property as Obsidian
   would; dragging a card on a board writes the property it groups by; sorting by a column and
   hiding, adding or moving columns write the view's `sort:` / `order:` into the YAML — those lines
-  only, the rest of the file (comments, other views, a plugin's keys) as it was. A map view and a
-  plugin's view type are shown as a table with a note; regular expressions and plugins' functions
+  only, the rest of the file (comments, other views, a plugin's keys) as it was. Map views are
+  rendered natively (`rust/crates/brulion-views/src/map.rs`, `web/src/views/BasesMapView.tsx`);
+  unknown plugin view types fall back to a table with a note, and regular expressions and plugins' functions
   say they are not supported instead of failing. Brulion's own ```` ```query ```` blocks have
   views too (`view:table`, `view:board`, …; docs/SYNTAX.md §10 "Views"), which Obsidian shows as
   code.
@@ -483,7 +484,7 @@ buffers on a Mac. Brulion does it on any device with its own small readers in th
 SQLite library, no protobuf library): a read-only reader of the SQLite file format (the schema, table
 B-trees with their interior, leaf and overflow pages, records, and the write-ahead log: its committed
 frames — salts and checksums checked — replace pages of the file) and a schema-less protocol buffers
-decoder; the note data is gzip (miniz). Both are bounded for hostile input: page numbers, offsets,
+decoder; the note data is gzip (`flate2`, pure Rust). Both are bounded for hostile input: page numbers, offsets,
 lengths, the tree's depth (40), cycles, a record (64 MB) and an unpacked note (64 MB); a damaged
 file gives the notes that could be read and a warning. Exports of other apps (Exporter, HTML or PDF
 from Notes) can be imported as HTML or Markdown files as before.

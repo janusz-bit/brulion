@@ -16,7 +16,7 @@ Brulion updates the documentation together with the app: new pages are added, an
 ## Writing and organizing
 - [[Links and backlinks|Links and backlinks]] — `[[pages]]`, block references, embeds, link preview.
 - [[Tags and properties|Tags and properties]] — `#tags` (and their pages), YAML front matter, `key:: value`, editing properties in fields, page icon and cover.
-- [[Spell checking|Spell checking]] — underlined typos, suggestions, personal dictionary, English and Polish.
+- [[Spell checking|Spell checking]] — underlined typos, suggestions, personal dictionary, English, Polish and German.
 - [[Math formulas|Math formulas]] — LaTeX inline and in blocks: fractions, roots, matrices.
 - [[Diagrams|Diagrams]] — flowcharts, sequence diagrams and pie charts from `mermaid` blocks.
 - [[Drawings|Drawings]] — handwriting and sketches with a stylus, finger or mouse, also on slides and PDF pages.
@@ -44,7 +44,7 @@ Brulion updates the documentation together with the app: new pages are added, an
 - [[File format|File format]] — what your notes look like on disk.
 - [[Command line and AI agents|Command line and AI agents]] — `brulion-cli`, scripts and AI agents (MCP).
 - [[Automation|Automation]] — brulion:// links, Tasker and other automation apps, the phone's Quick Settings tiles and app shortcuts.
-- [[Extensions|Extensions]] — your own commands, views and reactions in Luau, written in the notebook; the Luau console.
+- [[Extensions|Extensions]] — your own WebAssembly plugins (Blood or Rust, ABI v2) in `Plugins/`, typed UI slots, seams and the Plugin console.
 - [[Extension API|Extension API]] — every function your code can call: reading and changing notes, views, questions, limits and error messages.
 - [[Extension recipes|Extension recipes]] — ready commands, views and reactions to copy.
 - [[AI|AI]] — the AI assistant and `brulion.ai`: Claude, OpenAI-compatible APIs or your own server, also on the phone.

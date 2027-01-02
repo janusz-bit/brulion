@@ -1043,8 +1043,8 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   made from nothing (`git init` with a README, a GitHub repository published for it), copying a
   project's ignored files (`.env`) to a clone on another computer, cloning on a computer that shares
   its agents from the phone.
-* T3 Code's in-app browser for `previewUrl` (the system's browser opens it): the desktop app is a
-  Tauri v2 WebView, so a preview could be a second webview window of the app's own (WebKitGTK,
-  WebView2, WKWebView; Android's WebView), which is not built yet; the browser build can only open
-  the address in a new tab.
-* Zoom and search in a PDF of the viewer (docs/CODE-FILES.md "Not done").
+* In-app browser preview for `previewUrl`: shipped on desktop via `code_open_preview_window`
+  (`src-tauri/src/code_tools.rs`, isolated `code-preview-*` WebviewWindow blocked from all app
+  IPC by `preview_isolated_handler` in `src-tauri/src/lib.rs`); on mobile and in the browser
+  edition it opens externally / in a new tab.
+* Zoom and search in a PDF of the viewer (`docs/CODE-FILES.md`).

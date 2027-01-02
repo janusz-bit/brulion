@@ -16,7 +16,7 @@ Brulion aktualizuje dokumentację razem z aplikacją: dochodzą nowe strony, a t
 ## Pisanie i porządkowanie
 - [[Linki i odnośniki zwrotne|Linki i odnośniki zwrotne]] — `[[strony]]`, odwołania do bloków, osadzenia, podgląd linku.
 - [[Tagi i właściwości|Tagi i właściwości]] — `#tagi` (i ich strony), nagłówek YAML, `klucz:: wartość`, edycja właściwości w polach, ikona i okładka strony.
-- [[Sprawdzanie pisowni|Sprawdzanie pisowni]] — podkreślone literówki, podpowiedzi, słownik użytkownika, polski i angielski.
+- [[Sprawdzanie pisowni|Sprawdzanie pisowni]] — podkreślone literówki, podpowiedzi, słownik użytkownika, polski, angielski i niemiecki.
 - [[Wzory matematyczne|Wzory matematyczne]] — LaTeX w tekście i blokach: ułamki, pierwiastki, macierze.
 - [[Diagramy|Diagramy]] — schematy blokowe, diagramy sekwencji i wykresy kołowe z bloków `mermaid`.
 - [[Rysunki|Rysunki]] — pismo odręczne i szkice rysikiem, palcem albo myszką, także na slajdach i stronach PDF.
@@ -44,7 +44,7 @@ Brulion aktualizuje dokumentację razem z aplikacją: dochodzą nowe strony, a t
 - [[Format plików|Format plików]] — jak notatki wyglądają na dysku.
 - [[Wiersz poleceń i agenci AI|Wiersz poleceń i agenci AI]] — `brulion-cli`, skrypty i agenci AI (MCP).
 - [[Automatyzacja|Automatyzacja]] — linki brulion://, Tasker i inne aplikacje do automatyzacji, kafelki Szybkich ustawień i skróty aplikacji na telefonie.
-- [[Rozszerzenia|Rozszerzenia]] — własne polecenia, widoki i reakcje w Luau, pisane w notatniku; konsola Luau.
+- [[Rozszerzenia|Rozszerzenia]] — własne wtyczki WebAssembly (Blood lub Rust, ABI v2) w folderze `Wtyczki/`, typowane miejsca w interfejsie, punkty rozszerzeń i konsola wtyczek.
 - [[API rozszerzeń|API rozszerzeń]] — każda funkcja, którą może wywołać Twój kod: czytanie i zmienianie notatek, widoki, pytania, limity i komunikaty błędów.
 - [[Przepisy na rozszerzenia|Przepisy na rozszerzenia]] — gotowe polecenia, widoki i reakcje do skopiowania.
 - [[AI|AI]] — Asystent AI i `brulion.ai`: Claude, API zgodne z OpenAI albo własny serwer, także na telefonie.

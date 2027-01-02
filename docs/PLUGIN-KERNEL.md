@@ -61,7 +61,7 @@ Maintaining both runtimes split documentation, manifests, `app load`, UI views, 
 | Luau VM engine (`rust/crates/brulion-extensions/src/engine/*`, `convert.rs`, `sandbox.rs`, `selftest.rs`, `typecheck.rs`, `builtin/brulion.d.luau`) | **Removed** |
 | Luau syntax lexer (`rust/crates/brulion-syntax/src/luau.rs`) | **Removed** (keep Blood / Rust / Markdown highlighting) |
 | `LC_NUMERIC=C` `unsafe` startup pin (`src-tauri/src/main.rs`) | **Removed** (auditing `src-tauri/` down from 7 to 6 `unsafe` files in `docs/THREAT_MODEL.md`) |
-| Language-neutral core types (`Host`, `NotebookHost`, `Variant`, `viewtree`, `appapi`, `themepage`, `events`, `reactions`, `macros`, `text`, `blockedit`) | **Retained** in pure Rust (refactored into a Luau-free crate name such as `brulion-plugin-core` or kept behind a clean module boundary with zero `mlua` dependency) |
+| Language-neutral core types (`Host`, `NotebookHost`, `Variant`, `viewtree`, `appapi`, `themepage`, `events`, `reactions`, `macros`, `text`, `blockedit`) | **Retained** in pure-Rust `rust/crates/brulion-extensions/` with zero `mlua` dependency |
 | `#extension` Luau pages, `brulion-cli extension eval`, Luau console, Luau `app load` | **Replaced** by WASM ABI v2 plugins (`Plugins/` / `Wtyczki/` / `Erweiterungen/`), `app load --wasm`, and optional desktop **Blood Scratch / REPL** |
 | Legacy `docs/EXTENSIONS.md` and `docs/guide/{en,pl,de}/` Luau references | **Updated / archived** to document the pure-WASM Plugin Kernel, Blood SDK, and Rust SDK |
 
@@ -115,7 +115,7 @@ Host imports (module `"brulion"`, strict allowlist — any other import fails in
 
 ### `PluginManifestV2`
 
-Today `PluginManifest` (`rust/crates/brulion-wasm-plugins/src/abi.rs`) covers `id`, `name`, `description`, `permissions`, `commands`, `views`, `hooks`, `macros`, `variables`, and `settings`. ABI v2 expands the manifest (all new fields `#[serde(default)]` for clean v1 upgrade):
+`PluginManifest` (`rust/crates/brulion-wasm-plugins/src/abi.rs`) supports both ABI v1 (`id`, `name`, `description`, `permissions`, `commands`, `views`, `hooks`, `macros`, `variables`, `settings`) and ABI v2 (all new fields `#[serde(default)]` for clean v1 upgrade):
 
 ```json
 {
@@ -154,7 +154,7 @@ Today `PluginManifest` (`rust/crates/brulion-wasm-plugins/src/abi.rs`) covers `i
   "inputRules": [],
   "tagStyles": [],
   "theme": null,
-  "hooks": ["onPageSave"],
+  "hooks": ["save"],
   "middleware": ["tools/pre-execute"],
   "macros": [],
   "variables": [],
@@ -268,7 +268,7 @@ Initial seams standardized in Stage 4:
 
 ### Bounded Waterfall Middleware
 
-In addition to post-hoc reactive hooks (`onPageSave`, `onBlockChange`, `onTaskToggle`, etc.), Stage 4 adds ordered `waterfall` hooks around agent execution:
+In addition to post-hoc reactive hooks (`save`, `change`, `task`, `journal`, `open`, `day`, `timer`, `route` — `HOOK_EVENTS` in `rust/crates/brulion-extensions/src/types.rs`), Stage 4 adds ordered `waterfall` hooks around agent execution:
 
 * `agent/pre-step` — inspect, enrich, or annotate incoming step context (cannot silently drop user messages or bypass `notesAccess`).
 * `tools/pre-execute` — inspect tool call arguments; may **deny** or annotate a call (can **never** auto-approve a prompt that requires user confirmation or bypass `GrantScope` / App Lock).
@@ -287,8 +287,8 @@ Execution bounds:
 * **Agent Presets.** Named, declarative bundles combining a model/mode preference, active `toolsets`, `prompt-sections`, and `middleware` list (e.g., `notes-writer`, `researcher`, `gym-coach`).
 * **Runtime Introspection (`runtime.inspect`) & Code Mode.**
   * Exposes active plugins, `gen_id`, `abiVersion`, `sourceLang`, `declaredCaps`, approved `permissions`, load errors, registered slot entries (grouped by slot & cardinality), active seams, `toolsets`, and `middleware` chains.
-  * Exposed uniformly across JSON-RPC (`runtime.inspect`), `brulion-cli app inspect` / `brulion-cli plugin inspect`, and MCP (`brulion_runtime_inspect`).
-  * `plugin.docs.list` and `plugin.docs.read { id, topic?, outline?, section? }` let agents discover plugin APIs on demand instead of bloating system prompts.
+  * Exposed across JSON-RPC (`runtime.inspect`), desktop remote-control IPC (`runtimeInspect`), CLI (`brulion-cli wasm inspect [--app]` / `brulion-cli plugin inspect [--app]`), and MCP (`brulion_wasm_inspect`). (`brulion-cli app inspect` inspects the desktop window's UI tree, not the Plugin Kernel.)
+  * `plugin.docs.list` and `plugin.docs.read { id, topic?, outline?, section? }` (CLI `brulion-cli wasm docs` / `plugin docs`, MCP `brulion_wasm_docs`) let agents discover plugin APIs on demand instead of bloating system prompts. AI agents creating or debugging plugins can also load the shipped `packaging/agent/brulion-extensions/SKILL.md` skill.
 
 ---
 
@@ -309,7 +309,7 @@ For permanent extensions developed by the user or an AI agent (analogous to Pi R
 
 1. **`brulion-cli plugin new <name> --lang blood|rust [--dir <path>]`**: scaffolds a complete plugin package with manifest, starter command/view/toolset, unit tests, and `README.md`.
 2. **`brulion-cli plugin check <path>` / `plugin test <path>`**: validates `PluginManifestV2`, checks `declaredCaps` vs `permissions`, verifies zero WASI imports, runs guest tests, and dry-runs `brulion_manifest` inside `wasmi`.
-3. **`brulion-cli plugin apply <path>`** (or RPC `plugin.apply`):
+3. **`brulion-cli plugin apply <path>`** (and desktop remote-control IPC `pluginApply` via `--app`):
    * If given a Blood or Rust source project on desktop with the required toolchain installed, compiles to `wasm32-unknown` (relinking `env` → `brulion` for Blood), verifies the SHA-256 and import table, and stages the binary.
    * For synced vault plugin notes (`Plugins/`, `Wtyczki/`, `Erweiterungen/`), packs the compressed ```` ```wasm+gzip ```` note (preserving surrounding prose and links) and **still requires device-local SHA-256 approval** before running any new hash or widened permissions.
    * Performs atomic generation swap (`old_gen` → `new_gen`) with automatic rollback on failure.
@@ -338,7 +338,7 @@ Extending Brulion's text-first configuration design (`docs/NOTEBOOK-SETTINGS.md`
 
 ## 8. Phased Implementation Plan
 
-Stages land sequentially as small, independently verified PRs (tracked in `TODO.md` under **Plugin Kernel (Pi Roam + DSH extensibility & Luau removal)**):
+All six stages (Stages 0–5) have landed as independently verified PRs (with `TODO.md` tracking any future follow-ups):
 
 | Stage | Priority | Summary | Key Crates / Files |
 | --- | :---: | --- | --- |

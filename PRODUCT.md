@@ -7,13 +7,14 @@
 adaptive
 
 One product and one design language across the desktop (Linux and NixOS, Windows, macOS), Android
-(F-Droid and Google Play) and the browser (WebAssembly). Every platform runs the same pure-Rust
-core (`rust/crates/`, behind `brulion-app-shell`'s typed RPC) under the same React 19 interface
-(`web/`): in a Tauri v2 WebView on the desktop and on Android (`src-tauri/`, docs/TAURI.md), and
-in the browser over the core compiled to WebAssembly (`src-wasm/`, docs/WASM.md). It is drawn by
-its own UI ("Nocny 2", `DESIGN.md`), not by the platforms' native toolkits: "adaptive" here means
+(F-Droid and Google Play) and the browser (WebAssembly). The active shipped shell runs the pure-Rust
+core (`rust/crates/`, behind `brulion-app-shell`'s typed RPC) under the React 19 interface
+(`web/`): in a Tauri v2 WebView on desktop and Android (`src-tauri/`, `docs/TAURI.md`), and in the
+browser over WebAssembly (`src-wasm/`, `docs/WASM.md`). Side-by-side platform-native UI shells
+(GTK4/Libadwaita, SwiftUI, WinUI 3, Android Jetpack Compose over `blood/` + audited Rust FFI;
+`docs/NATIVE-UI.md`) follow the same Nocny 2 / Papier 2 tokens (`DESIGN.md`). "Adaptive" here means
 the layout and input adapt (pointer and keyboard; touch, the on-screen keyboard, the system's
-gesture bar and back gesture), not that the look turns into Material or GTK.
+gesture bar and back gesture) while keeping one cohesive Brulion visual language.
 
 ## Users
 
@@ -33,16 +34,16 @@ A notebook that is yours: plain `.md` files in a folder, readable without the ap
 journal and the block outliner of Logseq, the pages and folders of Obsidian, and what neither has
 built in — real alarms on Android, a calendar of everything dated, calculations and tables with
 formulas, end-to-end encrypted sync, an AI assistant and agents that work over the whole notebook
-(writes confirmed), Code mode for coding agents' threads, and Luau extensions. Success: the author
-reaches for Brulion first for every note, task and agent thread, on both devices, and never loses
-a word to sync.
+(writes confirmed), Code mode for coding agents' threads, and sandboxed WebAssembly plugins (Blood
+and Rust, ABI v2). Success: the author reaches for Brulion first for every note, task and agent
+thread, on both devices, and never loses a word to sync.
 
 ## Positioning
 
 The only notes app that is at once a Logseq-style journal-and-outliner and an Obsidian-style
 file notebook over the same Markdown (every note switchable between outline and document), with
 alarms that ring, calculations, and AI agents and coding threads living next to the notes — one
-app, offline, on Linux, Android and the web, with no account and no server of its own.
+app, offline, on Linux, Windows, macOS, Android and the web, with no account and no server of its own.
 
 ## Operating Context
 

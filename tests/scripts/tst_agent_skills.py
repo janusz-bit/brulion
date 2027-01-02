@@ -356,7 +356,7 @@ def parse_command_table(defs_text: str) -> dict[str, set[str]]:
                 current_cmd = spelled
                 table[current_cmd] = set()
                 continue
-        if stripped.startswith("ArgDef {"):
+        if "ArgDef {" in stripped:
             flush_arg()
             in_arg = True
             continue
@@ -437,8 +437,11 @@ def _is_cli_launcher(token: str) -> bool:
     return cleaned.endswith("cli") or cleaned.endswith("cli-rs")
 
 
-def _extract_app_invocations(chunk: str) -> list[list[str]]:
-    """Finds all `app ...` command slices in a code chunk."""
+CLI_GROUPS = ("app", "wasm", "plugin")
+
+
+def _extract_cli_invocations(chunk: str) -> list[list[str]]:
+    """Finds all `app ...`, `wasm ...`, and `plugin ...` command slices in a code chunk."""
     tokens = _tokenize_chunk(chunk)
     if not tokens:
         return []
@@ -464,28 +467,28 @@ def _extract_app_invocations(chunk: str) -> list[list[str]]:
         if idx >= len(seg):
             continue
 
-        # Case 1: chunk starts with `app ...`
-        if seg[idx] == "app":
+        # Case 1: chunk starts with `app|wasm|plugin ...`
+        if seg[idx] in CLI_GROUPS:
             invocations.append(seg[idx:])
             continue
 
         # Case 2: follows a word ending in cli or cli-rs with only options/values between.
         for pos in range(idx, len(seg)):
             if _is_cli_launcher(seg[pos]):
-                # Scan forward through options (and their optional values) looking for `app`.
+                # Scan forward through options (and their optional values) looking for a CLI group.
                 j = pos + 1
                 while j < len(seg):
                     tok = seg[j]
-                    if tok == "app":
+                    if tok in CLI_GROUPS:
                         invocations.append(seg[j:])
                         break
                     if tok.startswith("-"):
                         j += 1
-                        # Consume option value if next token is not another option and not `app`.
+                        # Consume option value if next token is not another option and not a group.
                         if (
                             j < len(seg)
                             and not seg[j].startswith("-")
-                            and seg[j] != "app"
+                            and seg[j] not in CLI_GROUPS
                             and "=" not in tok
                         ):
                             j += 1
@@ -499,7 +502,7 @@ def _extract_app_invocations(chunk: str) -> list[list[str]]:
 def check_commands(
     files: list[pathlib.Path], table: dict[str, set[str]]
 ) -> tuple[list[str], int]:
-    """Validates every `app …` command and `--option` found in code chunks of skill files."""
+    """Validates every `app …`, `wasm …`, and `plugin …` command and `--option` in skill files."""
     errors: list[str] = []
     checked = 0
     all_cmds = set(table.keys())
@@ -507,17 +510,17 @@ def check_commands(
     for path in files:
         text = path.read_text(encoding="utf-8")
         for chunk in code_chunks(text):
-            for inv in _extract_app_invocations(chunk):
-                # inv[0] == "app"
+            for inv in _extract_cli_invocations(chunk):
+                group = inv[0]
                 if len(inv) < 2:
                     continue
                 first_after = inv[1]
-                # `app …`, `app <command>`, `app "Page"` (non-lowercase or placeholder) are not invocations.
+                # `app …`, `wasm <command>`, `plugin "Page"` (non-lowercase or placeholder) are skipped.
                 if not CMD_WORD_RE.match(first_after):
                     continue
 
-                # Gather consecutive lowercase command words after `app`.
-                words = ["app"]
+                # Gather consecutive lowercase command words after the group token.
+                words = [group]
                 k = 1
                 while k < len(inv) and CMD_WORD_RE.match(inv[k]):
                     words.append(inv[k])
@@ -556,6 +559,45 @@ def check_commands(
                             )
 
     return errors, checked
+
+
+SHIPPED_REQUIRED_FILES = (
+    "packaging/agent/brulion/SKILL.md",
+    "packaging/agent/brulion/references/cli-mcp-reference.md",
+    "packaging/agent/brulion-extensions/SKILL.md",
+    "packaging/agent/brulion-extensions/references/abi-v2-reference.md",
+)
+
+SHIPPED_STALE_PATTERNS = (
+    (r"Settings → Application", "stale Settings → Application path (must be Settings → System)"),
+    (r"\bLuau console\b", "stale Luau console claim"),
+    (r"\bruns Luau\b", "stale runs Luau claim"),
+    (r"loads an extension's Luau", "stale Luau live-load claim"),
+)
+
+
+def check_shipped_skills(root: pathlib.Path) -> list[str]:
+    """Verifies shipped user-facing agent skills and their Nix packaging."""
+    errors: list[str] = []
+    for rel in SHIPPED_REQUIRED_FILES:
+        p = root / rel
+        if not p.is_file():
+            errors.append(f"missing required shipped skill file: {rel}")
+            continue
+        text = p.read_text(encoding="utf-8")
+        for pat, msg in SHIPPED_STALE_PATTERNS:
+            if re.search(pat, text):
+                errors.append(f"{rel}: {msg}")
+
+    cli_nix = root / "nix/packages/cli-rs.nix"
+    if cli_nix.is_file():
+        nix_text = cli_nix.read_text(encoding="utf-8")
+        if "../../packaging/agent\n" not in nix_text and "../../packaging/agent " not in nix_text:
+            errors.append("nix/packages/cli-rs.nix: must include ../../packaging/agent in fileset")
+        for skill in ("brulion/SKILL.md", "brulion-extensions/SKILL.md"):
+            if skill not in nix_text:
+                errors.append(f"nix/packages/cli-rs.nix: must verify installed {skill}")
+    return errors
 
 
 def check_routing(root: pathlib.Path) -> list[str]:
@@ -798,6 +840,34 @@ pub(super) static COMMANDS: &[CommandDef] = &[
         args: &[],
         writes: true,
     },
+    CommandDef {
+        id: "wasm.inspect",
+        summary: "Inspect",
+        help: "",
+        args: &[ArgDef {
+            name: "app",
+            ty: ArgType::Bool,
+            help: "",
+            required: false,
+            positional: false,
+        }],
+        writes: false,
+    },
+    CommandDef {
+        id: "plugin.new",
+        summary: "New plugin",
+        help: "",
+        args: &[
+            ArgDef {
+                name: "lang",
+                ty: ArgType::Enum,
+                help: "",
+                required: true,
+                positional: false,
+            },
+        ],
+        writes: true,
+    },
 ];
 """
 
@@ -1028,6 +1098,43 @@ def run_self_tests() -> None:
         errs, _ = check_commands([md], table)
         expect("self-test: unknown option fails", any("--forever" in e for e in errs), str(errs))
 
+        md.write_text(
+            "```bash\nbrulion-cli wasm inspect --app\nbrulion-cli plugin new demo --lang blood\n```\n",
+            encoding="utf-8",
+        )
+        errs, count = check_commands([md], table)
+        expect("self-test: valid wasm/plugin commands pass", not errs and count == 2, str(errs))
+
+        md.write_text("```bash\nbrulion-cli plugin warp demo\n```\n", encoding="utf-8")
+        errs, _ = check_commands([md], table)
+        expect("self-test: unknown plugin subcommand fails", any("plugin warp" in e for e in errs), str(errs))
+
+        md.write_text("```bash\nbrulion-cli wasm inspect --bogus\n```\n", encoding="utf-8")
+        errs, _ = check_commands([md], table)
+        expect("self-test: unknown wasm option fails", any("--bogus" in e for e in errs), str(errs))
+
+    # 3b. Shipped skills & Nix packaging checks.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for rel in SHIPPED_REQUIRED_FILES:
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# Clean skill\nSettings → System\n", encoding="utf-8")
+        (root / "nix/packages").mkdir(parents=True, exist_ok=True)
+        (root / "nix/packages/cli-rs.nix").write_text(
+            "../../packaging/agent\nbrulion/SKILL.md\nbrulion-extensions/SKILL.md\n",
+            encoding="utf-8",
+        )
+        expect("self-test: valid shipped skills pass", not check_shipped_skills(root))
+
+        (root / "packaging/agent/brulion/SKILL.md").write_text(
+            "Open Settings → Application\n", encoding="utf-8"
+        )
+        expect("self-test: stale Settings → Application in shipped skill fails", bool(check_shipped_skills(root)))
+
+        (root / "packaging/agent/brulion-extensions/SKILL.md").unlink()
+        expect("self-test: missing brulion-extensions skill fails", bool(check_shipped_skills(root)))
+
     # 4. Instruction size (bytes, not characters).
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
@@ -1144,10 +1251,13 @@ def main() -> int:
     table = parse_command_table(defs_path.read_text(encoding="utf-8"))
     cmd_errors, cmd_count = check_commands(all_md, table)
     expect(
-        f"CLI app commands and options in skills ({cmd_count} checked)",
+        f"CLI app/wasm/plugin commands and options in skills ({cmd_count} checked)",
         not cmd_errors,
         "; ".join(cmd_errors),
     )
+
+    shipped_errors = check_shipped_skills(ROOT)
+    expect("shipped agent skills and Nix packaging", not shipped_errors, "; ".join(shipped_errors))
 
     path_errors = check_paths(ROOT, all_md)
     expect("repository paths referenced in skills", not path_errors, "; ".join(path_errors))

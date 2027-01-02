@@ -97,7 +97,7 @@ The task's status menu has **Start timer** (and **Stop timer** while it runs); t
 
 The times are local (as on the clock). A task shows its total time, e.g. “⏱ 1 h 05 min”, and with a running timer “from 10:00”. **Time spent** in the Tasks view sums up the time of the visible tasks (filters apply) today, this week, this month or overall — by days, pages, tags or tasks.
 
-**Status history** — in the Settings (Editor) you can turn on “Log task status changes”. Then every status change adds a line with the time to `:LOGBOOK:`, e.g. `State "DONE" from "DOING" [2026-11-03 Tue 10:25]`, and the **In progress** status starts the timer and stops it on a change to another status — as in Logseq. Off by default.
+**Status history** — in *Settings → Editor* you can toggle “Log task status changes” (on by default). Every status change adds a line with the time to `:LOGBOOK:`, e.g. `State "DONE" from "DOING" [2026-11-03 Tue 10:25]`, and the **In progress** status starts the timer and stops it on a change to another status — as in Logseq.
 
 An **import from Logseq** keeps the tasks' `:LOGBOOK:` drawers, so their time and status history come along. An **export to Obsidian** leaves the drawers out (Obsidian would show them as text).
 

@@ -10,7 +10,8 @@ Auf einem Computer mit Linux oder Windows hat Brulion auch eine **Befehlszeile**
 ## Wo du das Programm bekommst
 - **NixOS**: Es ist im Brulion-Paket enthalten (`brulion-cli`). Für einen Computer ohne Desktop, z. B. einen Raspberry Pi, auf dem ein Agent läuft, gibt es ein leichteres Paket nur mit der Befehlszeile.
 - **AppImage**: `Brulion.AppImage cli …` — dasselbe Programm in der Datei der App.
-- **Windows** (Vorschau): `brulion-cli.exe` liegt im Programmordner neben `brulion.exe` — nach der Installation in `%LOCALAPPDATA%\Programs\Brulion`, bei der portablen Version im entpackten Ordner `Brulion`.
+- **Windows**: `brulion-cli.exe` wird zusammen mit dem Desktop-Release ausgeliefert (auch im portablen ZIP-Archiv).
+- **macOS**: `brulion-cli` steht als eigenständiges Release-Archiv neben dem `.dmg`-Paket bereit.
 - Unter Android und im Browser gibt es keine Befehlszeile; ein Agent erreicht diese Notizen über einen Ordner, der mit Syncthing oder Nextcloud synchronisiert wird.
 
 ## Erste Befehle
@@ -111,20 +112,23 @@ In Zed fügst du ihn in `settings.json` hinzu:
 In einer JetBrains-IDE: im Chat von AI Assistant → **Add Custom Agent**, und denselben Eintrag (ohne `"type"`) in `~/.jetbrains/acp.json`. Ohne `--vault` nutzt er das in der App geöffnete Notizbuch. Details: „The assistant in Zed and JetBrains“ in `docs/CLI.md` im Repository.
 
 ## Von einem Agenten geschriebene Erweiterungen
-Ein Agent kann auch [[Erweiterungen|Erweiterungen]] schreiben — Befehle, Ansichten und Reaktionen in Luau — und sie ausprobieren, bevor du sie siehst:
+Ein Agent kann auch WebAssembly-[[Erweiterungen|Erweiterungen]] (Blood `v0.0.30` oder Rust, Plugin Kernel ABI v2) anlegen, testen, prüfen und verpacken, ohne deine Notizen vor deiner Freigabe anzutasten:
 
 ```sh
-brulion-cli extension docs views                     # die API-Referenz (auf Englisch) oder ein Teil davon
-brulion-cli extension eval 'brulion.query("type:tasks status:open").total'
-brulion-cli extension write "Wortzähler" --code "$(cat wc.luau)" --description "Zählt Wörter"
-brulion-cli extension run "Wortzähler" count --page Zuhause    # Änderungen kommen als Diff zurück, nichts wird geschrieben
-brulion-cli extension list                           # „approval“: wartet auf dich
-brulion-cli extension diff "Wortzähler"               # was sich geändert hat, seit du sie hier freigegeben hast
-brulion-cli extension settings Gym --set rest=90      # die Einstellungen einer Erweiterung auf diesem Gerät
-brulion-cli extension copy "Wortzähler" --to ~/Notes/Work   # in ein anderes Notizbuch, wo sie ebenfalls wartet
+brulion-cli extension docs views                                        # Host-API-Referenz (auf Englisch)
+brulion-cli plugin docs                                                 # eingebettete Doku geladener Plugins
+brulion-cli plugin new wortzaehler --lang blood --permissions write     # ABI-v2-Gerüst anlegen (oder --lang rust)
+brulion-cli plugin test ./wortzaehler                                   # Unit-Tests + Zero-WASI + wasmi-Probelauf
+brulion-cli plugin check ./wortzaehler                                  # Section-2-Zero-WASI- & Manifest-Audit
+brulion-cli plugin apply ./wortzaehler --vault-note                     # in Erweiterungen/ verpacken (nie automatisch freigegeben)
+brulion-cli wasm run "Wortzähler" count --args '{"page":"Zuhause"}'     # Probelauf: Schreibvorgänge kommen als Diff zurück
+brulion-cli wasm list                                                   # eingebaute Plugins & Erweiterungen/-Notizen mit SHA-256
+brulion-cli wasm inspect --app                                          # aktive Generationen & Effektgraphen prüfen
+brulion-cli app load wortzaehler --project ./wortzaehler                # temporär in der laufenden App laden
+brulion-cli app eval 'brulion.today()'                                  # Desktop Blood Scratch (standardmäßig nur lesend)
 ```
 
-Der Code läuft in der App erst, wenn du ihn dort freigibst (**Lesen und ausführen** auf der Seite oder **Einstellungen → Erweiterungen**), und jede Änderung durch den Agenten wartet wieder auf dich.
+Zusammen mit `brulion-cli` werden zwei KI-Agenten-Skills ausgeliefert (`share/brulion/agent-skills/`): **`brulion`** (Arbeiten mit Notizen, Aufgaben, Suche, MCP und App-Fernsteuerung) und **`brulion-extensions`** (Erstellen, Testen, Prüfen und Ausliefern von WebAssembly-Plugins nach ABI v2). Eine Plugin-Notiz läuft in der App erst, nachdem du ihren genauen SHA-256-Hash und ihre Berechtigungen auf diesem Gerät freigibst (**Lesen und ausführen** auf der Seite oder **Einstellungen → Erweiterungen**), und jede Aktualisierung durch einen Agenten wartet erneut auf Freigabe.
 
 ## In der App öffnen
 `brulion-cli app open <page>` zeigt eine Seite in der laufenden App (auf demselben Computer), `app today` — das heutige Journal, und `app capture` öffnet eine Schnellnotiz.
@@ -132,7 +136,7 @@ Der Code läuft in der App erst, wenn du ihn dort freigibst (**Lesen und ausfüh
 ## Die laufende App steuern
 Ein Agent kann auch das Fenster von Brulion selbst steuern: prüfen, was auf dem Bildschirm ist, zu einer Ansicht wechseln, klicken, Text tippen, ein Tastenkürzel drücken (z. B. Ctrl+K), einen Befehl aus der Befehlspalette ausführen und einen Screenshot machen. Das ist praktisch, wenn der Agent dir etwas zeigen oder prüfen soll, wie eine Seite oder Ansicht aussieht.
 
-Standardmäßig ist das **aus**. Du schaltest es unter **Einstellungen → Anwendung → Fernsteuerung (CLI / IPC) → „CLI und Agenten die Steuerung der App erlauben“** ein — es wirkt sofort, ohne Neustart; unter dem Schalter siehst du, auf welchem Socket die App lauscht. Für einen einzelnen Lauf kannst du es auch mit der Option `brulion --remote-control` einschalten.
+Standardmäßig ist das **aus**. Du schaltest es unter **Einstellungen → System → Fernsteuerung (CLI / IPC) → „CLI und Agenten die Steuerung der App erlauben“** ein — es wirkt sofort, ohne Neustart; unter dem Schalter siehst du, auf welchem Socket (oder welcher Windows Named Pipe) die App lauscht. Für einen einzelnen Lauf kannst du es auch mit der Option `brulion --remote-control` einschalten.
 
 ```sh
 brulion-cli app state                     # was die App zeigt
@@ -172,5 +176,5 @@ Wenn du einen Agenten bittest, dir Bescheid zu geben, kann er das: `brulion-cli 
 ## Für Neugierige
 - Die Ausgabe jedes Befehls ist JSON (`--format text` — lesbar für Menschen), und der Exit-Code sagt, was passiert ist: 0 alles gut, 3 nicht gefunden, 4 Konflikt (z. B. hat sich die Zeile seit dem Lesen geändert), 7 abgelehnt.
 - Auf Aufgaben und Zeilen zeigst du mit einem Verweis aus der Ausgabe, z. B. `Zuhause.md#L12@3f9a01bc` — hat sich die Zeile inzwischen geändert, verweigert der Befehl, statt etwas anderes zu ändern.
-- Die Hilfe (`brulion-cli help`), Fehler und Warnungen sind auf Deutsch, wenn die Sprache des Systems Deutsch ist (z. B. `LANG=de_DE.UTF-8`), auf Polnisch bei Polnisch und sonst auf Englisch; `LANGUAGE=en brulion-cli …` erzwingt Englisch. Die Namen von Befehlen und Optionen, Fehlercodes und JSON-Schlüssel sind immer englisch, und ein Agent, der MCP nutzt, bekommt immer englische Beschreibungen und Meldungen.
+- Die Hilfe (`brulion-cli help`), Befehls- und Optionsnamen, Fehlercodes, Meldungen und JSON-Schlüssel sind auf Englisch (der MCP-Server antwortet ebenfalls immer auf Englisch). Mit `--lang en|pl|de` wählst du die Sprache für natürliche Datumsangaben und Vorlagen.
 - Die vollständige technische Dokumentation (auf Englisch): `docs/CLI.md` im Repository; die Liste der Befehle und Optionen: `brulion-cli help`. Die Syntax von Abfragen: [[Abfragen|Abfragen]]; Aufgaben: [[Aufgaben|Aufgaben]].

@@ -97,7 +97,7 @@ W menu statusu zadania jest **Uruchom licznik czasu** (i **Zatrzymaj licznik cza
 
 Godziny są lokalne (tak jak na zegarze). Zadanie pokazuje łączny czas, np. „⏱ 1 h 05 min”, a przy działającym liczniku „od 10:00”. **Czas pracy** w widoku Zadania podsumowuje czas widocznych zadań (filtry działają) dziś, w tym tygodniu, w tym miesiącu albo w ogóle — według dni, stron, tagów albo zadań.
 
-**Historia statusów** — w Ustawieniach (Edytor) włączysz „Zapisuj zmiany statusu zadań”. Wtedy każda zmiana statusu dopisuje do `:LOGBOOK:` wiersz z godziną, np. `State "DONE" from "DOING" [2026-11-03 Tue 10:25]`, a status **W toku** uruchamia licznik czasu i zatrzymuje go przy zmianie na inny — jak w Logsequ. Domyślnie wyłączone.
+**Historia statusów** — w *Ustawieniach → Edytor* możesz przełączyć „Zapisuj zmiany statusu zadań” (domyślnie włączone). Każda zmiana statusu dopisuje do `:LOGBOOK:` wiersz z godziną, np. `State "DONE" from "DOING" [2026-11-03 Tue 10:25]`, a status **W toku** uruchamia licznik czasu i zatrzymuje go przy zmianie na inny — jak w Logsequ.
 
 **Import z Logseqa** zachowuje szufladki `:LOGBOOK:` zadań, więc ich czas i historia statusów przechodzą razem z nimi. **Eksport do Obsidiana** pomija szufladki (Obsidian pokazałby je jako tekst).
 

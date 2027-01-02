@@ -132,9 +132,9 @@ below until a dedicated `e2e_smoke.wasm` desktop E2E assertion covers it.
 
 ## The API (`brulion`)
 
-Everything an extension can do with the notebook and the app is a function of `brulion`. (`b` is its old,
-short name — the same table: pages written with it keep working, the type checker knows it, new code
-writes `brulion`.) Conventions:
+Everything a plugin can do with the notebook and the app is a host operation under `brulion.*`
+(called via JSON `host_call` from Blood `blood/packages/brulion_plugin_sdk/` or Rust
+`plugins/brulion-plugin-sdk/`). Conventions:
 
 * A **page** is named as in a `[[link]]`: its title, an alias or a path (`Projects/Home`). A daily
   note is named by its file (`2026-11-13`, unless the notebook's journal files are named
@@ -187,7 +187,7 @@ Reading needs no permission.
 | `brulion.attachments()` | the notebook's files that are no notes — pictures, PDFs, any other file —, as paths in the notebook (`"assets/receipt.jpg"`), sorted; nothing of the hidden and ignored folders |
 | `brulion.links()` | every resolved note-to-note link from the notebook index, deduplicated per `(source, target)` pair and sorted deterministically by `(source, target)`: `{ { source = "Żółć/Śniadanie.md", target = "Kuchnia/Kawa.md", count = 3 }, … }` — both paths are vault-relative Markdown note paths; unresolved targets, attachments, same-page heading links (`[[#Heading]]`), and links inside code are omitted |
 | `brulion.revision()` | a number that changes whenever a note changes — the editor, a sync, any extension's write: what a script computed from the notebook stays true while it is the same (the habits keep their statistics so) |
-| `brulion.checkExtension(name, text)` | loads `text` as the extension page `name` would load (a new page: where new pages go), in an engine of its own — its top-level code runs with 1 s and 32 MB, writes only computed, nothing stays registered, no approval needed: `{ ok, id, title, path, permissions, problems, commands = { { name, label, block } }, views = { { name, label, icon, actions } }, hooks = { events… }, macros = { { name, description, args, example } }, variables = { { name, description } }, printed, writes?, types }` — `types` what the type checker finds (`{ { line, column, message, kind } }`, "Types"; empty where there is none), or `ok = false` with `error`, `line` (the page's line, from 1) and `status` (`"timeout"` …). Text that is no extension page (no tag, no code) has `ok = false` too. Inside such a check it reports an error instead of checking again |
+| `brulion.checkExtension(name, text)` | **Legacy Luau check (removed in Stage 2):** `NotebookHost::check_extension` unconditionally returns `{ ok: false, error: "Luau extension checking was removed in Plugin Kernel Stage 2. Use WebAssembly plugins (Blood or Rust) instead." }`. Validate WebAssembly plugins with `brulion-cli plugin check` or `brulion-cli wasm check`. |
 
 `brulion.blocks({ tag = … })` and `tag:` in `brulion.query` differ: the first finds the blocks that carry the
 tag themselves, the query also those under a tagged block or on a tagged page, and `tag:project`
@@ -402,7 +402,7 @@ end, { label = "Mark the first TODO as seen" })
 | `brulion.plain(text)` | the words of a line, as a block's `plain`: its first line, tags left out, `[[links]]` as their labels, white space single — `"Czytać [[Książki/Diuna]] #wieczór"` → `"Czytać Diuna"` (a task's dates stay: they are words of a text, fields only of a block) |
 | `brulion.parseRecurrence(text)` | a recurrence as Brulion reads one (docs/SYNTAX.md §7, Polish, English or German): `{ every = "day" \| "week" \| "month" \| "year", interval, weekdays?, monthDay?, lastDay?, workdays?, whenDone? }` — `"co 2 tygodnie w poniedziałek i piątek"` → `{ every = "week", interval = 2, weekdays = { 1, 5 } }` —, or `nil` |
 | `brulion.parseWeekdays(text)` | a list of weekdays as people write it — `"pn, śr i pt"` → `{ 1, 3, 5 }`, `"mondays and fridays"` → `{ 1, 5 }`, `"Mo, Mi und Fr"` → `{ 1, 3, 5 }` —, or `nil` when any of them is no weekday |
-| `brulion.formatRecurrence(rule, lang?)` | such a rule in words, in `lang` (one of the app's languages, `"en"` or `"pl"`; the interface's by default): `"every week on Monday, Friday"`. A rule that is none is an error |
+| `brulion.formatRecurrence(rule, lang?)` | such a rule in words, in `lang` (one of the app's languages, `"en"`, `"pl"`, or `"de"`; the interface's by default): `"every week on Monday, Friday"`. A rule that is none is an error |
 | `brulion.formatNumber(n, decimals?)` | the number as text with at most `decimals` decimals (2 by default, 10 at most), trailing zeros dropped, with a decimal comma in a Polish notebook: `82,5`, `100`. Not a number: `—` |
 | `brulion.toUtc(datetime)` | a local date and time (`"2026-11-20 18:30"`, a date alone at midnight) as the moment in UTC that other apps write — `"2026-11-20T17:30:00.000Z"` in Warsaw in November — by the device's time zone (its daylight saving time on that day). For other apps' formats only (Logseq's `card-next-schedule::`, the Spaced Repetition plugin's FSRS dates): Brulion's own dates are local. Not a date: an error |
 | `brulion.fromUtc(iso)` | such a moment (`"…Z"`, `"…+01:00"`, with or without milliseconds) as the local `"2026-11-20 18:30"`; `nil` for anything else, a time without its zone too |
@@ -410,10 +410,10 @@ end, { label = "Mark the first TODO as seen" })
 | `brulion.uiLang()` | the interface's language (labels, messages): `"en"`, `"pl"` or `"de"`. The app gives both the interface's language today; ask each for what it means |
 | `brulion.log(text)`, `print(…)` | a line in the Plugin console and in the event log, under the extension's name (at most 4000 characters). `print` joins its values with tabs and writes a table as `table`: build the text yourself |
 | `brulion.status(text?)` | what the running command is doing now, for the user to see while it waits (a question, a model): "Reading “Home”…". The AI chat shows it under the AI's dots (the assistant says what each tool does); elsewhere nothing shows it yet. Whitespace made single, at most 300 characters; `""` or nothing clears it. Not a text: an error |
-| `brulion.timer(seconds, label?)`, `brulion.timer(seconds, { label, message })` | starts the extension's own timer (1 … 86 400 s): its countdown shows in a banner under the top bar in every view; at the end a notification "`label` is over" with `message` (else the app's words), the message as a toast, and the extension's `"timer"` hooks ("Timers") |
-| `brulion.stopTimer()` | ends the extension's timer without a word |
+| `brulion.timer(seconds, label?)`, `brulion.timer(seconds, { label, message })`, `brulion.timer.set(...)` | starts the plugin's own timer (1 … 86 400 s; ABI v2 alias `timer.set`): its countdown shows in a persistent `ShellTimerBanner` under the top bar in every view; at the end a notification "`label` is over" with `message` (else the app's words), the message as a toast, and the plugin's `"timer"` hooks ("Timers") |
+| `brulion.stopTimer()`, `brulion.timer.clear()`, `brulion.timer.list()` | `stopTimer` / `timer.clear` ends the plugin's timer without a word; `timer.list` lists active timers owned by the plugin |
 | `brulion.notify(text)`, `brulion.notify(text, { title, page })` | shows the user a notification from the extension ("Notifications"): `true` when the app showed it, else `false` and why not in a few English words (`"turned off"`, `"too many: at most 10 an hour"`, `"empty"`, `"not available here"` on the command line) — never an error for those. Text trimmed, at most 1000 characters; `title` one line of at most 80 (what it is about: the app titles it with the extension's name); `page` a page a tap on it opens. Text, title or page that is no text, options that are no table: an error |
-| `brulion.data(name)`, `brulion.data(name, key)` | read-only data bundled with a built-in extension (the gym's catalog `brulion.data("exercises")`, the AI assistant's `brulion.data("reference")` — this document's text); with `key` one entry of a record without the rest crossing into the script (the gym's `brulion.data("instructions", "back-squat")`: one exercise's of 600 KB); `nil` for extension pages — unless the page overrides a built-in, which keeps the built-in's data. A `key` that is no text is an error. The bundled files are read and parsed when first asked for (`extensions::DataFile`), kept by the engine, and dropped while the app is away (`Engine::dropData()`: the next `brulion.data` reads them again) |
+| `brulion.data(name)`, `brulion.data(name, key)` | read-only data bundled with a built-in plugin (the gym's catalog `brulion.data("exercises")`, the AI assistant's `brulion.data("reference")` — this document's text); with `key` one entry of a record without the rest crossing into the guest (the gym's `brulion.data("instructions", "back-squat")`: one exercise's of 600 KB); `nil` for custom plugin notes — unless the note overrides a built-in, which keeps the built-in's data. A `key` that is no text is an error. Bundled catalogs live in `rust/crates/brulion-extensions/builtin/` (`brulion_extensions::builtin`) and are decoded on demand |
 
 ```luau
 -- This week from the notebook's first day of the week, and a schedule in words.
@@ -436,10 +436,10 @@ the palette. `name` is its id within the extension (the palette's id is `ext.<ex
 Registering a name again replaces it. Every command of the palette is in **Settings → Keyboard
 shortcuts** too (as "<extension>: <label>", listed once the extension has loaded), where any key
 chord can be given to it; **`key = "Ctrl+Alt+W"`** suggests one — taken only while no command of
-the app has it by default, it types no text and the editor does not use it (ShortcutMap's rules),
+the app has it by default, it types no text and the editor does not use it (`web/src/shell/extensionShortcuts.ts`),
 and no command of an extension listed before took it. A shortcut given in the settings stays while
 the extension is off. With **`palette = false`** the palette does not offer it: a view's `brulion.ui.run` button,
-`brulion-cli extension run` or the app runs it — the AI chat runs the AI assistant's `chat` so
+`brulion-cli wasm run` or the app runs it — the AI chat runs the AI assistant's `chat` so
 ("AI"), `brulion-cli habit …` the habits' `list` and `set`; any other value of `palette` changes
 nothing. With **`chat = true`** the command is a **chat partner** ("Chat partners" below): the AI
 chat offers it as who answers a conversation, and the palette does not (unless `palette = true`).
@@ -464,7 +464,7 @@ The function gets one table, `ctx`:
 |---|---|
 | `ctx.page` | the name of the page on screen, `""` when the view on screen is no page (the journal's stream, Tasks, a view of an extension) |
 | `ctx.block` | with `block = true`: the block under the caret (above, "Blocks") |
-| `ctx.args` | what the caller passes the command, a record: a toast's button (below), `brulion-cli extension run … --args '{"name": "Reading"}'`, the app's own callers (`brulion-cli habit set` runs the habits' `set` with `{ name, state, date }`); `{}` when nothing is passed. A turn of the AI chat has none: `ctx.args or {}` |
+| `ctx.args` | what the caller passes the command, a record: a toast's button (below), `brulion-cli wasm run … --args '{"name": "Reading"}'`, the app's own callers (`brulion-cli habit set` runs the habits' `set` with `{ name, state, date }`); `{}` when nothing is passed. A turn of the AI chat has none |
 | `ctx.folder`, `ctx.path` | only from an item of the folder tree's menu (`brulion.app.contribute("folderMenu", …)`, "Items of the UI"): the row's path from the notebook's root, and the same path as `ctx.folder` when the row is a folder |
 | `ctx.shared` | only from a share action (`brulion.app.contribute("share", …)`): what is shared, `{ text, title, incoming, files? }` ("Items of the UI") |
 | `ctx.selection` | what is selected in the editor on screen when the command runs — what the editor's AI assistant works on too: the text selected in the block being edited (its Markdown as typed) or in the Markdown source, else the blocks selected, as Markdown with their children; `""` when nothing is (or no editor is on screen). At most 200 000 characters |
@@ -483,7 +483,7 @@ information) colours it, and `button = { label, page | command | action, args? }
 it: `page` opens that page (made when it does not exist), `command` runs one of the extension's
 commands with `args` as its `ctx.args`, `action` — in what a view's action returns — runs that
 view's action again with `args` (the habits' **Undo**). Each button works once, while its toast
-shows. Anything else (or nothing, a table without `message`) is silent; `brulion-cli extension run`
+shows. Anything else (or nothing, a table without `message`) is silent; `brulion-cli wasm run`
 gives back whatever was returned as its `value`. An error is shown as "The extension failed: …"
 and written, with its traceback, to the console. A command may ask ("Questions") and wait for a
 model ("AI").
@@ -521,7 +521,7 @@ end, { label = "Quote the selection in the journal", key = "Ctrl+Alt+Q" })
 
 `brulion.view(name, render, actions?, { label = …, icon = … })` registers a view: `render(params)`
 returns what to show as nodes made with `brulion.ui`, and Brulion draws them with its own components
-(nothing of the extension is QML or HTML). With a `label` the palette offers the view (id
+(nothing of the extension is raw HTML or custom JavaScript). With a `label` the palette offers the view (id
 `extview.<extension>.<name>`, route `extension` `{extension, name, …params}`); `icon` is the name
 of one of the app's icons (`assets/icons/`: `folder`, `calendar-check`, `chart-column`,
 `list-checks`, `star` …; else a puzzle piece).
@@ -852,10 +852,15 @@ and a timer. These nodes let any extension render the same page chrome without c
   view, params?, icon? } }`, the one whose `view` is `selected` raised; a tab opens its view as
   `brulion.ui.open` does (in a built-in's route: the route's tab). `label` names them for a screen
   reader.
-* `brulion.ui.timer({ stop? })` — the extension's running timer (`brulion.timer`) on the page: its label, the
-  time left, a bar and a button that stops it (`stop`: its label, "Skip" by default); nothing while
-  none runs. Note: in the current desktop app, timers are not yet persistent across views (see
-  "Current app status and known gaps").
+* `brulion.ui.timer({ stop? })` (SDK: `ui::timer_banner` / `brulion.ui.timerBanner`) — the
+  plugin's running timer (`brulion.timer`) on the page: its label, the time left, a bar and a
+  button that stops it (`stop`: its label, "Skip" by default); nothing while none runs. Persistent
+  across views and restarts (`src-tauri/src/extension_timers.rs`, `ShellTimerBanner`).
+* `brulion.ui.grid(columns, children)`, `brulion.ui.mutedText(text)`,
+  `brulion.ui.styledText(text, muted, icon?, tone?)`, `brulion.ui.builtinSlot(slot, fallback?)` —
+  additional typed builders in `plugins/brulion-plugin-sdk/src/ui.rs` and
+  `blood/packages/brulion_plugin_sdk/ui.blood` (`builtinSlot` renders the wrapped host subtree
+  inside a `wrap` slot decorator; `MAX_WRAP_DEPTH = 4`).
 * `brulion.ui.pager(title, { previous?, next?, reset? })` — a period's pager (the habits' month row):
   the title between ‹ and ›, a way back to the present at the line's end; each way the view drawn
   again with its params, ← / Page Up and → / Page Down the arrows'.
@@ -1241,25 +1246,27 @@ values stay.
   edit) reads as the default.
 * The built-ins use them too: the gym's **Rest between sets** (used where no `rest::` says
   otherwise) and **Weight unit** (kg or lb: body weight and volume shown in it).
-* `brulion-cli extension settings <extension>` lists them, `--set key=value` changes one.
+* Built-in plugin settings are configured in **Extensions** (the gear button on each built-in's
+  row, backed by `extensions.getSettings` / `setSetting` / `resetSettings` in `brulion-app-shell`);
+  legacy `brulion-cli extension settings` returns `luau_removed`.
 * In the app, the settings button of a built-in's row in **Extensions** opens a dialog of exactly
   the rows its WASM manifest declares (`extensions.getSettings` / `setSetting` / `resetSettings`
   in `brulion-app-shell`), with the values of the same `extensions/settings/<id>` key, saved at
   once so the next command or view reads them. A key the manifest does not declare, and a value
   that does not fit its kind (a number out of its range, an option it does not have, a text with
   control characters or over 4000 characters), is refused with the reason, and nothing is stored.
-  Only the built-ins are served there: for a notebook's extension or one loaded for a run
-  (`brulion-cli app load`) the RPC says so (`unsupported`) and the row has no settings button —
-  use `brulion-cli extension settings` for those. An extension loaded for a run has no
-  **Approve** button either: it runs without the notebook's approval and nothing of it is in the
-  notebook to approve.
+  Only the built-ins are served there: for a custom plugin note or one loaded for a run
+  (`brulion-cli app load --wasm`) the RPC says so (`unsupported`) and the row has no settings button
+  (custom plugins can still read/write their own keys via `brulion.setting` / `brulion.setSetting`).
+  A read-only session plugin loaded for a run has no **Approve** button either: it stays in memory
+  only and nothing of it is in the notebook to approve.
 * Every host reads and writes the same values. The desktop app's WASM VM worker
   (`src-tauri/src/extensions_vm/`, the commands and views of the Extensions view and of a
   built-in's page) opens the notebook on the device state folder `AppShell` resolved for it
   (`VmNotebook`: `<app data>/vaults/<id>`, the one `brulion-cli` uses), reads `store.json` again
-  before each request — so a value saved in the dialog or by `brulion-cli extension settings` is
-  read by the next command or view even while the VM keeps the notebook open — and saves a
-  plugin's `brulion.setSetting` at once, which `extensions.getSettings` then shows. A save merges
+  before each request — so a value saved in the dialog is read by the next command or view even
+  while the VM keeps the notebook open — and saves a plugin's `brulion.setSetting` at once, which
+  `extensions.getSettings` then shows. A save merges
   with the keys others saved since it last read the file and replaces the file atomically; two
   saves at the same moment (the shell's and the VM's, or the app's and `brulion-cli`'s) are not
   locked against each other, so in that instant the later one can miss a key the other just
@@ -1331,10 +1338,11 @@ write the session into the journal, to start the next one. `brulion.timer(second
 form. A label is cut to 100 characters, a message to 300, both one line.
 
 **With the app closed.** The end is armed on the platform when the timer starts — moved when a new
-timer replaces it, cancelled when it stops (× or `brulion.stopTimer()`) — through the reminders' notifier
-(`notify::Notifier::armTimer`, `WorkspaceExtensions::setTimerAlarms`):
+timer replaces it, cancelled when it stops (× or `brulion.stopTimer()` / `brulion.timer.clear()`) —
+through the desktop timer manager (`src-tauri/src/extension_timers.rs`) and Android plugin
+(`src-tauri/plugins/brulion-android/`):
 
-* **Android** sets an exact alarm (`TimerAlarms.kt`: apart from the reminders, so their refreshes
+* **Android** sets an exact alarm (`TimerAlarms` in `brulion-android`: apart from the reminders, so their refreshes
   and the background check never drop it; kept over a reboot), and the notification — "OK" alone,
   no Snooze, no Done — comes when Brulion is closed or its process is gone. The app, running at the
   end, shows only its toast then (no second notification). Without the exact-alarm permission the
@@ -1385,7 +1393,7 @@ notification that is not shown is never an error (only arguments of the wrong ki
 * `"not from a macro or a template variable"`, `"not while the extension loads"` — a macro is
   computed whenever its note changes, the top level runs at every load: notify from a command, an
   action or a hook (a hook may: the limit above keeps a `"save"` hook from flooding the user);
-* `"not available here"` — where no app shows them: `brulion-cli extension run`, the tests.
+* `"not available here"` — where no app shows them: `brulion-cli wasm run`, the tests.
 
 The engine trims the text and cuts it to 1000 characters, the title to one line of 80 ("…" where
 cut); the app may shorten them further for the platform's notification, and keeps each in the list
@@ -1403,42 +1411,16 @@ brulion.command("due-soon", function(ctx)
 end, { label = "Notify me of what is due soon" })
 ```
 
-## Shared code
+## Shared code & plugin dependencies (`requires`)
 
-`brulion.require(name)` runs the code of another extension page — `name` as a link names it — and gives
-what its code returns: a table of functions shared by many extensions, written once (Lua's
-`require`). The page is an extension page like any other (tagged `extension`, its code in
-```` ```luau ```` blocks, ending with `return`), and it runs on this device only once approved here,
-as any code: `brulion.require` of a page that waits for approval (or is switched off) is an error
-("“Shared helpers” waits for approval on this device").
+The legacy Luau `brulion.require(name)` loader was removed in Plugin Kernel Stage 2 (`host_dispatch.rs`
+has no `require` op). WebAssembly plugins reuse shared code in two ways:
 
-* **A copy each.** Every extension that requires a page runs its code in an environment of its
-  own, with **its own `brulion`**: what the shared code does it does with the permissions of the
-  extension that uses it, never with those of its page — a library cannot give anyone more than
-  they have. Its variables are that extension's: two extensions never share a counter.
-* **Once per load.** A page required again in the same extension gives the same table (until the
-  extension loads again). When a page it required changes, the extension loads again with it;
-  Settings → Extensions shows "Uses the code of: …".
-* The page's own load runs its code too, ignoring what it returns: keep its top level to
-  definitions.
-* A cycle (A requires B requires A) is an error naming it; at most 16 pages deep. Its errors name
-  its own lines ("Shared helpers:12: …").
-* `brulion-cli extension copy` and "Copy to another notebook" take the pages an extension
-  requires along (those whose names it writes out: `brulion.require("Shared helpers")`).
-
-```luau
--- The page "Shared helpers" (tags: [extension]) ends with `return M`: a table of functions.
-local shared = brulion.require("Shared helpers")
-
-brulion.command("open-tasks", function(ctx)
-    local open = brulion.query("type:tasks status:open", 1).total
-    return shared.count(open, "open task", "open tasks")
-end, { label = "How many open tasks" })
-
-brulion.command("projects-list", function(ctx)
-    return shared.bullets(brulion.pages({ tag = "project" }))
-end, { label = "The projects as a list" })
-```
+* **Compile-time packages:** Blood packages (`blood/packages/`) and Rust crates (`plugins/`) bundle
+  shared helpers directly into the compiled `.wasm` module at build time.
+* **Plugin-level dependencies (`PluginManifestV2.requires`):** A plugin can declare `"requires": ["nawyki"]`
+  in its manifest; `brulion-wasm-plugins` runs topological dependency and cycle validation before
+  activation, reporting `missing_dependency` cleanly if a required plugin is absent or disabled.
 
 ## AI (`brulion.ai`)
 
@@ -1872,7 +1854,7 @@ task's line keeps its due date — and its result says so ("The time went in as 
 is a due date and rings no alarm."); the same change written again as a reminder is the change made
 already (a fine-tuned model wrote the line a second time so). **The app's own tools** come after
 these only where the app runs the turn and its model is on the network (`ctx.appTools`, set by
-`WorkspaceExtensions::runChat` when the provider is not `local`; never in `brulion-cli acp agent`
+`src-tauri/src/ai.rs` when the provider is not `local`; never in `brulion-cli acp agent`
 nor the bench), and the rules get two more lines on when to use them; a model on the device never
 gets them — Brulion Assistant 1.7B keeps exactly the twelve tools and the system text it was
 trained on (docs/FINETUNE.md), another model on the device what "What each model is given" below
@@ -1944,11 +1926,11 @@ after the first answer, a note when the page it is about went cut); sixteen turn
 answer end with a word about it, in the notebook's language. The top bar's ✨ button opens the chat
 while the assistant is on (docs/UI.md "Top bar": a new conversation about the page on screen — in
 the journal's stream today's note —, one beside it in the side panel, the conversations, a summary
-of the page as a new conversation; a spinner while `aiPending`, none while a chat view shows the turn — `WorkspaceChats.runningShown`). Like the gym, its source can run
-from a page of the notebook and be changed there: a page tagged as an extension, with
-`permissions: [ai, app, write]`, that holds the source and is titled "Asystent AI" / "AI assistant" (or
-has `overrides: asystent`) — Settings → AI → **The assistant's code → Edit the code**
-writes it, as for the gym, the habits and the flashcards. An editor that talks to agents (Zed, a
+of the page as a new conversation). Like the other built-ins (`silownia`, `nawyki`, `fiszki`),
+`asystent` ships as a compiled WebAssembly plugin (`plugins/asystent/`, `builtin/asystent.wasm`);
+to replace it with a custom implementation, place an approved WASM plugin note in `Plugins/`
+(`Wtyczki/` / `Erweiterungen/`) with `overrides: asystent` and `permissions: [ai, app, write]`
+(built-ins have no editable source page in Settings). An editor that talks to agents (Zed, a
 JetBrains IDE) runs the same `chat` through `brulion-cli acp agent` (docs/CLI.md "The assistant in
 Zed and JetBrains"): its `brulion.ai` asks the app's model, its `brulion.choose` of a change is the editor's
 question (`session/request_permission`), its `brulion.status` a tool call; the built-in code, no page's. How
@@ -1992,7 +1974,7 @@ that does not read on").
 The AI chat's conversations are answered by the built-in AI assistant — or by an extension of the
 user's own, a **chat partner**: a command registered with `chat = true`. The chat offers every
 loaded one as who answers (the conversation's row above its messages, "Answers: …" before a new
-conversation's first message: `WorkspaceExtensions::chatPartners()`), and the conversation's page
+conversation's first message), and the conversation's page
 keeps the choice in its frontmatter, `partner: <extension>/<command>` (docs/SYNTAX.md §14) — other
 conversations keep theirs. A turn runs the command like the assistant's `chat`: `ctx.messages` (the
 conversation, the user's last; pictures as `images`), `ctx.page` (the page it is about, "" none),
@@ -2058,7 +2040,7 @@ page: call it from a command, an action or a hook). `theme`, `contribute`, `inpu
 `tagStyle` and `replaceView` are declarations:
 they work at the top level, and what an extension set goes away when it is loaded again, switched
 off or removed. A macro or a template variable only reads (`brulion.app.state()` works there; a change
-is an error). In `brulion-cli extension run` there is no app: `brulion.app.state()` says
+is an error). In `brulion-cli wasm run` there is no app: `brulion.app.state()` says
 `platform = "cli"`, `brulion.app.settings()` and `brulion.app.get` give the notebook's own settings, read from
 its `.brulion/config.json` (a device's setting is an error there), and the changes are listed in
 the result's `app` instead of being made.
@@ -2083,7 +2065,7 @@ while the extension runs — Obsidian's CSS snippets, typed and checked. A token
   `switchThumb`, `shadow`;
 * the radii `radiusXs` (0 … 24), `radiusSm` (0 … 24), `radius` (0 … 32), `radiusLg` (0 … 40),
   `radiusXl` (0 … 48) and `focusRingWidth` (1 … 6); the spacing unit `space` (3 … 6, 4 by
-  default: `Theme.space1`, every other gap of the app a multiple of it);
+  default: `--brulion-space-1`, every other gap of the app a multiple of it);
 * the fonts `fontUi`, `fontSans`, `fontSerif`, `fontMono` (a family installed on the device).
 
 Tokens of one mode go into `dark = { … }` or `light = { … }`, which win over the others in their
@@ -2441,62 +2423,50 @@ return brulion.app.get("density")
 
 ## Errors
 
-An error ends the call. It names the extension — a page by its title — and the line of the page,
-with a traceback in the console; the errors of `brulion`'s functions name the function too, at the
-caller's line:
+A host call or guest dispatch error ends the call cleanly by returning `{"ok": false, "error": "…"}`
+from `brulion_call` (or `HOST_STATUS_ERR` from `host_call`) without crashing the host or affecting
+other plugins:
 
 ```text
-Word count:14: attempt to index nil with 'text'
-Word count:9: brulion.replaceBlock: stale: the block changed since it was read (Home.md#L7@1a2b3c4d)
+brulion.replaceBlock: stale: the block changed since it was read (Home.md#L7@1a2b3c4d)
 ```
 
-* `pcall(f, …)` catches an error: `local ok, err = pcall(brulion.write, name, text)`. It may wrap a
-  question or `brulion.ai` too (the call waits inside it as usual). What cannot be caught: the time
-  limit and the memory limit.
-* `error("No plan pages yet", 0)` raises one of your own (`0`: without the line).
-* Where it shows: a command's or an action's as a message ("The extension failed: …"), a view's in
-  the view's header ("The view could not be drawn: …"), a hook's in the console only, a loading
-  error on the page's state line and in Settings → Extensions — with the line, and a button to it.
-  Every error is also in the Plugin console and in the event log.
+* Inside guest code (Blood `fails` / `Result`, Rust `Result<Value, String>`), host-call errors can
+  be caught and handled gracefully; what cannot be caught is exhausting the `wasmi` instruction fuel
+  budget, exceeding the 64 MiB linear memory cap, or a WebAssembly trap.
+* Where it shows: a command's or an action's as a toast ("The extension failed: …"), a view's in
+  the view's header ("The view could not be drawn: …"; `wrap` decorators fall back to the unwrapped
+  `<BuiltIn />` subtree), a hook's in the Plugin console only, and a loading/validation error in
+  **Extensions** and `brulion-cli plugin check` / `wasm check`. Every error is also logged in the
+  Plugin console and diagnostic log.
 
-| Message | Means |
+| Message / code | Means |
 |---|---|
-| `brulion.write: permission denied: write` | the page has no `permissions: [write]` |
+| `luau_removed` | Legacy Luau scripting was removed in Plugin Kernel Stage 2 (`v0.60.0`); migrate to Blood or Rust WASM ABI v2 |
+| `blood_toolchain_unavailable` | Desktop Blood Scratch / REPL (`app eval`) or Blood `plugin apply` could not find `blood` + `wasm-ld` on `PATH` or in **Settings → Extensions → Blood toolchain path** |
+| `disallowed_import` | The `.wasm` binary imports something outside `brulion.{host_call,host_read_result}` (e.g. WASI); rejected fail-closed |
+| `brulion.write: permission denied: write` | the plugin note/approval has no `permissions: [write]` |
 | `brulion.ai: permission denied: ai` | the same for `ai` |
-| `brulion.replaceBlock: stale: …` (also `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask`, `brulion.setProperty`, `brulion.setProperties`, `brulion.replaceLine`, `brulion.insertLine`, `brulion.removeLine`) | the line changed since its `ref` was read, or its page is gone: read again |
-| `brulion.replaceBlock: not a block reference: …` (and the same four) | the `ref` is not one a block had: made by hand, without its hash, or naming a file that is no note |
+| `brulion.replaceBlock: stale: …` (also `insertBlock`, `removeBlock`, `setTask`, `setProperty`, `setProperties`, `replaceLine`, `insertLine`, `removeLine`) | the line changed since its `ref` was read, or its page is gone: read again |
+| `brulion.replaceBlock: not a block reference: …` | the `ref` is malformed, missing its hash, or names a non-note file |
 | `brulion.replaceBlock: the text must be one line`, `brulion.setProperty: the value must be one line` | no line breaks in a block's first line, nor in a property's value |
-| `brulion.replaceBlock: the task status must be one character`, `brulion.setTask: …` | `task` / `status` is `"x"`, `" "`, `"/"` …, not `"done"` |
-| `brulion.setProperty: cannot set the property "…"` | the key is no property name (letters, digits, `-`, `_`: not `"my key"`) |
-| `brulion.insertBlock: argument 3 is "after", "before" or "child"`, `brulion.insertBlock: nothing to insert` | the place is none of the three; `markdown` is empty or blank lines only |
-| `brulion.replaceLine: the text must be one line`, `brulion.insertLine: argument 3 is "after" or "before"` | a line break in a line; another place |
-| `brulion.setProperties: argument 2 must be a list of { key, value } pairs`, `brulion.setProperties: a value must be a text or a number` | `{ key = value }` instead of `{ { "key", "value" } }`; a table as a value |
+| `brulion.replaceBlock: the task status must be one character`, `brulion.setTask: …` | `task` / `status` is `"x"`, `" "`, `"/"`, `"-"`, `">"`, not `"done"` |
+| `brulion.setProperty: cannot set the property "…"` | the key is no valid property name (letters, digits, `-`, `_`) |
+| `brulion.insertBlock: argument 3 is "after", "before" or "child"`, `brulion.insertBlock: nothing to insert` | invalid placement or empty Markdown |
+| `brulion.replaceLine: the text must be one line`, `brulion.insertLine: argument 3 is "after" or "before"` | line break in a single-line edit or invalid placement |
 | `brulion.toUtc: not a date and time: …` | not `YYYY-MM-DD HH:MM` (or a date alone) |
-| `brulion.appendToPage: the page's name is empty`, `brulion.appendToPage: nothing to append` | a name of spaces; nothing but white space to add |
-| `brulion.blocks: the query needs a page, a tag or a prop` | `brulion.blocks({})` |
-| `brulion.blocks: prop must be a text or a list of texts`, `brulion.pages: …` | `prop = 3`: a key, or a list of keys |
-| `brulion.blocks: invalid date: …` | `from` or `to` is not `YYYY-MM-DD`, or no such day |
-| `brulion.pages: argument 1 must be a table …` | `brulion.pages("project")`: the filter is `{ tag = "project" }` |
-| `…: the view "…" returned nothing` | `render` must return a node of `brulion.ui` (or a list of them) |
-| `brulion.query: …` | the query language's own message (an unknown filter, a wrong date) |
-| `brulion.appendToJournal: invalid date: …`, `brulion.daysBetween: invalid date: …`, `brulion.addDays: invalid date: …` (`brulion.addMonths`, `brulion.weekday`) | not `YYYY-MM-DD`, or no such day |
-| `brulion.addDays: the count must be a whole number`, `brulion.addDays: the date is out of range` | `1.5` days; a date before year 1 or after 9999 |
-| `brulion.weekdayName: argument 1 must be a whole number from 1 to 7` (`brulion.monthName`: 12), `…: the form is "full", "short" or "of"` | a day or month that is none, another form |
-| `brulion.formatRecurrence: every must be "day", "week", "month" or "year"` (and `interval`, `weekdays`, `monthDay`, `the language is one of the app's: "en", "pl"`) | the rule is none `brulion.parseRecurrence` gives |
-| `brulion.read: argument 1 must be a string, not nil` | a wrong argument, by its position |
-| `brulion.ask: cannot wait for an answer here (inside a coroutine or a library callback)` | a question or `brulion.ai` where the call cannot be suspended |
-| `…: an extension cannot ask a question while it loads` | `brulion.ask`, `brulion.choose`, `brulion.form` or `brulion.ai` at the top level |
-| `brulion.ai: …` | the model's or the provider's: no key, no connection, HTTP errors in words, "the request is too long", a picture the notebook does not have; on the device: "the model … is not on this device yet: download it in Settings → AI", "… does not see pictures" (with the model that sees to download too, when there is one), "this device's processor is too old to run a model" |
-| `value nested too deeply (a cycle?)`, `cannot pass a value of type function` | a table that cannot cross to the app (a control's `args`, a returned value) |
-| `brulion.require: no page named “…”`, `… is no extension page`, `… has no ```luau block`, `… is the extension's own page` | the page to require is not there, not tagged `extension`, without code, or the extension's own |
-| `brulion.require: “…” waits for approval on this device`, `… is switched off on this device` | the shared code runs here only as any code does: approve its page, switch it on |
-| `brulion.require: a cycle: A → B → A`, `brulion.require: modules nested more than 16 deep` | pages that require each other |
-| `brulion.settings: setting 2 needs a key …`, `… kind is "number", "text", "toggle" or "choice"`, `… its value must be …`, `… at most 32 settings` | a declaration that is none |
-| `brulion.setSetting: "rest" is a number`, `brulion.setSetting: the extension's settings are full (64 KB)` | a value of another kind than its setting; too much kept |
-| `brulion.choose: at most 500 options`, `brulion.choose: option 3 is longer than 500 characters`, `brulion.form: at most 50 fields` | a question a dialog cannot show: page through, ask in steps |
-| `brulion.timer: label must be a text` | `brulion.timer(60, { label = 5 })` |
-| `timeout: the extension ran too long` | more than 5 s in one call in the app (2 s in the console or CLI) |
-| `not enough memory` | more than 64 MB |
+| `brulion.appendToPage: the page's name is empty`, `brulion.appendToPage: nothing to append` | empty page name or whitespace-only body |
+| `brulion.blocks: the query needs a page, a tag or a prop` | empty `blocks` filter |
+| `brulion.blocks: invalid date: …`, `brulion.appendToJournal: invalid date: …`, `brulion.daysBetween: invalid date: …`, `brulion.addDays: invalid date: …` | not `YYYY-MM-DD`, or an invalid calendar date |
+| `brulion.formatRecurrence: …` | invalid recurrence rule or unsupported language (supported: `"en"`, `"pl"`, `"de"`) |
+| `brulion.query: …` | query parser error (unknown filter, invalid date) |
+| `brulion.ai: …` | AI provider/model error (missing key, HTTP failure, request too long, missing image) |
+| `value nested too deeply` | JSON payload exceeds `MAX_JSON_DEPTH = 64` or `MAX_IPC_BYTES = 16 MiB` |
+| `missing_dependency` / cycle in `requires` | a plugin listed in `PluginManifestV2.requires` is missing, disabled, or cyclic |
+| `brulion.settings: …`, `brulion.setSetting: …` | invalid setting schema/value or > 64 KiB total per plugin |
+| `brulion.choose: at most 500 options`, `brulion.form: at most 50 fields` | question exceeds dialog caps |
+| `timeout` / instruction fuel exhausted | exceeded `wasmi` fuel budget (`DEFAULT_CALL_FUEL` = 500M, `DEFAULT_MACRO_FUEL` = 50M, `DEFAULT_SEAM_FUEL` = 100M, `DEFAULT_MIDDLEWARE_FUEL` = 25M / 250 ms) |
+| `not enough memory` | exceeded the 64 MiB per-plugin linear memory cap |
 
 ## Recipes
 
@@ -2635,15 +2605,18 @@ the special folder (`Plugins/`, `Wtyczki/`, `Erweiterungen/`) carrying a ```` ``
 ## Sharing between notebooks
 
 A WASM plugin note is a normal Markdown file inside `Plugins/` (`Wtyczki/` / `Erweiterungen/`): it
-syncs, is versioned, and can be copied to another notebook (`brulion-cli extension copy <name> --to
-<notebook> [--replace]`). Copied notes are never auto-approved on the target notebook or device —
-the command line never writes `.brulion/ext-approvals.json`.
+syncs, is versioned, and can be copied into another notebook's `Plugins/` folder directly (or
+re-packed via `brulion-cli plugin apply <path> --vault-note --vault <other-notebook>` /
+`wasm pack`). Note that legacy `brulion-cli extension diff` / `extension copy` only inspect legacy
+`#extension` pages, not `Plugins/` WASM notes. Copied plugin notes are never auto-approved on the
+target notebook or device — the command line never writes `.brulion/ext-approvals.json`.
 
 ## Written by an AI agent
 
-An AI agent outside the app (Claude Code, Codex, OpenCode…) builds, checks, tests, and applies
-**Blood (`v0.0.30`)** or **Rust** ABI v2 plugins with `brulion-cli` (docs/CLI.md "Extensions
-(WebAssembly Plugin Kernel)"):
+An AI agent outside the app (Claude Code, Codex, OpenCode, Antigravity, Hermes…) builds, checks,
+tests, and applies **Blood (`v0.0.30`)** or **Rust** ABI v2 plugins with `brulion-cli`
+(`docs/CLI.md` "Extensions (WebAssembly Plugin Kernel)") and the shipped
+`packaging/agent/brulion-extensions/SKILL.md` agent skill:
 
 | Step | Command |
 |---|---|
@@ -2655,7 +2628,7 @@ An AI agent outside the app (Claude Code, Codex, OpenCode…) builds, checks, te
 | run guest tests + dry-run `wasmi` smoke checks | `plugin test <path>` |
 | test a packed plugin note or built-in | `wasm check <name>`, `wasm run <name> [<command>] [--view V] [--args '{…}']` |
 | pack into a durable vault note (no auto-approve) | `plugin apply <path> --vault-note` or `wasm pack <file>` |
-| inspect approval diff / copy to another notebook | `extension diff <name>`, `extension copy <name> --to ~/Notes/Work` |
+| toggle a plugin in `.brulion/config.json` | `wasm toggle <id> --enable\|--disable` |
 
 Legacy Luau commands (`extension check`, `extension run`, `extension eval`, `extension settings`)
 return `luau_removed` (exit 2). `plugin apply --vault-note`, `wasm pack`, and `plugin export` never
@@ -2717,7 +2690,7 @@ reports `blood_toolchain_unavailable`.
 
 | Limit | |
 |---|---|
-| Time | 5 s per call, load, and continuation in the app (`DEFAULT_WASM_LIMITS` in `rust/crates/brulion-wasm-plugins/`) |
+| Time / fuel | `WasmLimits::default()` (`DEFAULT_CALL_FUEL` = 500M instructions, `DEFAULT_MACRO_FUEL` = 50M, `DEFAULT_SEAM_FUEL` = 100M, `DEFAULT_MIDDLEWARE_FUEL` = 25M / 250 ms; `rust/crates/brulion-wasm-plugins/src/engine.rs`) |
 | Memory | 64 MB per WASM linear memory (`wasmi` fuel + store limiter) |
 | A view | 2000 lines, 24 controls in a row, 32 levels of columns |
 | A macro | 250 ms a call (two timeouts in a row: not run again until the extension loads again), 32 pieces and 400 characters; 200 macros and 2 s of calls per note and round of changes; 256 macros (and as many template variables) per extension |
@@ -2774,7 +2747,7 @@ In the current desktop app (`src-tauri/src/extensions_vm/` + `web/src/`), the fo
 | **UI slots & decorators** | All fifteen contribution slots and typed slot decorators (`brulion.app.decorate`, `brulion.app.decorators`, `brulion.ui.builtinSlot`, all 5 cardinalities in `rust/crates/brulion-app-shell/src/slot_resolver.rs`, `web/src/shell/slotResolver.ts`, `web/src/shell/ExtensionSlotHost.tsx`, and `web/src/shell/ShellContributionItems.tsx`, plus `tests/desktop/extension-slot-tree.test.mjs`) work in the desktop app, an item with `run` runs that command of the palette, and a command's suggested `key` is taken while it is free (`web/src/shell/extensionShortcuts.ts`). Still partial: in the desktop and Android app a command run from an item gets only `ctx.page` (not block, selection, tree row, or share); `bottomNav` and `keyboardToolbar` have no running-app test at phone width and `share` none on Android. | untracked |
 | **Macros, template variables, view blocks & panels** | Shipped in `#1329` (`rust/crates/brulion-app-shell/tests/extensions_in_note.rs`, `web/src/shell/extensionsInNote.test.tsx`): plugin macros evaluate real WASM built-in/approved macros via `extMacroCache.ts` + `InlineMacroChip`, fenced ```` ```view ```` blocks render `InlineExtensionViewBlock.tsx`, `panel` views render in the Inspector (`InspectorExtensionPanels.tsx`), and template variables expand in `expand_template_text`. No dedicated `tests/desktop/*.test.mjs` test covers them yet. | untracked |
 | **Input rules, tag styles & view replacement** | Shipped in `#1249` (`tests/desktop/extension-input-rules-tag-styles-replace.test.mjs`, `rust/crates/brulion-app-shell/tests/ext_input_rules_tag_styles_replace_view.rs`): `brulion.app.inputRule` runs alongside the 9 built-in rules, `brulion.app.tagStyle` tints blocks in edit/reading mode and single-page exports, `replaceView("journals", ...)` normalizes to `"journal"`, and `params` are forwarded. | untracked |
-| **Other missing app features** | Creating a new plugin from the command palette (Stage 5), copying a plugin to another notebook (only `brulion-cli`), chat partners (`chat = true`), and settings of non-built-in plugins (`extension_settings_schema` in `extensions_m9b.rs` returns `unsupported`). `brulion.checkExtension` is exercised by `plugins/asystent` unit paths and has no dedicated `e2e_smoke.wasm` desktop E2E assertion yet. | Untracked (proposed follow-up TODOs) |
+| **Other missing app features** | Creating a new plugin from the command palette (CLI scaffolding `brulion-cli plugin new` is shipped), copying a plugin to another notebook from the UI, chat partners (`chat = true`), and settings UI of non-built-in plugins (`extension_settings_schema` in `extensions_m9b.rs` returns `unsupported`). `brulion.checkExtension` is exercised by `plugins/asystent` unit paths and has no dedicated `e2e_smoke.wasm` desktop E2E assertion yet. | Untracked (proposed follow-up TODOs) |
 | **Status line** | `brulion.status` is not wired in `src-tauri/src/extensions_vm/`, so status updates are ignored in the desktop app. | Untracked (proposed follow-up TODO) |
 
 ## Layers

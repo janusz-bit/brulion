@@ -829,3 +829,29 @@ fn habit_set_help_names_german_words() {
         );
     }
 }
+
+/// Plugin Kernel Stage 2 removed Luau; CLI help texts must not advertise Luau or `b` API.
+#[test]
+fn plugin_kernel_help_has_no_stale_luau_claims() {
+    for id in [
+        "extension.docs",
+        "extension.list",
+        "extension.check",
+        "extension.run",
+        "extension.eval",
+        "app.console",
+    ] {
+        let help = help_text("brulion-cli", Some(command(id)));
+        for forbidden in ["the b API", "Run Luau code", "Luau console", "```luau"] {
+            assert!(
+                !help.contains(forbidden),
+                "{id} help still contains stale text {forbidden:?}:\n{help}"
+            );
+        }
+    }
+    let app_console = help_text("brulion-cli", Some(command("app.console")));
+    assert!(
+        app_console.contains("Blood Scratch"),
+        "app.console help should mention Blood Scratch:\n{app_console}"
+    );
+}

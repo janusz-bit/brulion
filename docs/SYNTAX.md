@@ -1375,8 +1375,9 @@ Tasks" removes it), and so does the switch "Tasks in Tasks and the calendar" of 
 
 ### Habits
 
-Recurring points of the day (the built-in extension `src/core/extensions/builtin/nawyki.luau`,
-docs/EXTENSIONS.md; reading, counting and writing a check all there), kept as plain Markdown that Obsidian and Logseq read as ordinary blocks and tasks: a habit is **defined**
+Recurring points of the day (the built-in WebAssembly plugin `plugins/nawyki/`, compiled into
+`rust/crates/brulion-wasm-plugins/builtin/nawyki.wasm`, with pure-Blood equivalent in
+`blood/wasm-plugins/nawyki/`; `docs/EXTENSIONS.md`; reading, counting and writing a check all there), kept as plain Markdown that Obsidian and Logseq read as ordinary blocks and tasks: a habit is **defined**
 once, and each day's **check** is a task in that day's daily note — so it syncs and merges like any
 note, and a tick in the journal itself counts.
 
@@ -1390,8 +1391,7 @@ YAML is no property; `habit: ""` is one. Of one page its own definition goes bef
 blocks. Anywhere in the notebook; Brulion's "Add habit" appends `- Name` and
 `  habit:: schedule` (`codziennie` / `every day` when none was given) to the page holding the first
 habit a block defines, else to `Nawyki.md` (`Habits.md` in English), made where new pages go — or to
-`Lista nawyków.md` (`Habit list.md`) when that name is the habits' own code as an extension page
-("Edit the code", §13). When a deleted habit is added again and its definition
+`Lista nawyków.md` (`Habit list.md`) when that name is occupied by a plugin override page (§13). When a deleted habit is added again and its definition
 still stands in a note, or one of its very name has been written since (a page counts too), the
 Habits view changes that one instead of adding a second: the value of
 `habit::` / `nawyk::` becomes the schedule chosen, and the block's own `start::` / `od::` line goes
@@ -1580,8 +1580,9 @@ nothing; at most the last 3660 days):
 
 ### Gym
 
-Workouts written in daily notes, read by the built-in gym extension (`src/core/extensions/builtin/
-silownia.luau`, docs/EXTENSIONS.md; on in Settings → Extensions) and by any app as an ordinary
+Workouts written in daily notes, read by the built-in gym WebAssembly plugin (`plugins/silownia/`,
+compiled into `rust/crates/brulion-wasm-plugins/builtin/silownia.wasm`, with pure-Blood equivalent
+in `blood/wasm-plugins/silownia/`; `docs/EXTENSIONS.md`; on in Settings → Extensions) and by any app as an ordinary
 outline. A **workout** is a block tagged `#trening` (`#workout`) in a daily note; its child blocks
 are **exercise lines**. A tagged line without children is a workout of one exercise.
 
@@ -1655,10 +1656,9 @@ are **exercise lines**. A tagged line without children is a workout of one exerc
   English instructions) and `exercise-instructions-pl.json` (569 KB, 131 KB compressed: the Polish
   translation of every exercise's instructions, written by hand in metric units —
   `scripts/gym-catalog.py` does not touch it: the same ids, the same number of steps, every exercise
-  with English instructions, no inches, feet or pounds, which `tst_extensions_gym` checks), so the
-  app, the APK and the browser's download grow by about 270 KB (rcc's zlib: 165 KB measured
-  2026-11-20 with 144 exercises translated; the rest add 105 KB, gzip -9 on 2026-11-28). The
-  exercises' pictures (two of 873 exercises each — where the movement starts and where it ends —,
+  with English instructions, no inches, feet or pounds, verified in `rust/crates/brulion-wasm-plugins`
+  tests), so the bundled gzipped catalog adds about 270 KB across the desktop, Android, and browser
+  builds. The exercises' pictures (two of 873 exercises each — where the movement starts and where it ends —,
   about 70 MB) are not bundled: an exercise says how many it has (`pictures`) and the catalog's
   `source.pictures` is the address they are under at the pinned commit
   (`https://raw.githubusercontent.com/yuhonas/free-exercise-db/<commit>/exercises/<source>/0.jpg`);
@@ -3194,52 +3194,56 @@ keep the note's line endings and BOM. A daily note that is not UTF-8 text is nev
 (rewriting it would replace its other characters); the entry is refused (the widgets' one waits
 in their queue).
 
-## 13. Extension pages (Luau)
+## 13. WebAssembly plugin notes (Plugin Kernel ABI v2)
 
-A page tagged `rozszerzenie` or `extension` at page level (frontmatter `tags:` or a `tags::` line)
-is an **extension**: its ```` ```luau ```` blocks (also ```` ```lua ````, also inside a list item)
-are code that Brulion runs (docs/EXTENSIONS.md "Extensions in the notebook"); everything else on
-the page is documentation and stays ordinary Markdown for every app.
+User extensions live as ordinary Markdown notes inside the notebook's special plugin folder —
+`Plugins/` (English), `Wtyczki/` (Polish), or `Erweiterungen/` (German, case-insensitive) — carrying
+a compiled WebAssembly binary (`wasm32-unknown`, zero WASI imports, compiled from **Blood v0.0.30**
+or **Rust**; `docs/PLUGIN-KERNEL.md`, `docs/WASM-PLUGINS.md`, `docs/EXTENSIONS.md`). Everything
+outside the payload block (headings, notes, links) is ordinary Markdown documentation preserved across
+updates (`brulion-cli plugin apply --vault-note`).
 
 ````markdown
 ---
-tags: [rozszerzenie]
-uprawnienia: [zapis]
-opis: Liczy słowa dzisiejszej notatki.
+tags: [plugin, wasm]
+permissions: [write]
+description: Counts words in today's journal.
+sha256: <64-hex sha256 digest of decoded .wasm bytes + sorted permissions>
 ---
-Polecenie w palecie: „Policz słowa”.
+# Word counter
 
-```luau
-brulion.command("policz", function(ctx)
-    local tekst = brulion.read(brulion.today()) or ""
-    local n = 0
-    for _ in tekst:gmatch("%S+") do n += 1 end
-    return `Dziś: {n} słów`
-end, { label = "Policz słowa" })
+Palette command: "Count words".
+
+```wasm+gzip
+H4sIAAAAAAAAA...
 ```
 ````
 
-* **Properties** (Polish or English keys, any case; a `key:: value` line or the frontmatter;
-  values in either language): `uprawnienia::` / `permissions::` — a list or words separated by
-  commas or spaces: `zapis` / `write` (it may change notes; reading is always allowed, and `odczyt`
-  / `read` may be written), `ai`, `aplikacja` / `app` (it may change the app: its settings, theme,
-  UI items, what it shows — docs/EXTENSIONS.md "The app (`brulion.app`)"); `opis::` / `description::` — shown in Settings → Extensions;
-  `zastępuje::` / `overrides::` — the id of a built-in extension the page replaces (`silownia`,
-  `nawyki`, `asystent`). Unknown permission words are reported, not granted.
-* **Id**: the page's title folded — lower case, no diacritics, what is no letter or digit a `-`
-  ("Licznik słów" → `licznik-slow`; at most 64 characters; `extension` when nothing is left). A
-  title naming a built-in extension ("Siłownia", "Gym", "Nawyki", "Habits", "Asystent AI", "AI
-  assistant") overrides it too. Of two pages with one id the first by path runs.
-* **Code**: the blocks in order, each line at its own line of the page (errors name the page's
-  lines). A fence is three or more backticks or tildes, may be indented and may follow a list
-  marker (`- `, `1. `); its language is the first word after it, `luau` or `lua`, also written
-  `{luau}` or `.luau`; it closes with a line of the same character, at least as long. A block
-  without its closing fence runs to the end of the page. Fences inside another fence (a
-  ```` ````markdown ```` example) are text, and so is a leading frontmatter block.
-* A page with the tag but no ```` ```luau ```` block is an extension without code (Settings says
-  so); a `#rozszerzenie` inside a block does not make a page an extension.
-* What the code may call (the `brulion` API), when it runs and how a device approves it:
-  docs/EXTENSIONS.md.
+* **Special folder & payload** (`rust/crates/brulion-wasm-plugins/src/page.rs`): Only notes inside
+  `Plugins/`, `Wtyczki/`, or `Erweiterungen/` are loaded as WASM plugin notes. The payload is either:
+  1. **Embedded** in the first fenced block with language `wasm` / `wasm-base64` / `wasm+base64`
+     (raw base64), `wasm+gzip` / `wasm-gzip` / `wasm.gz` (gzip + base64, default of `wasm pack`), or
+     `wasm+deflate` / `wasm-deflate` (raw DEFLATE + base64; decompressed cap `16 MiB`), or
+  2. **Linked** as a companion binary in the same folder via `wasm: my-plugin.wasm` (`plik:: my-plugin.wasm`).
+* **Properties** (English or Polish keys, frontmatter or leading `key:: value`):
+  * `tags:` — typically `[plugin, wasm]` (recognised tags: `plugin`, `wtyczka`, `wasm`, `wasm-plugin`).
+  * `permissions:` / `uprawnienia:` — comma- or space-separated list (`write`/`zapis`, `ai`,
+    `app`/`aplikacja`; reading is always allowed). Unknown permission words are reported, not granted.
+  * `description:` / `opis:` — shown in Settings → Extensions.
+  * `overrides:` / `zastępuje:` — built-in plugin id replaced by this note (`silownia`, `nawyki`,
+    `fiszki`, `asystent`). A matching title (`Siłownia`, `Gym`, `Nawyki`, `Habits`, `Fiszki`,
+    `Flashcards`, `Asystent AI`, `AI assistant`) also overrides it.
+  * `sha256:` — optional integrity digest verified against the decoded `.wasm` bytes (either raw
+    SHA-256 or canonical `wasm_plugin_hash` over decoded bytes + sorted permissions).
+* **Id & approval**: the plugin id comes from `PluginManifestV2.id` (or the folded page title, max
+  64 chars `[a-z0-9][a-z0-9._-]{0,63}`). Approval is device-local (`ext-approvals.json`, never
+  synced) and covers the decoded `.wasm` bytes and sorted permissions, so editing prose around the
+  block never invalidates approval.
+* **Legacy `#extension` / ```` ```luau ```` pages**: Luau execution was completely removed in Plugin
+  Kernel Stage 2 (`v0.60.0`); legacy `#extension` / `#rozszerzenie` pages remain readable as plain
+  Markdown notes and are never executed (`luau_removed`).
+* Full ABI v2 contract, host API (`brulion.*`), slots, seams, middleware, and sandbox limits:
+  `docs/PLUGIN-KERNEL.md`, `docs/WASM-PLUGINS.md`, and `docs/EXTENSIONS.md`.
 
 ### Macros
 
@@ -3504,18 +3508,19 @@ zadania: ignoruj
   3 000) goes from a later turn on: whole turns — a user's message and the answers after it — from
   the oldest left out, the latest always sent; the chat says so above the first message the model
   gets.
-* Pure functions: `src/core/chat/chat.h` (`parse`, `appendMessage`, `formatMessage`,
-  `newConversation`, `setPartner`, `setFrontmatterValue`, `setMark`, `setFlag`, `flagKey`, `picturesIn`, `withPictures`,
-  `withoutPictures`, `pageTitle`, `splitTitle`, `journalEntry`, `history`, `firstSent`, `preview`,
-  `truncated` — "Edit from here" —, `forked`, `sideChat`, `wakeMessage`, `wakeSource`, `prompts`, `quoted`), tested in
-  `tests/core/chat`.
+* Pure functions: `rust/crates/brulion-chat/` (`parse`, `append_message`, `format_message`,
+  `new_conversation`, `set_partner`, `set_frontmatter_value`, `set_mark`, `set_flag`, `flag_key`,
+  `pictures_in`, `with_pictures`, `without_pictures`, `page_title`, `split_title`, `journal_entry`,
+  `history`, `first_sent`, `preview`, `truncated`, `forked`, `side_chat`, `wake_message`,
+  `wake_source`, `prompts`, `quoted`).
 
 ## 15. Flashcards
 
 Cards for spaced repetition, written in notes as the Obsidian **Spaced Repetition** plugin
 (st3v3nmw/obsidian-spaced-repetition, read at 1.15.4) and **Logseq** write them, read and reviewed by
-the built-in extension `src/core/extensions/builtin/fiszki.luau` (docs/EXTENSIONS.md, docs/UI.md
-"Flashcards"; on by default). The text of a card is never changed by a review: its state goes into
+the built-in WebAssembly plugin `plugins/fiszki/` (compiled into
+`rust/crates/brulion-wasm-plugins/builtin/fiszki.wasm`, with pure-Blood equivalent in
+`blood/wasm-plugins/fiszki/`; `docs/EXTENSIONS.md`; on by default). The text of a card is never changed by a review: its state goes into
 a comment or properties next to it, in those apps' own formats, so the plugin and Logseq go on
 from where Brulion left — and the other way round. The plugin's **whole-note reviews** (notes
 tagged `#review`, their state in the frontmatter) are read the same way ("Notes to review").

@@ -1,8 +1,8 @@
 # Pure-Rust standalone brulion-cli (packages.<system>.brulion-cli, docs/CLI.md): the command line
 # for scripts and AI agents (and MCP / ACP / Web Clipper host), built directly from the Rust
 # workspace with zero Qt dependencies. Ships bin/brulion-cli, a bin/brulion-cli-rs compatibility
-# symlink, the agent skill (share/brulion/agent-skills/brulion/SKILL.md) and the Web Clipper's
-# native messaging host manifests.
+# symlink, the agent skills (share/brulion/agent-skills/{brulion,brulion-extensions}/) and the
+# Web Clipper's native messaging host manifests.
 {
   lib,
   stdenv,
@@ -30,8 +30,8 @@ rustPlatform.buildRustPackage {
       (import ./rust-sources.nix { inherit lib; })
       # Extension reference embedded by brulion-extensions (include_str!).
       ../../docs/EXTENSIONS.md
-      # Agent skill installed into share/brulion/agent-skills/brulion/SKILL.md.
-      ../../packaging/agent/brulion/SKILL.md
+      # Agent skills installed into share/brulion/agent-skills/{brulion,brulion-extensions}/.
+      ../../packaging/agent
     ];
   };
 
@@ -53,8 +53,9 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     mv $out/bin/brulion-cli-rs $out/bin/brulion-cli
     ln -s brulion-cli $out/bin/brulion-cli-rs
-    install -Dm644 packaging/agent/brulion/SKILL.md \
-      $out/share/brulion/agent-skills/brulion/SKILL.md
+    mkdir -p $out/share/brulion/agent-skills
+    cp -r packaging/agent/. $out/share/brulion/agent-skills/
+    find $out/share/brulion/agent-skills -type f -exec chmod 0644 {} +
 
     export HOME=$TMPDIR
     mkdir -p $out/lib/mozilla/native-messaging-hosts $out/share/brulion/native-messaging-hosts
@@ -81,6 +82,9 @@ rustPlatform.buildRustPackage {
     $out/bin/brulion-cli help >"$TMPDIR/help.txt"
     grep -q "Global options:" "$TMPDIR/help.txt"
     test -f $out/share/brulion/agent-skills/brulion/SKILL.md
+    test -f $out/share/brulion/agent-skills/brulion/references/cli-mcp-reference.md
+    test -f $out/share/brulion/agent-skills/brulion-extensions/SKILL.md
+    test -f $out/share/brulion/agent-skills/brulion-extensions/references/abi-v2-reference.md
     grep -qF "\"path\": \"$out/bin/brulion-cli\"" \
       $out/lib/mozilla/native-messaging-hosts/io.github.januszbit.brulion.json
     grep -qF "brulion-clipper@januszbit.github.io" \

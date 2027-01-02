@@ -22,7 +22,7 @@ Drück auf **Prüfen**: Das Modell antwortet „OK“, oder du siehst, was nicht
 Der Schlüssel bleibt **nur auf diesem Gerät** (nicht im Notizbuch, nicht in der Synchronisierung, nicht in den Protokollen). Notizen gehen nur dann an den Anbieter, wenn du darum bittest oder wenn eine Erweiterung es tut, die du mit der Berechtigung `ai` freigegeben hast.
 
 ## Ein Modell auf diesem Gerät
-Ist **Auf diesem Gerät** gewählt, läuft das Modell in Brulion — auch auf dem Telefon —, und nichts, was du fragst, verlässt das Gerät. Wähle eines von drei Modellen — Brulions eigenes, für den Assistenten gemacht (die Voreinstellung), und zwei von Liquid AI: LFM3 1.7B, aus dem es entstanden ist, und LFM3-VL 2B — und drück auf **Herunterladen** (am besten über WLAN; auf einem Telefon geht es hinter einer anderen App und bei ausgeschaltetem Bildschirm weiter — eine Benachrichtigung zeigt, wie weit es ist, mit **Stoppen**; ein abgebrochener Download macht dort weiter, wo er war):
+Ist **Auf diesem Gerät** in Desktop-Versionen mit lokaler GGUF-Inferenz gewählt (die Android- und Browser-Ausgaben nutzen stattdessen Claude, OpenAI-kompatible Server wie Ollama/LM Studio oder einen Agenten auf einem anderen Computer), läuft das Modell lokal und nichts, was du fragst, verlässt das Gerät. Wähle eines von drei Modellen — Brulions eigenes, für den Assistenten gemacht (die Voreinstellung), und zwei von Liquid AI: LFM3 1.7B, aus dem es entstanden ist, und LFM3-VL 2B — und drück auf **Herunterladen**:
 
 | Modell | Größe | Gut für |
 |---|---|---|
@@ -44,7 +44,7 @@ Die Modelle stammen von Liquid AI, stehen unter deren eigener Lizenz (LFM Open L
 
 Brulion schreibt ihm in seinem eigenen Chatformat (ChatML, Llama 3, Gemma, Phi, Mistral, DeepSeek), lässt ein Modell, das nachdenkt, nachdenken (oder sofort antworten) und beschränkt seine Werkzeugaufrufe auf die Werkzeuge des Assistenten. Ein eigenes Modell wurde nicht für den Assistenten trainiert, es ist also ein Glücksspiel: In unseren Tests schaffte Qwen3 4B zwei Drittel der Aufgaben des Assistenten, die LFM3 1.7B schaffte, Gemma 3 4B und Llama 3.2 3B ein Drittel — die drei Modelle auf dem Gerät erledigen die Arbeit des Assistenten am besten. An der Datei wird nichts geprüft — verwende Dateien von Herstellern, denen du vertraust.
 
-**Kürzere Ergebnisse für andere Modelle.** Ein Modell auf dem Gerät außer Brulion Assistant (das auf den eigenen Werkzeugen des Assistenten trainiert wurde) bekommt vom Assistenten kürzere Werkzeugergebnisse — eine lange Seite in Teilen —, damit es nicht darin untergeht. **Einstellungen → KI → Der Code des Assistenten → Einstellungen → Weniger Werkzeuge für kleine Modelle** gibt einem kleinen Modell außerdem 8 Werkzeuge statt 12 und kürzere Anweisungen: weniger zu lesen bei seiner ersten Frage, aber in unseren Tests schaffte LFM3 1.7B so weniger Aufgaben, deshalb ist es aus.
+**Kürzere Ergebnisse für andere Modelle.** Ein Modell auf dem Gerät außer Brulion Assistant (das auf den eigenen Werkzeugen des Assistenten trainiert wurde) bekommt vom Assistenten kürzere Werkzeugergebnisse — eine lange Seite in Teilen —, damit es nicht darin untergeht. **Einstellungen → Erweiterungen → KI-Assistent → Einstellungen → Weniger Werkzeuge für kleine Modelle** gibt einem kleinen Modell außerdem 8 Werkzeuge statt 12 und kürzere Anweisungen: weniger zu lesen bei seiner ersten Frage, aber in unseren Tests schaffte LFM3 1.7B so weniger Aufgaben, deshalb ist es aus.
 
 ## Der KI-Assistent
 Schalte ihn unter **Einstellungen → KI → KI-Assistent** ein. Du sprichst mit ihm im **KI-Chat**, wie in einem Messenger: deine Nachrichten rechts, die Antworten der KI links, und du kannst weiterfragen — „Und nächste Woche?“, „Verschieb die Miete auf Freitag“. Die obere Leiste hat eine Schaltfläche **✨** — auch auf dem Telefon — mit:
@@ -57,13 +57,13 @@ Schalte ihn unter **Einstellungen → KI → KI-Assistent** ein. Du sprichst mit
 
 Die KI **durchsucht und liest das ganze Notizbuch** selbst — Seiten, das Journal, Aufgaben mit ihren Daten, Tags, Erinnerungen —, du kannst also fragen „Was muss ich diese Woche erledigen?“, „Was habe ich über die Reise geschrieben?“ oder „Setz Milch auf meine Einkaufsliste“. Du **siehst die Antwort, während sie geschrieben wird**, Wort für Wort, und darüber, was das Modell denkt, eingeklappt zu einer grauen Zeile — tippe darauf, um alles zu lesen (das Modell auf dem Gerät denkt auf Englisch; Brulion Assistant 1.7B antwortet, ohne nachzudenken; die neueren Modelle von Claude senden eine Zusammenfassung ihrer Überlegungen). Während sie sucht oder liest, sagt sie das: „Suche in den Notizen: ‚Reise‘…“, „Lese ‚Einkaufen‘…“. **Stoppen** bricht sofort ab — auch das Modell hört auf zu schreiben, sodass deine nächste Frage nicht warten muss. Sie **sieht sich auch Bilder** in deinen Notizen an, wenn das Modell sehen kann (Claude, LFM3-VL auf dem Gerät): „Was habe ich für die Milch bezahlt? Der Kassenbon ist in Einkaufen.“ Brulion Assistant 1.7B und LFM3 1.7B lesen nur Text: Ist LFM3-VL 2B ebenfalls heruntergeladen, lädt Brulion es für ein Bild an ihrer Stelle (ein paar Sekunden länger) und macht danach mit dem gewählten Modell weiter — es ist immer nur ein Modell im Speicher, sodass nicht mehr davon belegt wird. Dasselbe findest du in der Palette (Ctrl+K) als **KI: neue Unterhaltung** und **KI-Chat**.
 
-**Auch Erweiterungen.** Bitte um einen neuen Befehl, eine Ansicht oder eine Reaktion — „ein Befehl, der die Wörter der heutigen Notiz zählt“ —, und die KI liest nach, wie Erweiterungen geschrieben werden, probiert ihren Code an deinen Notizen aus, ohne etwas zu ändern, und schreibt die Seite in **Extensions/**. Dann wartet sie auf dich wie Code von einem anderen Gerät: Lies die Seite und drück auf **Lesen und ausführen**, wenn du mit dem einverstanden bist, was sie tut (siehe [[Erweiterungen]]).
+**Auch Erweiterungen.** Mit einem Coding-Agenten (ACP oder `brulion-cli`) kannst du um einen neuen Befehl, eine Ansicht oder ein Toolset bitten — der Agent erzeugt, testet, prüft und verpackt ein WebAssembly-Plugin per `brulion-cli plugin new|test|check|apply` in **Erweiterungen/**. Danach wartet es auf dich wie jedes Plugin von einem anderen Gerät: Prüfe Berechtigungen und SHA-256-Hash und drück auf **Lesen und ausführen**, wenn du einverstanden bist (siehe [[Erweiterungen]]).
 
 **Auch die App.** Mit einem Modell im Netz (Claude, ein eigener Server — nicht das auf dem Gerät, das bei den Werkzeugen bleibt, auf die es trainiert wurde) ändert der Assistent auf deinen Wunsch auch **Brulion selbst**: „wechsle zum dunklen Design“, „mach die Schrift größer“, „ein Sepia-Design mit einem meergrünen Akzent“, „eine Schaltfläche für den Kalender in der oberen Leiste“, „öffne den Graphen“. Er sucht die Einstellung oder den Befehl heraus, den er braucht, und fragt zuerst, wie bei einer Notiz: **Erlauben** ändert die Einstellung sofort; ein Design wird zu einer **Designseite** in **Themes/**, die für das Notizbuch ausgewählt wird (Einstellungen → Darstellung → Designs führt sie auf, und deine anderen Geräte bekommen sie mit dem Notizbuch); eine Schaltfläche wird zu einer kleinen Erweiterung in **Extensions/**, die sie anzeigt, sobald du auf ihrer Seite **Lesen und ausführen** drückst. Seine Antwort nennt dann, was er in der App geändert hat: `⚙️ In the app: …`.
 
 **Änderungen nur mit deinem Ja.** Bevor die KI etwas zu einer Seite oder einem Tag hinzufügt, eine Seite schreibt oder eine Aufgabe abhakt, zeigt die Unterhaltung, was sie schreiben würde: **Erlauben**, **Alle Änderungen dieser Frage erlauben** oder **Nein**. Was du ablehnst, wird nicht geschrieben, und die KI erfährt das. Ihre Antwort nennt dann die Seiten, die sie geändert hat: `✏️ Changed: [[…]]`.
 
-**Jede Unterhaltung ist eine Seite** im Ordner **AI/**, benannt nach deiner ersten Frage — `AI/2026-11-15 Was muss ich diese Woche erledigen` —, und das Journal des Tages bekommt eine Zeile mit einem Link darauf. So kannst du sie später auf dem Telefon lesen, durchsuchen, verlinken oder bearbeiten; der Chat macht mit dem weiter, was auf der Seite steht. Ihre Aufgaben bleiben aus deinen Aufgabenlisten heraus, und eine Erinnerung in einer Antwort klingelt nie (die Seite hat `tasks: ignore`). **Unterhaltung als Seite öffnen** (im Chat) zeigt sie im Editor.
+**Jede Unterhaltung wird in `.brulion/chats/`** in deinem Notizbuchordner gespeichert (ältere Unterhaltungen in `AI/` bleiben lesbar), sodass Chats über Geräte hinweg synchron bleiben, ohne Aufgabenlisten zu füllen oder Erinnerungen auszulösen. Du kannst jede Unterhaltung weiterhin als Markdown ansehen oder exportieren.
 
 **Diagramme und Formeln** in einer Antwort werden wie in deinen Notizen gezeichnet: ein `chart`-Block unter einer Tabelle der Antwort ([[Tabellen und Diagramme]]), ein `mermaid`-Diagramm ([[Diagramme]]), eine `$$…$$`-Formel ([[Mathematische Formeln]]). Tippe auf eines, um es groß zu sehen; **Quelltext kopieren** — dort oder im Menü der Nachricht — kopiert den Block, damit du ihn in eine Notiz einfügen kannst. Ein eigener KI-Agent (siehe unten) weiß, dass er so antworten darf: Bitte ihn um „ein Ablaufdiagramm des Prozesses“ oder „ein Diagramm dieser Zahlen“.
 
@@ -109,20 +109,7 @@ Du findest sie im Menü des markierten Texts (Rechtsklick), im Menü des Blocks,
 Ein Stil (**Kürzer**, **Übersetzen** mit der **Zielsprache** …) und deine eigenen Worte wirken zusammen: Beides geht ans Modell, deine Worte als Ergänzung zum Stil. **Fortsetzen** und **Zusammenfassen** im Fenster nehmen deine Worte ebenfalls. Schließt du das Fenster mit einer getippten Anweisung oder einer noch nicht verwendeten Antwort, fragt Brulion zuerst; **Esc** in der Frage führt zurück zur Arbeit. In der Browser-Version fragt die Seite deinen KI-Anbieter direkt (Einstellungen → KI); wo das nicht geht, bekommst du einen Fehler, nie eine erfundene Antwort. Endet die Antwort am Längenlimit des Modells, weist ein Hinweis darauf hin, dass sie unvollständig sein kann.
 
 ## Ein eigener Gesprächspartner
-Eine Erweiterung kann im KI-Chat anstelle des KI-Assistenten antworten: Ein Befehl mit `chat = true` bekommt die Unterhaltung (`ctx.messages`) und gibt seine Antwort zurück. Ist eine solche installiert, lässt dich der Chat wählen, **wer** in einer Unterhaltung **antwortet** (über ihren Nachrichten oder „Antwortet: …“ vor der ersten); die Seite der Unterhaltung merkt es sich.
-
-```luau
-brulion.command("pirate", function(ctx)
-    if type(ctx.messages) ~= "table" or #ctx.messages == 0 then
-        return "Sprich mit mir im KI-Chat."
-    end
-    return brulion.ai({
-        system = "Du bist ein fröhlicher Pirat. Antworte in höchstens zwei Sätzen.",
-        messages = ctx.messages,
-        maxTokens = 400,
-    })
-end, { label = "Pirat", chat = true })
-```
+Ein WebAssembly-Plugin kann in seinem Manifest einen Befehl mit `"chat": true` deklarieren, um im KI-Chat zu antworten (`params.messages` enthält den Gesprächsverlauf). Einzelheiten und den aktuellen Stand in der Desktop-App findest du in der [[Erweiterungs-API]].
 
 ## Ein eigener KI-Agent (ACP)
 Auf dem Computer kann im KI-Chat auch ein KI-Agent antworten, den du selbst ausführst — **Antigravity** (`agy acp`), **Claude Code**, **Codex**, **Gemini CLI**, **OpenCode** oder jedes Programm, das das **Agent Client Protocol** (ACP) spricht, das Protokoll, mit dem Editoren wie Zed sie ansprechen. Der Agent meldet sich selbst an, also **funktioniert dein Abo**: Antigravity nutzt dein Google-Konto, Claude Code verwendet deine Anmeldung bei Claude Pro/Max, Codex deine ChatGPT-Anmeldung.
@@ -191,66 +178,23 @@ Höchstens einmal pro Minute, nie, während ihre eine Unterhaltung noch antworte
 Zed und die JetBrains-IDEs sprechen auf dieselbe Weise mit Agenten — und Brulions KI-Assistent kann einer davon sein, mit deinen Notizen und dem oben gewählten Modell: `brulion-cli acp agent` ([[Befehlszeile und KI-Agenten#Brulions Assistent in deinem Editor]]).
 
 ## In deinen eigenen Erweiterungen
-Eine Erweiterungsseite mit `ai` unter ihren Berechtigungen kann ein Modell fragen:
+Ein WebAssembly-Plugin (Blood `v0.0.30` oder Rust, ABI v2), das `permissions: [write, ai]` im Frontmatter seiner Notiz in `Erweiterungen/` und `declaredCaps: ["write", "ai"]` in seinem Manifest angibt, kann `brulion.ai` aufrufen (Rust-SDK: `brulion::ai(...)`; Blood-Host-Operation: `"ai"`):
 
-````markdown
----
-tags: [extension]
-permissions: [write, ai]
----
-```luau
-brulion.command("haiku", function(ctx)
-    local poem = brulion.ai({ prompt = "Schreib ein Haiku über " .. brulion.today(), effort = "low" })
-    brulion.appendToJournal(brulion.today(), "- " .. poem:gsub("\n", " / "))
-    return poem
-end, { label = "Ein Haiku für heute" })
+```rust
+let today = brulion::today()?;
+let reply = brulion::ai(json!({
+    "prompt": format!("Schreib ein Haiku über {today}"),
+    "effort": "low",
+}))?;
+let poem = reply["text"].as_str().unwrap_or_default().replace('\n', " / ");
+brulion::append_to_journal(&today, &format!("- {poem}"))?;
 ```
-````
 
-`brulion.ai("Frage")` gibt den Text zurück; eine Tabelle ergänzt `system`, `model`, `maxTokens`, `effort`, `thoughts = true` (was das Modell gedacht hat, in `thoughts` der Antwort), `images` (Bilder des Notizbuchs, so benannt, wie Notizen sie einbetten: `images = { "kassenbon.jpg" }`) oder `messages` für eine Unterhaltung. Während das Modell schreibt, arbeitet Brulion weiter. Probier in der **Luau-Konsole** `brulion.ai("Was ist 2 + 2?")`. Kann das Modell nicht gefragt werden — kein Schlüssel, keine Verbindung —, stoppt der Befehl mit dem Grund; `pcall(brulion.ai, "…")` fängt das ab.
+`brulion.ai` akzeptiert `prompt`, `system`, `model`, `maxTokens`, `effort`, `thoughts: true`, `messages` und `tools`. Während das Modell antwortet, bleibt Brulion reaktionsfähig und unterbricht/setzt den WASM-Aufruf transparent fort. Ist kein Anbieter konfiguriert oder schlägt die Anfrage fehl, liefert der Host-Aufruf einen klaren Fehler zurück.
 
 ## Werkzeuge: ein Modell, das selbst nachschlägt
-Mit `tools` kann das Modell Funktionen deines Codes aufrufen — die Notizen durchsuchen, eine Seite lesen —, bevor es antwortet; so funktioniert der KI-Assistent. Ein Werkzeug hat einen Namen, eine Beschreibung, die sagt, wann es aufgerufen werden soll, und die Form seiner Eingabe. Eine Antwort, die Werkzeuge aufruft, hat `toolCalls`: Dein Code führt sie aus und fragt erneut, mit der Runde des Modells (`raw`, unverändert) und jedem Ergebnis in einer Nachricht, bis eine Antwort ohne Aufrufe kommt.
+Plugins können KI-Agenten auf zwei Wegen erweitern:
+1. **Plugin-Toolsets (ABI v2 Stage 4 — empfohlen):** Deklariere `toolsets` in deinem `PluginManifest` und behandle `kind == "tool"` in `brulion_call`, damit Brulions eingebauter Assistent und ACP-Agenten deine Werkzeuge direkt aufrufen können (gesteuert durch das 4-Schichten-Profil und `wasm toolset`).
+2. **Direkte Tool-Schleifen über `brulion.ai`:** Übergib ein `tools`-Array (`name`, `description`, `input`-JSON-Schema) an `brulion.ai({ messages, tools })`. Enthält die Antwort `toolCalls`, führe jedes Werkzeug im Plugin aus, hänge die Assistentenrunde (`raw`) sowie die Ergebnisse (`results`) an und rufe `brulion.ai` erneut auf, bis eine Textantwort zurückkommt.
 
-```luau
-local tools = {
-    {
-        name = "search_notes",
-        description = "Volltextsuche in den Notizen des Benutzers. "
-            .. "Ruf sie auf, bevor du eine Frage zu ihnen beantwortest.",
-        input = {
-            type = "object",
-            properties = { query = { type = "string", description = "Gesuchte Wörter" } },
-            required = { "query" },
-        },
-    },
-}
-
-brulion.command("ask-notes", function(ctx)
-    local question = brulion.ask("Frag deine Notizen")
-    if question == "" then
-        return nil
-    end
-    local messages = { { role = "user", content = question } }
-    for turn = 1, 6 do
-        local text, reply = brulion.ai({ messages = messages, tools = tools })
-        if not reply.toolCalls then
-            return text
-        end
-        table.insert(messages, { role = "assistant", raw = reply.raw })
-        local results = {}
-        for _, call in reply.toolCalls do
-            local found = {}
-            for _, hit in brulion.search(tostring(call.input.query), 10) do
-                table.insert(found, `[[{hit.page}]]: {hit.excerpt}`)
-            end
-            local content = #found > 0 and table.concat(found, "\n") or "Nichts gefunden."
-            table.insert(results, { id = call.id, content = content })
-        end
-        table.insert(messages, { role = "user", results = results })
-    end
-    return "Keine Antwort nach sechs Runden."
-end, { label = "Meine Notizen fragen (KI)" })
-```
-
-Die Seite braucht `permissions: [ai]`; wähle auf einem eigenen Server ein Modell, das Werkzeuge unterstützt. [[Rezepte für Erweiterungen]] enthält einen Wochenrückblick, den ein Modell schreibt, und [[Erweiterungs-API]] listet den Rest dessen auf, was dein Code aufrufen kann.
+Die Plugin-Notiz braucht `permissions: [ai]`; wähle auf einem eigenen Server ein Modell, das Werkzeuge unterstützt. [[Rezepte für Erweiterungen]] zeigt sofort baubare Blood- und Rust-Rezepte für ABI v2, und [[Erweiterungs-API]] listet alle Host-Operationen auf.

@@ -1,158 +1,112 @@
 ---
 tags: [dokumentation]
-aliases: [Erweiterung, Luau, Luau-Konsole, Skripte, Extensions]
+aliases: [Erweiterung, Plugin, Plugins, WASM, WebAssembly, Blood Scratch, Plugin-Konsole, Extensions]
 brulion: document
 ---
 # Erweiterungen
 
-Brulion kann Code ausführen, der in deinem Notizbuch steht — so wie Emacs deine Init-Datei ausführt und TiddlyWiki seinen eigenen Code in Tiddlern aufbewahrt. Eine **Erweiterung** ist eine Seite mit dem Tag `extension` (oder `rozszerzenie`): Der Code in ihren `luau`-Blöcken fügt der Palette Befehle hinzu, eigene Ansichten — für sich, innerhalb einer Seite oder im Seitenbereich —, Makros, die einen Wert im Text jeder Notiz anzeigen, Variablen für Vorlagen und Reaktionen auf Speichern und Änderungen. Die Codeblöcke werden in den Farben von Luau angezeigt. Die Sprache ist Luau, ein kleines, schnelles Lua mit Typen; der Code liest und schreibt nur das geöffnete Notizbuch, mit Zeit- und Speichergrenzen, und erreicht nie Dateien, das Netzwerk oder andere Apps.
+Brulion führt **WebAssembly-Plugins (WASM)** in einer reinen Rust-Sandbox (`wasmi`) auf dem Desktop, unter Android, in `brulion-cli` und in der Browser-Ausgabe aus (Plugin Kernel ABI v2). Ein Plugin ergänzt Befehle in der Befehlspalette, interaktive Ansichten — eigenständig, in einer Seite eingebettet oder im Seitenbereich —, typisierte UI-Plätze und Dekoratoren, Makros mit Live-Werten in Notizen, Vorlagenvariablen, Reaktionen auf Notizbuch-Ereignisse sowie Capability-Seams für KI-Agenten (Toolsets, Prompt-Abschnitte, Importer, Exporter, Webhook-Auslöser und begrenzte Middleware).
 
-Brulions eigene Module [[Gewohnheiten]], [[Training]], [[Lernkarten]] und der [[KI|KI-Assistent]] werden als integrierte WebAssembly-Plugins mit derselben `brulion`-API ausgeliefert: **Einstellungen → Erweiterungen** (den Assistenten: **Einstellungen → KI**) schaltet jedes davon ein oder aus, und du kannst ihren Code mit einer Erweiterungsseite im Notizbuch überschreiben (siehe unten).
+Plugins werden in **Blood (`v0.0.30`)** (empfohlen) oder **Rust** (`brulion-plugin-sdk`) geschrieben und in Zero-WASI-WebAssembly-Module kompiliert, die das geöffnete Notizbuch ausschließlich über die Host-API `brulion` erreichen — mit festen Fuel-, Speicher- und IPC-Grenzen und ohne Zugriff auf Dateisystem, Netzwerk oder andere Programme. *(Das frühere Luau-Scripting wurde in Plugin Kernel Stage 2 entfernt.)*
 
-Diese Seite zeigt dir den Einstieg. [[Erweiterungs-API]] listet alles auf, was der Code aufrufen kann, und [[Rezepte für Erweiterungen]] hat fertige Stücke zum Kopieren.
+Brulions eigene Module [[Gewohnheiten]], [[Training]], [[Lernkarten]] und der [[KI|KI-Assistent]] werden als kompilierte eingebaute WebAssembly-Plugins über dieselbe `brulion`-API ausgeliefert: **Einstellungen → Erweiterungen** schaltet jedes ein oder aus (den Assistenten: **Einstellungen → KI**), und du kannst jedes eingebaute Plugin mit einer eigenen Plugin-Notiz in `Erweiterungen/` überschreiben (unten).
 
-## Deine erste Erweiterung
-**Einstellungen → Erweiterungen → Neue Erweiterung** (oder **Neue Erweiterung** in der Palette, Ctrl+K) schreibt eine Seite mit einem Beispiel in den Ordner `Extensions` und öffnet sie:
+Diese Seite zeigt den Einstieg. [[Erweiterungs-API]] listet alle Host-Operationen, UI-Bausteine, Plätze, Seams, Grenzen und Fehlermeldungen auf, und [[Rezepte für Erweiterungen]] bietet sofort baubare Blood- und Rust-Beispiele.
+
+## Dein erstes Plugin
+Nutze `brulion-cli` (oder bitte einen KI-Coding-Agenten mit Brulions Skill `brulion-extensions`), um ein eigenständiges ABI-v2-Plugin anzulegen, zu testen, zu prüfen und zu verpacken:
+
+```sh
+# 1. Ein Blood- (oder --lang rust) ABI-v2-Plugin anlegen
+brulion-cli plugin new hallo-plugin --lang blood
+
+# 2. Unit-Tests, Zero-WASI-Audit und Dry-Run-Tests in wasmi ausführen
+brulion-cli plugin test ./hallo-plugin
+brulion-cli plugin check ./hallo-plugin
+
+# 3. In den Ordner Erweiterungen/ deines Notizbuchs verpacken (nie automatisch freigegeben)
+brulion-cli --vault ~/Notizen plugin apply ./hallo-plugin --vault-note
+```
+
+Dabei entsteht eine Markdown-Plugin-Notiz im Spezialordner deines Notizbuchs (`Erweiterungen/`, `Plugins/` oder `Wtyczki/`) mit YAML-Frontmatter (`tags: [plugin, wasm]`, `permissions`, `sha256`), deiner Dokumentation und einem eingebetteten Base64-Block ```` ```wasm+gzip ```` (oder `--raw` für unkomprimiertes ```` ```wasm ```` bzw. `--link` für eine Begleitdatei `wasm: datei.wasm`):
 
 ````markdown
 ---
-tags: [extension]
-description: Meine erste Erweiterung.
+tags: [plugin, wasm]
+description: Minimales Hallo-Plugin.
+permissions: []
+sha256: <Hex-Digest>
 ---
-```luau
-brulion.command("hallo", function(ctx)
-    return "Hallo! Heute ist " .. brulion.today()
-end, { label = "Hallo" })
+# Hallo-Plugin
+
+```wasm+gzip
+<Base64-kodierte gzip-komprimierte .wasm-Binärdatei>
 ```
 ````
 
-Öffne die Palette und führe **Hallo** aus: Der Text, den die Funktion zurückgibt, erscheint unten als Meldung. Ändere den Code, und die Seite speichert sich selbst — Brulion lädt ihn **sofort** neu. Alles rund um die Codeblöcke (Überschriften, Notizen, Beispiele in anderen Sprachen) ist Dokumentation für dich.
+Öffne die Notiz in Brulion (oder **Einstellungen → Erweiterungen**), prüfe die angeforderten Berechtigungen samt SHA-256-Hash und klicke auf **Lesen und ausführen**, um es auf diesem Gerät freizugeben. Öffne dann die Befehlspalette (`Ctrl+K`) und führe **Hello (hallo-plugin)** aus. Aller Text rund um den ```` ```wasm+gzip ````-Block ist gewöhnliche Markdown-Dokumentation und bleibt bei Aktualisierungen über `plugin apply --vault-note` erhalten.
 
 ## So funktioniert es
-Der Code der Seite läuft einmal, wenn sie geladen wird, von oben nach unten, und sagt, was die Erweiterung hat: `brulion.command` einen Befehl, `brulion.view` eine Ansicht, `brulion.on` eine Reaktion. Danach ruft Brulion diese Funktionen auf — einen Befehl, wenn du ihn wählst, eine Ansicht, wenn sie angezeigt wird. Alles, was der Code mit dem Notizbuch tun kann, steckt in einer Tabelle, `brulion`: `brulion.today()`, `brulion.pages()`, `brulion.read("Home")`, `brulion.query("type:tasks status:open")` und der Rest der [[Erweiterungs-API]].
+Jedes Plugin exportiert einen kompakten ABI-v2-Vertrag (`brulion_abi_version() -> 2`, `brulion_alloc`, `brulion_dealloc`, `brulion_manifest`, `brulion_call` und optional `brulion_dispose`) und importiert nur zwei Host-Funktionen (`brulion.host_call` und `brulion.host_read_result` — null WASI-Imports).
 
-Variablen leben nur, bis die Seite erneut gespeichert oder Brulion geschlossen wird. Was bleiben soll, gehört in deine Notizen.
+1. Beim Laden ruft Brulion einmal `brulion_manifest()` auf, um `commands`, `views`, `contributions`, `decorators`, `replaceViews`, `inputRules`, `tagStyles`, `theme`, `hooks`, `middleware`, `macros`, `variables`, `settings`, `toolsets`, `seams` und eingebettete `docs` zu erfassen.
+2. Wenn du einen Befehl startest, eine Ansicht öffnest, eine Schaltfläche anklickst oder ein Hook/Seam feuert, ruft Brulion `brulion_call(req)` mit `{ kind, name, action, params }` auf.
+3. Innerhalb von `brulion_call` spricht das Plugin über die Host-API `brulion.*` mit dem Notizbuch (`today`, `pages`, `read`, `query`, `appendToJournal`, `replaceBlock`, `ui.*`, `app.*` und mehr in [[Erweiterungs-API]]).
 
-## Ein Befehl zur angezeigten Seite
-Ein Befehl bekommt `ctx`: `ctx.page` ist der Name der angezeigten Seite (ein leerer Text, wenn keine angezeigt wird). Was die Funktion zurückgibt, wird als Meldung angezeigt.
+Zustand im Arbeitsspeicher des Plugins lebt nur bis zum Neuladen oder Schließen von Brulion. Alles Dauerhafte gehört in deine Notizen.
 
-```luau
-brulion.command("count-words", function(ctx)
-    if ctx.page == "" then
-        return "Öffne zuerst eine Seite."
-    end
-    local words = 0
-    for _ in (brulion.read(ctx.page) or ""):gmatch("%S+") do
-        words += 1
-    end
-    return `{ctx.page}: {words} Wörter`
-end, { label = "Wörter dieser Seite zählen" })
-```
-
-Mit `block = true` nach dem Label arbeitet der Befehl mit dem Block unter dem Cursor: `ctx.block` enthält seinen Text, seinen Aufgabenstatus und die `ref`, mit der der Code ihn ändern kann, und die Palette bietet den Befehl nur an, solange du in einer Notiz bist.
-
-## Fragen und ändern
-`brulion.ask("…")` fragt dich nach einer Textzeile, `brulion.choose("…", { "A", "B" })` zeigt eine Liste zur Auswahl, `brulion.form` fragt mehrere Dinge auf einmal ab — Zahlen mit − und +, Textzeilen. Um Notizen zu ändern, braucht die Seite die Berechtigung `write`:
-
-````markdown
----
-tags: [extension]
-permissions: [write]
----
-```luau
-brulion.command("note", function(ctx)
-    local text = brulion.ask("Was notieren?")
-    if text == "" then
-        return nil
-    end
-    brulion.appendToJournal(brulion.today(), "- " .. os.date("%H:%M") .. " " .. text)
-    return "Im heutigen Journal notiert"
-end, { label = "Notiz mit Uhrzeit" })
-```
-````
-
-`brulion.appendToJournal` hängt etwas an die Notiz eines Tages an und `brulion.appendToPage` an eine beliebige Seite, `brulion.write` legt eine Seite an oder ersetzt sie, `brulion.replaceBlock` ändert eine Zeile, `brulion.insertBlock`, `brulion.removeBlock`, `brulion.setTask` und `brulion.setProperty` fügen einen Block hinzu, entfernen einen, haken ihn ab oder geben ihm eine Eigenschaft — und alle verweigern den Dienst, wenn sich die Zeile geändert hat, seit der Code sie gelesen hat, sodass eine Synchronisierung, die mittendrin ankommt, nie überschrieben wird.
-
-## Wenn etwas schiefgeht
-Ein Fehler nennt die **Zeile der Seite**: In der Ecke der Seite steht „Fehler in Zeile 14: …“ mit einer Schaltfläche zu dieser Zeile, ebenso unter **Einstellungen → Erweiterungen** und in der **Luau-Konsole**. Solange du noch tippst, läuft die Version vor dem Fehler weiter — halb geschriebener Code nimmt dir nie eine funktionierende Erweiterung weg. `print(…)` schreibt in die Luau-Konsole: der schnellste Weg zu sehen, was dein Code gerade in der Hand hat. Auf einem Computer und unter Android liest Brulion außerdem bei jedem Speichern die **Typen** des Codes: Eine Funktion, die es nicht gibt (`brulion.raed`), ein Name, den du nie definiert hast, ein Aufruf mit zu vielen Argumenten erscheinen als Warnung mit ihrer Zeile in der Ecke der Seite („läuft · 1 Typwarnung, Zeile 14: …“) — bevor diese Zeile überhaupt läuft. Eine Warnung hält den Code nie an. `--!strict` als erste Zeile des Codes prüft auch deine eigenen Typannotationen. Die Meldungen, denen du begegnen kannst, erklärt [[Erweiterungs-API#Fehler]].
-
-## Code von anderen Geräten
-Seiten kommen von überall her: aus einer Synchronisierung, einem Import, einem geteilten Ordner. Deshalb läuft der Code einer Seite auf einem Gerät erst, nachdem du ihn dort **freigegeben** hast: In der Ecke der Seite steht „neu oder anderswo geändert — lies sie, dann führe sie aus“ mit **Lesen und ausführen**, und ebenso unter **Einstellungen → Erweiterungen**. Diese Schaltfläche zeigt zuerst den Code: was sich geändert hat, seit du ihn auf diesem Gerät freigegeben hast — die hinzugefügten Zeilen grün, die entfernten rot —, oder alles, wenn er hier neu ist, was er tun darf und worum er bittet, was er vorher nicht hatte. **Diese Version ausführen** gibt genau das frei, was du gelesen hast: Ändert eine Synchronisierung den Code, während du ihn liest, wird nichts freigegeben, und das Fenster sagt es dir und zeigt die neue Version, wenn du sie sehen willst. Die Freigabe umfasst die gesamte Seite (einschließlich des Textes rund um den Code), sodass eine Bearbeitung direkt im Notizeditor — ebenso wie Änderungen aus Synchronisierung, Import oder einem anderen Programm — vor dem Ausführen der neuen Version eine erneute Freigabe verlangt; das Speichern im Quellcode-Editor für Erweiterungen vermerkt die Freigabe auf diesem Gerät.
-
-Was eine Erweiterung über das Lesen hinaus tun darf, steht auf ihrer Seite:
+## Berechtigungen und gerätelokale Freigabe
+Notizen kommen von überall: aus Synchronisierung, Importen, geteilten Ordnern und von KI-Agenten. Eine Plugin-Notiz läuft auf einem Gerät niemals, bevor du ihren genauen SHA-256-Hash und ihre Berechtigungen dort ausdrücklich **freigegeben** hast:
 
 ```markdown
 ---
-tags: [extension]
+tags: [plugin, wasm]
 permissions: [write]
+sha256: <Hex-Digest>
 ---
 ```
 
-`write` (`zapis`) erlaubt ihr, Notizen zu ändern, `ai`, ein KI-Modell zu fragen (siehe [[KI]]), `app` (`aplikacja`), Brulion selbst zu ändern — seine Einstellungen, Farben, Symbolleiste und Menüs (siehe [[Erweiterungs-API]], „Die App“). Eine Seite freizugeben, gibt ihre Berechtigungen frei; bittet sie später um mehr, braucht sie eine neue Freigabe.
+- **Nur lesen** (`permissions: []`): liest Notizen, Abfragen, Links und Anhänge; kann nichts verändern.
+- **`write`** (`zapis`): darf Notizen, Blöcke, Aufgaben und Eigenschaften anlegen oder ändern (jede Block-/Zeilenänderung prüft den Compare-and-Swap-`ref`, damit gleichzeitige Synchronisierungen nie still überschrieben werden).
+- **`ai`**: darf `brulion.ai` über den in **Einstellungen → KI** eingerichteten Anbieter aufrufen (siehe [[KI]]).
+- **`app`** (`aplikacja`): darf Design-Tokens, Einstellungen, UI-Beiträge, typisierte Platz-Dekoratoren, Eingaberegeln, Tag-Stile und ersetzte Ansichten anpassen (siehe [[Erweiterungs-API#Die App]]).
 
-## Die Luau-Konsole
-Die **Luau-Konsole** in der Palette führt eine Zeile Luau nach der anderen aus, mit der API des Notizbuchs: `brulion.today()`, `#brulion.pages({})` (wie viele Seiten), `brulion.blocks({ tag = "project" })`. Ein Wert erscheint darunter; Variablen bleiben für die nächste Zeile erhalten; ↑ und ↓ holen zurück, was du getippt hast. Was Erweiterungen mit `print()` ausgeben, erscheint dort auch, mit ihren Fehlern. **Luau-Block ausführen** (die Palette, der Cursor in einem `luau`-Block einer beliebigen Seite) führt diesen Block aus und zeigt das Ergebnis als Meldung.
+Ist eine Plugin-Notiz neu oder anderswo geändert worden, markiert Brulion sie als **wartend auf Freigabe**; **Lesen und ausführen** zeigt SHA-256-Hash, Metadaten und neu angeforderte Berechtigungen. Die Freigabe wird ausschließlich lokal auf diesem Gerät gespeichert (nie im Notizbuch synchronisiert und nie von `brulion-cli` geschrieben). Jede Änderung an Binärdatei oder Berechtigungen erfordert eine neue Freigabe. Der **Eingeschränkte Modus** unter **Einstellungen → Erweiterungen** pausiert sofort alle nicht eingebauten Plugins (sowie überschriebene eingebaute).
 
-Das funktioniert auch in dieser Dokumentation: Setz den Cursor in den Code von „Wörter dieser Seite zählen“ oben und wähle **Luau-Block ausführen** — der Befehl ist dann in der Palette, bis die Erweiterungen neu geladen werden. Die Beispiele der [[Erweiterungs-API]] und der [[Rezepte für Erweiterungen]] kannst du genauso ausprobieren.
+## Temporäres Testen und die Plugin-Konsole (Blood Scratch)
+Beim Entwickeln auf dem Desktop kannst du Plugins testen, ohne dein Notizbuch zu verändern:
 
-## Ansichten und Reaktionen
-Eine Ansicht ist eine Funktion, die zurückgibt, was angezeigt werden soll, gebaut aus Brulions eigenen Bausteinen (`brulion.ui.heading`, `text`, `link`, `button`, `check`, `stepper`, `menu`, `card`, `month`, `table`, `chart`); mit einem `label` steht sie in der Palette:
+- **Temporäres Live-Laden**: `brulion-cli app load mein-plugin --project ./mein-plugin` (oder `--wasm datei.wasm`) lädt das Plugin nur für diese Sitzung in den Speicher (beim Beenden wieder weg). Nur-lesende Plugins starten sofort; privilegierte Berechtigungen (`write`, `ai`, `app`) warten auf ausdrückliche Freigabe in der App. Jede Live-Änderung erscheint im Menü **Live** der oberen Leiste und lässt sich mit einem Klick rückgängig machen. Zum dauerhaften Übernehmen dient `brulion-cli plugin export mein-plugin`.
+- **Plugin-Konsole / Blood Scratch**: Öffne **Plugin-Konsole** aus der Palette (oder führe `brulion-cli app eval 'brulion.today()'` auf dem Desktop mit installierter Blood-Toolchain aus), um einzelne Blood-Ausdrücke am geöffneten Notizbuch auszuwerten. Sie ist **standardmäßig schreibgeschützt** (`--allow-write` erlaubt Schreibzugriffe) und sammelt `brulion.log`-Ausgaben sowie Plugin-Fehler (`brulion-cli app console`).
 
-```luau
-brulion.view("projects", function(params)
-    local links = {}
-    for _, name in brulion.pages({ tag = "project" }) do
-        table.insert(links, brulion.ui.link(name))
-    end
-    return brulion.ui.column({ brulion.ui.heading("Projekte"), brulion.ui.column(links) })
-end, nil, { label = "Projekte" })
-```
-
-Eine Reaktion läuft, wenn etwas geschieht: `brulion.on("save", function(e) … end)`, nachdem dieses Gerät eine Seite gespeichert hat (`e.page`), `brulion.on("change", function(e) … end)`, nachdem sich Notizen irgendwo geändert haben — auch durch eine andere Erweiterung (`e.pages`) —, `"task"`, wenn eine Aufgabe abgehakt wird, `"journal"`, wenn die Notiz eines Tages angelegt wird, `"open"`, `"day"` und `"timer"` (alle unter [[Erweiterungs-API#Reaktionen]]). Eine Reaktion, die immer wieder scheitert, wird ausgeschaltet, bis die Erweiterung neu geladen wird.
-
-## Einstellungen, Tastenkürzel und Timer
-Eine Erweiterung kann eigene **Einstellungen** haben (`brulion.settings`): **Einstellungen → Erweiterungen** zeigt für sie **Einstellungen** an, gespeichert auf diesem Gerät. Jeder ihrer Befehle steht unter **Einstellungen → Tastenkürzel**, wo du ihm eine Taste geben kannst. Und `brulion.timer` startet einen eigenen Timer, der in jeder Ansicht unter der oberen Leiste herunterzählt und am Ende sagt, was die Erweiterung möchte. Die Einzelheiten stehen in der [[Erweiterungs-API]].
-
-## In einem anderen Notizbuch
-Eine Erweiterung ist eine Seite ihres Notizbuchs. Um sie in einem anderen zu verwenden, hat **Einstellungen → Erweiterungen** in ihrer Zeile eine Schaltfläche zum Kopieren: Wähle das Notizbuch, und die Seite kommt dorthin — mit den Seiten gemeinsamen Codes, die sie verwendet (`brulion.require`) —, dort auf diesem Gerät freigegeben. Eine Seite dort mit anderem Text wird erst ersetzt, wenn du zustimmst.
+## Ansichten, Plätze, Dekoratoren und Reaktionen
+- **Ansichten**: Eine Ansicht liefert einen deklarativen UI-Baum (`column`, `card`, `heading`, `text`, `link`, `button`, `check`, `stepper`, `menu`, `month`, `table`, `chart`, `heatmap`, `input`, `select`, `slider`, `date`, `toggle`, `progress`, `header`, `tabs`, `timerBanner`, `pager`, `builtinSlot`). Schaltflächen und Eingaben lösen benannte **Aktionen** aus, und die Ansicht zeichnet sich bei Notizänderungen selbstständig neu.
+- **Typisierte UI-Plätze & Dekoratoren**: Plugins tragen Einträge zu 15 Plätzen bei (`toolbar`, `statusbar`, `sidebar`, `pageMenu`, `blockMenu`, `slash`, `tabMenu`, `folderMenu`, `bottomNav`, `keyboardToolbar`, `share`, `page.header`, `page.footer`, `agents.composer.controls`, `agents.composer.below`) und registrieren typisierte Dekoratoren (`single`, `list`, `keyed`, `chain`, `wrap`) — darunter `agents.toolCard`, `note.blockRenderer` und `agents.mentionProvider`. `wrap`-Dekoratoren betten Brulions Original-UI per `brulion.ui.builtinSlot` ein (bis zu 4 Ebenen tief, mit automatischem Rückfall bei Fehlern); **Einstellungen** und **Erweiterungen** sind geschützt und können nie ersetzt oder umhüllt werden.
+- **Reaktionen**: Deklariere `hooks` (`save`, `change`, `task`, `journal`, `open`, `day`, `timer`, `route`) im Manifest, damit Brulion dein Plugin bei Ereignissen aufruft. Wiederholt fehlschlagende Hooks werden bis zum Neuladen automatisch pausiert.
 
 ## In deinen Notizen: Makros, Ansichten und Bereiche
-- Ein **Makro** zeigt, was eine Erweiterung berechnet, direkt im Text einer beliebigen Notiz, immer aktuell: `{{ext:silownia/rekord Squat}}` zeigt deine beste Kniebeuge, `{{ext:nawyki/seria Lesen}}` die Serie einer Gewohnheit. Tippe `{{`, um eines auszuwählen. Ein Makro einer Erweiterung, die auf diesem Gerät noch nicht gelaufen ist, zeigt ein Schloss; ein Klick fragt, ob sie laufen soll.
-- Eine **Ansicht in einer Seite**: Ein `view`-Codeblock, dessen erste Zeile eine Ansicht nennt — `nawyki/month`, `silownia/today` —, zeichnet sie in die Seite und funktioniert dort so wie für sich allein. **Ansicht: …** im Slash-Menü schreibt einen solchen Block.
-- Ein **Bereich**: Eine Ansicht kann ein Abschnitt des Seitenbereichs neben Seiten oder Tagen des Journals sein — die [[Gewohnheiten]] zeigen dort die Häkchen des Tages.
-- Eine **Vorlagenvariable** füllt eine Vorlage, wenn sie verwendet wird: `{{silownia/plan Beine}}` schreibt das Training eines Plans hinein.
-[[Erweiterungs-API]] zeigt, wie du sie schreibst.
+- **Makros**: `{{ext:silownia/rekord Squat}}` oder `{{ext:nawyki/seria Lesen}}` zeigt Live-Werte mitten im Text jeder Notiz (tippe `{{` zur Auswahl). Nicht freigegebene Plugins zeigen bis zur Freigabe ein Schloss.
+- **Eingebettete Ansichten**: Ein `view`-Codeblock, dessen erste Zeile `<plugin-id>/<view-name>` nennt (z. B. `nawyki/month`, `silownia/today`), rendert die interaktive Ansicht direkt auf der Seite.
+- **Seitenbereiche**: Setze `panel: "page"`, `"journal"`, `"sidebar"` oder `"true"` bei einer Manifest-Ansicht, um sie neben Seiten, neben Journaltagen oder in der linken Seitenleiste einzublenden.
+- **Vorlagenvariablen**: `{{<plugin-id>/<variable>}}` erzeugt beim Anwenden einer Vorlage einmalig Markdown.
 
-## Von KI geschrieben
-Bitte den [[KI|KI-Assistenten]] um eine — in einer neuen Unterhaltung des KI-Chats (✨ → **Neue Unterhaltung**): „ein Befehl, der die Wörter der heutigen Notiz zählt“. Er liest, wie Erweiterungen geschrieben werden, probiert seinen Code an deinen Notizen aus, ohne etwas zu ändern, und schreibt mit deinem Ja die Seite nach **Extensions/**. Ein Agent wie Claude Code tut dasselbe über [[Befehlszeile und KI-Agenten|die Befehlszeile]]: Er liest die API (`brulion-cli extension docs`), probiert seinen Code aus (`extension eval`, `extension run` — was der Code schreiben würde, kommt als Diff zurück) und schreibt die Seite (`extension write`). So oder so wartet der Code auf dich wie Code von einem anderen Gerät: Lies die Seite und drück **Lesen und ausführen**, wenn du mit dem einverstanden bist, was er tut. Jede spätere Änderung durch die KI wartet erneut.
+## Seams, Toolsets, Profile und Presets
+ABI-v2-Plugins erweitern KI-Abläufe sowie Import und Export sauber:
+- **Capability-Seams**: `tools` (umschaltbare Agenten-Toolsets über `toolsets`), `prompt-sections` (bereinigte, als nicht vertrauenswürdige Daten eingezäunte Kontextblöcke), `importer`, `exporter` und `webhook-trigger`.
+- **Begrenzte Middleware**: geordnete `waterfall`-Hooks (`agent/pre-step`, fail-closed `tools/pre-execute`, `tools/post-execute` und `agent/turn-stopping` auf höchstens 2 Fortsetzungen begrenzt).
+- **4-Schichten-Profile & Agenten-Presets**: Steuere aktive Toolsets und Presets auf Ebene der Voreinstellungen, des Notizbuchs (`.brulion/profile.toml` oder ein ```` ```brulion-plugins ````-Block — reine Daten, gibt niemals Code frei), des Geräts/Projekts oder des Threads (`brulion-cli wasm profile`, `wasm toolset`, `wasm presets`, `wasm seams`).
 
-## Der Code von Training, Gewohnheiten, Lernkarten und Assistent
-Das [[Training]], die [[Gewohnheiten]], die [[Lernkarten]] und der [[KI|KI-Assistent]] sind ebenfalls Erweiterungen. **Einstellungen → Erweiterungen → Der Code des Trainings** (oder **Der Code der Gewohnheiten**, **Der Code der Lernkarten** oder unter KI **Der Code des Assistenten**) **→ Code bearbeiten** schreibt den Quelltext in eine Seite deines Notizbuchs (`Extensions/Gym`, `Extensions/Habits`, `Extensions/Flashcards`, `Extensions/AI assistant`), einen Abschnitt pro Überschrift, und ab dann läuft er **von dieser Seite**: Ändere ihn, speichere, und die Änderung wirkt. **Wiederherstellen** legt die Seite in den Papierkorb, und der eingebaute Code läuft wieder.
+## Eingebaute Plugins: Training, Gewohnheiten, Lernkarten und Assistent
+[[Training]] (`silownia`), [[Gewohnheiten]] (`nawyki`), [[Lernkarten]] (`fiszki`) und der [[KI|KI-Assistent]] (`asystent`) werden als kompilierte WebAssembly-Plugins in Brulion ausgeliefert. Schalte jedes unter **Einstellungen → Erweiterungen** ein oder aus (oder per `brulion-cli wasm toggle <id> --enable|--disable`).
 
-## WebAssembly-Plugins (WASM)
-Neben schnellen Luau-Skripten in Notizen führt Brulion binäre **WebAssembly-Plugins (WASM)** in einer reinen Rust-Sandbox (`wasmi`) aus — auf dem Desktop, unter Android, in `brulion-cli` und in der Browser-WASM-Ausgabe, mit derselben `brulion`-API und demselben `brulion.ui`-Ansichtsbaum. Alle vier eingebauten Module (**Training**, **Gewohnheiten**, **Lernkarten**, **KI-Assistent**) werden als kompilierte WASM-Plugins ausgeliefert.
+Um ein eingebautes Plugin anzupassen oder zu ersetzen, verpacke dein eigenes kompiliertes `.wasm` mit `overrides: <id>` im Frontmatter nach `Erweiterungen/` (z. B. `brulion-cli wasm pack mein_training.wasm --overrides silownia --permissions write`) und gib es auf deinem Gerät frei. Entfernst oder deaktivierst du die Überschreibungsnotiz, läuft sofort wieder das eingebaute Plugin.
 
-Ein eigenes WASM-Plugin liegt im Notizbuch **als Markdown-Notiz im Spezialordner** `Erweiterungen/` (oder `Plugins/` / `Wtyczki/`), mit Metadaten (`tags: [plugin, wasm]`, `permissions: [write]`, `sha256`), optionaler Beschreibung und entweder einem eingebetteten Base64-Block ```` ```wasm+gzip ```` / ```` ```wasm ```` oder einem Verweis `wasm: datei.wasm` im selben Ordner.
-
-Erstellen und Verpacken eines WASM-Plugins (in Rust mit `plugins/brulion-plugin-sdk`, oder in TinyGo, Zig, C oder AssemblyScript):
-
-```bash
-# 1. Für wasm32-unknown-unknown bauen
-cargo build --release --target wasm32-unknown-unknown
-
-# 2. Die .wasm-Datei in eine Markdown-Notiz unter Erweiterungen/ verpacken
-brulion-cli --vault ~/Notizen wasm pack target/wasm32-unknown-unknown/release/mein_plugin.wasm \
-  --title "Mein Plugin" --permissions write
-
-# 3. In der Dry-Run-Sandbox prüfen und ausführen
-brulion-cli --vault ~/Notizen wasm check "Erweiterungen/Mein Plugin.md"
-brulion-cli --vault ~/Notizen wasm run "Erweiterungen/Mein Plugin.md" hello
-```
-
-Die vollständige ABI-v1-Referenz und Beispiele für mehrere Sprachen stehen in `docs/WASM-PLUGINS.md`.
+## Mit einem KI-Agenten erstellt
+Jeder KI-Coding-Agent (Claude Code, Codex, Antigravity oder ein ACP-Agent) kann Brulions API und eingebettete Plugin-Dokumentation lesen (`brulion-cli extension docs`, `brulion-cli plugin docs`, `brulion-cli wasm inspect --app`), ein Blood- oder Rust-Plugin anlegen (`plugin new`), Tests und Sandbox-Regeln prüfen (`plugin test`, `plugin check`), es im Probelauf testen (`wasm run`) und nach `Erweiterungen/` verpacken (`plugin apply --vault-note`). Brulion liefert zudem den eigenen Agenten-Skill **`brulion-extensions`** mit `brulion-cli` aus. Jedes von einem Agenten erstellte oder geänderte Plugin wartet vor der Ausführung weiterhin auf deine ausdrückliche Freigabe in Brulion.
 
 ## Mehr erfahren
-- [[Erweiterungs-API]] — jede Funktion von `brulion`, wie ein Block aussieht, die Grenzen und die Fehlermeldungen.
-- [[Rezepte für Erweiterungen]] — Befehle, Ansichten und Reaktionen zum Kopieren.
-- [[KI]] — `brulion.ai`: ein Modell aus deinem eigenen Code fragen.
-- Für alle, die Brulion bauen: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md` und `docs/SYNTAX.md` §13 im Quellcode.
+- [[Erweiterungs-API]] — jede `brulion.*`-, `brulion.app.*`- und `brulion.ui.*`-Operation, Manifestfelder, Seams, Grenzen und Fehlermeldungen.
+- [[Rezepte für Erweiterungen]] — sofort baubare Blood- und Rust-Beispiele für ABI v2.
+- [[KI]] — `brulion.ai` und Plugin-Toolsets für KI-Agenten.
+- [[Befehlszeile und KI-Agenten]] — die Befehle `brulion-cli plugin …` und `wasm …`.
+- Für Entwickler: `docs/EXTENSIONS.md`, `docs/WASM-PLUGINS.md`, `docs/PLUGIN-KERNEL.md` und `docs/SYNTAX.md` §13 im Repository.

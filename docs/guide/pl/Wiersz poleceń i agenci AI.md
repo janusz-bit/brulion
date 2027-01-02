@@ -10,7 +10,8 @@ Na komputerze z Linuksem albo Windowsem Brulion ma też **wiersz poleceń**: pro
 ## Skąd go wziąć
 - **NixOS**: jest w pakiecie Brulionu (`brulion-cli`). Na komputer bez pulpitu, np. Raspberry Pi z agentem, jest lżejszy pakiet z samym wierszem poleceń.
 - **AppImage**: `Brulion.AppImage cli …` — to ten sam program w pliku aplikacji.
-- **Windows** (wersja testowa): `brulion-cli.exe` leży w folderze programu obok `brulion.exe` — po instalacji w `%LOCALAPPDATA%\Programs\Brulion`, w wersji przenośnej w rozpakowanym folderze `Brulion`.
+- **Windows**: `brulion-cli.exe` jest dystrybuowane razem z wydaniem desktopowym (oraz w archiwum przenośnym zip).
+- **macOS**: `brulion-cli` jest dostępne jako osobne archiwum wydania obok pakietu `.dmg`.
 - Na Androidzie i w przeglądarce wiersza poleceń nie ma; agent sięga do tych notatek przez folder synchronizowany przez Syncthing albo Nextcloud.
 
 ## Pierwsze polecenia
@@ -111,20 +112,23 @@ W Zed dodaj go do `settings.json`:
 W środowisku JetBrains: czat AI Assistant → **Add Custom Agent**, i ten sam wpis (bez `"type"`) w `~/.jetbrains/acp.json`. Bez `--vault` używa notatnika otwartego w aplikacji. Szczegóły: „The assistant in Zed and JetBrains” w `docs/CLI.md` w repozytorium.
 
 ## Rozszerzenia pisane przez agenta
-Agent może też pisać [[Rozszerzenia|rozszerzenia]] — polecenia, widoki i reakcje w Luau — i wypróbować je, zanim je zobaczysz:
+Agent może też wygenerować, przetestować, zaudytować i spakować [[Rozszerzenia|rozszerzenia]] WebAssembly (Blood `v0.0.30` lub Rust, Plugin Kernel ABI v2) bez modyfikowania notatek przed Twoim zatwierdzeniem:
 
 ```sh
-brulion-cli extension docs views                     # opis API (po angielsku) albo jego część
-brulion-cli extension eval 'brulion.query("type:tasks status:open").total'
-brulion-cli extension write "Licznik słów" --code "$(cat licznik.luau)" --description "Liczy słowa"
-brulion-cli extension run "Licznik słów" policz --page Dom  # zmiany wracają jako różnica, nic nie jest zapisywane
-brulion-cli extension list                           # „approval”: czeka na Ciebie
-brulion-cli extension diff "Licznik słów"             # co się zmieniło, odkąd je tu zatwierdziłeś
-brulion-cli extension settings Siłownia --set rest=90 # ustawienia rozszerzenia na tym urządzeniu
-brulion-cli extension copy "Licznik słów" --to ~/Notatki/Praca  # do innego notatnika, gdzie też czeka
+brulion-cli extension docs views                                        # opis API hosta (po angielsku)
+brulion-cli plugin docs                                                 # wbudowana dokumentacja załadowanych wtyczek
+brulion-cli plugin new licznik-slow --lang blood --permissions write    # szkielet wtyczki ABI v2 (lub --lang rust)
+brulion-cli plugin test ./licznik-slow                                  # testy jednostkowe + zero-WASI + próba wasmi
+brulion-cli plugin check ./licznik-slow                                 # audyt Section-2 zero-WASI i manifestu
+brulion-cli plugin apply ./licznik-slow --vault-note                    # pakowanie do Wtyczki/ (bez auto-zatwierdzania)
+brulion-cli wasm run "Licznik słów" count --args '{"page":"Dom"}'       # próba: zapisy wracają jako różnica
+brulion-cli wasm list                                                   # wbudowane i notatki z Wtyczki/ z SHA-256
+brulion-cli wasm inspect --app                                          # podgląd aktywnych generacji i grafu efektów
+brulion-cli app load licznik-slow --project ./licznik-slow              # tymczasowe załadowanie w działającej aplikacji
+brulion-cli app eval 'brulion.today()'                                  # Blood Scratch na desktopie (domyślnie tylko odczyt)
 ```
 
-Kod nie uruchomi się w aplikacji, dopóki go tam nie zatwierdzisz (**Przeczytaj i uruchom** na stronie albo **Ustawienia → Rozszerzenia**), a każda zmiana agenta znowu na Ciebie czeka.
+Razem z `brulion-cli` dostarczane są dwa skille dla agentów AI (`share/brulion/agent-skills/`): **`brulion`** (praca z notatkami, zadaniami, wyszukiwaniem, MCP i zdalnym sterowaniem) oraz **`brulion-extensions`** (tworzenie, testowanie, audyt i wdrażanie wtyczek WebAssembly ABI v2). Notatka wtyczki nigdy nie uruchomi się w aplikacji, dopóki nie zatwierdzisz jej skrótu SHA-256 i uprawnień na tym urządzeniu (**Przeczytaj i uruchom** na stronie albo **Ustawienia → Rozszerzenia**), a każda aktualizacja przez agenta znowu czeka na zatwierdzenie.
 
 ## Otwórz w aplikacji
 `brulion-cli app open <strona>` pokazuje stronę w działającej aplikacji (na tym samym komputerze), `app today` — dzisiejszy dziennik, a `app capture` otwiera szybką notatkę.
@@ -132,7 +136,7 @@ Kod nie uruchomi się w aplikacji, dopóki go tam nie zatwierdzisz (**Przeczytaj
 ## Sterowanie działającą aplikacją
 Agent może też sterować samym oknem Brulionu: sprawdzić, co jest na ekranie, przejść do widoku, kliknąć, wpisać tekst, nacisnąć skrót (np. Ctrl+K), uruchomić polecenie z palety i zrobić zrzut ekranu. Przydaje się, gdy agent ma Ci coś pokazać albo sprawdzić, jak wygląda strona czy widok.
 
-Domyślnie jest to **wyłączone**. Włączasz w **Ustawienia → Aplikacja → Zdalne sterowanie (CLI / IPC) → „Pozwól CLI i agentom sterować aplikacją”** — działa od razu, bez ponownego uruchamiania; pod przełącznikiem widać, na jakim gnieździe aplikacja nasłuchuje. Na jedno uruchomienie można też włączyć je opcją `brulion --remote-control`.
+Domyślnie jest to **wyłączone**. Włączasz w **Ustawienia → System → Zdalne sterowanie (CLI / IPC) → „Pozwól CLI i agentom sterować aplikacją”** — działa od razu, bez ponownego uruchamiania; pod przełącznikiem widać, na jakim gnieździe (lub nazwanym potoku Windows) aplikacja nasłuchuje. Na jedno uruchomienie można też włączyć je opcją `brulion --remote-control`.
 
 ```sh
 brulion-cli app state                     # co pokazuje aplikacja
@@ -172,5 +176,5 @@ Gdy poprosisz agenta, by dał Ci znać, może to zrobić: `brulion-cli app chat 
 ## Dla dociekliwych
 - Wynik każdego polecenia to JSON (`--format text` — czytelnie dla ludzi), a kod wyjścia mówi, co się stało: 0 dobrze, 3 nie znaleziono, 4 konflikt (np. linia zmieniła się od odczytu), 7 odmowa.
 - Zadania i linie wskazujesz odnośnikiem z wyniku, np. `Dom.md#L12@3f9a01bc` — jeśli linia zmieniła się w międzyczasie, polecenie odmówi zamiast zmienić coś innego.
-- Pomoc (`brulion-cli help`), błędy i ostrzeżenia są po polsku, gdy system ma ustawiony język polski (np. `LANG=pl_PL.UTF-8`), a w innym wypadku po angielsku; `LANGUAGE=en brulion-cli …` wymusza angielski. Nazwy poleceń i opcji, kody błędów i klucze JSON są zawsze angielskie, a agent przez MCP zawsze dostaje angielskie opisy i komunikaty.
+- Pomoc (`brulion-cli help`), nazwy poleceń i opcji, kody błędów, komunikaty oraz klucze JSON są po angielsku (serwer MCP również zawsze odpowiada po angielsku). Opcja `--lang en|pl|de` wybiera język parsowania dat w języku naturalnym oraz szablonów.
 - Pełna dokumentacja techniczna (po angielsku): `docs/CLI.md` w repozytorium; lista poleceń i opcji: `brulion-cli help`. Składnia zapytań: [[Zapytania|Zapytania]]; zadania: [[Zadania|Zadania]].

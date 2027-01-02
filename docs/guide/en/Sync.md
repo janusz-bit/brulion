@@ -18,7 +18,7 @@ Brulion from Google Play has no “All files access”. Its notebook lives in th
 
 1. On the start screen tap **Choose a folder…** (or, in a notebook already in the app's storage: Sync center → **Syncthing** → **A folder on this phone** → **Choose a folder…**).
 2. Pick the folder and allow Brulion to use it. The first time, Brulion copies the folder's notes into its notebook and opens it.
-3. From then on changes travel both ways: a few seconds after your edits, every few minutes, when you come back to the app and — while it is closed — with the background check of the reminders. Changes made on both sides at once are merged as with Nextcloud; when that is impossible, both versions are kept as a conflict to merge.
+3. From then on changes travel both ways while the app is open: a few seconds after your edits, every few minutes, and when you come back to the app. Changes made on both sides at once are merged as with Nextcloud; when that is impossible, both versions are kept as a conflict to merge.
 
 The full APK from GitHub or F-Droid can do this too (for a notebook in the app's storage), next to opening a folder of the phone directly. **Stop syncing** leaves the notes in both places.
 
@@ -70,7 +70,7 @@ Under the Nextcloud account, the **End-to-end encryption** card keeps the server
 ## GitHub
 Notes kept in a **GitHub repository** — the whole repository or one of its folders — can be a notebook too. Brulion downloads them, gets new versions by itself and sends your changes back when you ask. You need no git for it, and it works the same in the browser.
 
-- **A new notebook from GitHub:** on the start screen (*Switch notebook → Open another notebook…*) choose **Open from GitHub…** and paste the address: `owner/name`, or the address of the repository's page or of one of its folders on github.com (for example `https://github.com/janusz-bit/brulion/tree/main/src/app/shell/guide/en`). The branch and the folder are taken from the address. The notebook opens on the **GitHub** tab of the Sync center, and its notes arrive in a moment.
+- **A new notebook from GitHub:** on the start screen (*Switch notebook → Open another notebook…*) choose **Open from GitHub…** and paste the address: `owner/name`, or the address of the repository's page or of one of its folders on github.com (for example `https://github.com/janusz-bit/brulion/tree/main/docs/guide/en`). The branch and the folder are taken from the address. The notebook opens on the **GitHub** tab of the Sync center, and its notes arrive in a moment.
 - **This notebook on GitHub:** *Sync center → GitHub → Keep this notebook in a Git repository*. Notes that are only here stay here until you commit them; notes that differ get GitHub's version beside them, as a conflict to merge.
 - **New versions** arrive when the notebook opens, every 15 minutes while Brulion is in front, and with **Get the newest version**. A note changed both here and on GitHub is merged line by line (a drawing by its elements, a canvas by its cards, `.brulion/config.json` key by key, `.brulion/dictionary.txt` word by word without conflicts); when that is impossible, your version stays and GitHub's is kept beside it as `Note.conflict-GitHub-….md` in **Conflicts**. A note removed on GitHub goes to the trash here; one renamed or moved there is renamed here too.
 - **Your changes** wait in the list *Not in the repository yet*. **Commit…** sends the ticked notes as one commit to the branch; **Propose changes…** sends them as a **pull request** — from your own copy of the repository (a fork) when you may not write to it. Proposing again while the pull request is open adds the new changes to it. Notes with a conflict waiting are sent only after you merge them.
@@ -106,7 +106,7 @@ Sync with Nextcloud, a WebDAV server or a folder is in **Settings → Sync** (**
 - **Conflicts** of canvases show both versions as pictures with the number of cards and connections in each. **Merge canvases** combines the cards and connections of both versions — what was added, moved or edited in either one stays (a card moved in one and edited in the other keeps both changes) —, saves the previous version in the history and moves the copy to the trash. See [[Canvas#Saving, sync and export|Saving and syncing canvases]].
 
 ## Event log
-When something doesn't work, look into the **Event log** (*Settings → Application*, or “log” in the command palette). You can filter and search it, and then copy or save it to send. The log contains no passwords, tokens or note content; it stays on the device until you share it yourself. For sync problems, first turn on “Detailed logging”, repeat the sync, and only then send the log.
+When something doesn't work, look into the **Event log** (*Settings → System*, or “log” in the command palette). You can filter and search it, and then copy or save it to send. The log contains no passwords, tokens or note content; it stays on the device until you share it yourself. For sync problems, first turn on “Detailed logging”, repeat the sync, and only then send the log.
 
 ## Version history and trash
 - Before a note is overwritten, its previous version goes into the history on the device. Page menu → **History** lets you compare versions and restore any of them.

@@ -69,10 +69,10 @@ Read before changing code:
 * `docs/PLUGIN-KERNEL.md` — pure-WASM Plugin Kernel (ABI v2, Stages 1–5 shipped), typed UI slots, hot-compile, Luau removed.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text.
 * `docs/RELEASE_TAURI.md` — unified Tauri v2 desktop, Android, browser WASM, and `brulion-cli`
-  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 6 manifests,
+  release packaging, cross-manifest version syncing (`scripts/sync-versions.py`: 8 manifests,
   5 lockfiles, and `packaging/fdroid/io.github.januszbit.brulion.yml` — `rust/`, `src-tauri/`,
-  `src-wasm/`, `plugins/`, `web/`, `packaging/fdroid/`; a version commit by `scripts/release.sh`
-  also rebuilds the built-in WASM plugins and their `builtin/SOURCE_SHA256`), and signing.
+  `src-wasm/`, `plugins/`, `web/`, `blood/`, `packaging/fdroid/`; `scripts/release.sh` also
+  rebuilds built-in WASM plugins and `builtin/SOURCE_SHA256`), and signing.
 * `TODO.md` — the live, agent-executable engineering backlog worked through by the recurring
   orchestrator loop until `## Backlog` is empty. Read `TODO.md` ("Rules for AI agents") for the
   active mode (sequential vs parallel, full backlog vs bug-fix-only) and ownership rules. During
@@ -97,6 +97,7 @@ work it covers:
 * When writing, porting, testing, or wiring Blood code, load `blood-dev` (`.claude/rules/blood.md`).
 * When doing a desktop QA pass, load `desktop-qa`.
 * When doing a mobile QA pass, load `mobile-qa`.
+* When developing or rebuilding Brulion WASM plugins or extension SDKs, load `plugin-dev`.
 * When adding or changing user-visible text, load `ui-copy` (`docs/UI-COPY.md`).
 
 ## Repository layout
@@ -129,9 +130,9 @@ work it covers:
   (`nix/modules/default.nix`), pure NixOS option declarations (`nix/modules/options.nix`) and
   implementations (`nix/modules/impl/{desktop,web,mcp,acp}.nix`: `programs.brulion`,
   `services.brulion-web`, `services.brulion-mcp`, `services.brulion-acp`), packages
-  (`nix/packages/`: `.#brulion` / `.#brulion-tauri`, `.#brulion-cli`, `.#brulion-android-sign`),
-  pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix` via `git-hooks-nix`), and Nix checks
-  (`nix/tests/{fake-web-build,module-eval,web-vm,acp-vm}.nix`).
+  (`nix/packages/`: `.#brulion`, `.#brulion-gtk4`, `.#brulion-cli`, `.#blood-toolchain`,
+  `.#brulion-android-sign`), pre-commit hooks (`gitleaks`, `nixfmt`, `statix`, `deadnix`), and
+  Nix checks (`nix/tests/{fake-web-build,module-eval,web-vm,acp-vm}.nix`).
 * `scripts/` — build, packaging, and check helpers (`wasm-web-pack.sh`, `tauri-android-build.sh`,
   `web-test.sh`, `desktop-test.sh`, `app-control.sh`, `bench-notebook.py`, `ci-build.sh`, `rust-setup.sh`, `rust-bridge-check.py`, `sync-versions.py`,
   `update-nix-npm-hash.sh`, `release.sh`, `clipper-pack.sh`, `fdroid-repo.sh`).
@@ -145,8 +146,8 @@ work it covers:
   in headless Chromium), `clipper.e2e.mjs` (Web Clipper + `brulion-cli`), and `publish.e2e.mjs`
   (password-protected published pages).
 * `docs/guide/{en,pl,de}/` — in-app documentation notebook in English, Polish, and German.
-* `.agents/skills/{app-control,blood-dev,desktop-qa,mobile-qa,ui-copy}/` — coding-agent skills
-  (see `## Skills`; `.claude/skills/*` links here).
+* `.agents/skills/{app-control,blood-dev,desktop-qa,mobile-qa,plugin-dev,ui-copy}/` — repo skills
+  (`.claude/skills/*` links here); `packaging/agent/{brulion,brulion-extensions}/` — shipped skills.
 * `clipper/` — Web Clipper browser extension (Chromium & Firefox).
 
 ## Working with the user
@@ -341,10 +342,9 @@ a full x86_64 workstation) run compilations and test suites.
   including `CDLA-Permissive-2.0` for `webpki-roots`, `bans`, `sources`; R13). Text is UTF-8 and
   positions are byte offsets.
 * **Web / React / TypeScript (`web/`)**: Keep `web/` a thin UI layer following `DESIGN.md`
-  ("Nocny 2" tokens `--brulion-*`). Put domain/vault/parser/sync logic in Rust (`rust/crates/`) and
-  expose it via `brulion-app-shell` (the generated `web/src/rpc/protocol.generated.ts`, re-exported
-  by `web/src/rpc/protocol.ts`). Keep `npm --prefix web run check`
-  warning-free.
+  ("Nocny 2" tokens `--brulion-*`). Put new domain logic in Blood (`blood/`, `.claude/rules/blood.md`)
+  and expose it via `brulion-app-shell` (`web/src/rpc/protocol.generated.ts`, re-exported by
+  `web/src/rpc/protocol.ts`). Keep `npm --prefix web run check` warning-free.
 * **Tests**: Unit and integration tests in Rust (`cargo test`), React/RPC tests in `web/` (Vitest),
   Playwright E2E in `tests/web/` (the WASM build), and E2E of the real apps in `tests/desktop/`
   and `tests/android/`. Include Polish text with diacritics (`ąćęłńóśźż`), edge cases, and

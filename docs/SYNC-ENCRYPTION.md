@@ -1,12 +1,11 @@
 # End-to-end encrypted sync (design)
 
-Status (2026-11-28): design decided and built — the formats, the key file and the encrypting
-transport (core `sync`), the setting in the sync settings (`SyncEncryptionCard`,
-`WorkspaceSync::setUpEncryption()`, `changeEncryptionPassword()`), the guide's page. Left
-(TODO.md "Privacy and security"): a check on real devices. A device whose
-setting is off looks for the key file before its first run and stays locked when there is one. This page says what is encrypted, how,
-what is not, and why each choice was made. docs/ARCHITECTURE.md "Security" is the overview of
-what protects what; this page is the sync's part of it.
+Status: implemented in pure Rust (`rust/crates/brulion-crypto/`, `rust/crates/brulion-sync/`,
+`rust/crates/brulion-app-shell/`) and the React sync settings (`web/src/views/SettingsSyncSection.tsx`),
+plus the trilingual user guides (`docs/guide/{en,pl,de}/`). A device whose setting is off looks for
+the key file before its first run and stays locked when there is one. This page says what is
+encrypted, how, what is not, and why each choice was made. `docs/ARCHITECTURE.md` "Security" is the
+overview of what protects what; this page is the sync's part of it.
 
 ## The goal and its limits
 
@@ -78,9 +77,9 @@ under one key however many times a file is saved.
 *Why chunks?* Downloads and uploads of attachments are streamed in bounded memory
 (docs/PERFORMANCE.md "Sync and import in bounded memory"); chunks keep that true — each one is
 checked before its plaintext is handed on, so a download is decrypted as it arrives, never held
-whole. *Why GCM?* It is what Brulion's crypto already has (BearSSL's constant-time AES and GHASH,
-the same code as encrypted notes), it is standard (NIST SP 800-38D), and Cryptomator encrypts
-content the same way. *Why is the path not authenticated?* A MOVE on the server renames without
+whole. *Why GCM?* It is what Brulion's pure-Rust cryptography already provides (`brulion-crypto`,
+audited RustCrypto constant-time `aes` + `ghash`, `#![forbid(unsafe_code)]`, shared with encrypted
+notes), it is standard (NIST SP 800-38D), and Cryptomator encrypts content the same way. *Why is the path not authenticated?* A MOVE on the server renames without
 re-encrypting, and folders are moved that way; binding a file to its path would break it. The
 price is the swap named above.
 
@@ -131,10 +130,9 @@ there; it is never stored.
 
 *Why a random key, not one derived from the password?* The password can then change without
 re-encrypting anything (the key file is sealed again), and a recovery key can open the same
-notebook. *Why PBKDF2 and these rounds?* It is the key derivation Brulion's crypto has (a
-standard: RFC 8018, NIST SP 800-132); Argon2id or scrypt would cost an attacker more per guess but
-are not among BearSSL's primitives, and the rule is to use only proven ones. The key file sits on
-the server, so the rounds are what an attacker who has it pays per guess: 600 000 rounds of
+notebook. *Why PBKDF2 and these rounds?* It matches Brulion's audited `brulion-crypto` KDF
+(RFC 8018, NIST SP 800-132, pure-Rust `pbkdf2` + `sha2` / `hmac`) and keeps the format stable
+across every platform and browser WebCrypto. The key file sits on the server, so the rounds are what an attacker who has it pays per guess: 600 000 rounds of
 SHA-512 (OWASP asks for at least 210 000) take about 0.3 s on a laptop and 1–2 s on a phone, once
 per device. A long passphrase is still what really protects the notebook, and the setup asks for
 one of at least 12 characters.
@@ -224,12 +222,11 @@ user's backups are for.
 
 ## Built as
 
-core `crypto`: `hkdf()` (RFC 5869), `aescmac`, `aessiv` (RFC 4493, RFC 5297), tested with the RFCs'
-vectors and checked against OpenSSL. core `sync`: the content format and the names (pure
-functions, tested with fixed keys and nonces), the key file (create, unlock, change the password,
-recover), `EncryptingTransport` (tested over the fake WebDAV server: a whole notebook synced
-between two devices, renames, conflicts, large attachments in pieces, a server that changes or
-cuts files, foreign files in the folder). The app: `SyncEncryptionCard` in the sync settings
-(the folder, the password, the recovery key shown once), `WorkspaceSync::setUpEncryption()`
-(`tst_shell_workspace_sync_encryption`), the notebook key in `secrets/sync-key-<notebook id>`
-(AppSettings), the guide's "Sync" and "Privacy and encryption" pages (en/pl).
+`rust/crates/brulion-crypto/` (`#![forbid(unsafe_code)]`, audited RustCrypto): `hkdf()` (RFC 5869),
+`aes_cmac`, `aes_siv` (RFC 4493, RFC 5297), `aes_gcm`, and `pbkdf2`, tested against the RFC vectors.
+`rust/crates/brulion-sync/`: chunked content format and deterministic segment names, key file
+creation/unlock/password change/recovery, and `EncryptingTransport` (tested end-to-end with
+renames, conflicts, chunked attachments, tampering/truncation, and foreign files). UI & guides:
+`web/src/views/SettingsSyncSection.tsx`, `brulion-app-shell` sync RPCs, device-local key storage
+via `brulion-app-host::keychain` (with `0o600` owner-only fallback), and the trilingual guide pages
+"Sync" and "Privacy and encryption" (`docs/guide/{en,pl,de}/`).

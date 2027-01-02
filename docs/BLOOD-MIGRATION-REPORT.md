@@ -279,19 +279,20 @@ All **37 formal theorems** and **178 fail-first mutation gates (`verify.breaks`)
 ```bash
 export PATH="$HOME/.local/blood:$PATH"
 
-# 1. Typecheck, lint (0 findings), and run all 307 workspace tests (Theorems 1–16, 18–37)
+# 1. Typecheck, lint (0 findings), and run all 352 workspace tests (Theorems 1–40)
 (cd blood && blood --all-errors check && blood lint && blood test --show-output)
 
-# 2. Verify zero std.crypto imports across all 36 workspace packages
+# 2. Verify zero std.crypto imports across all 38 workspace packages & 1:1 host command parity
 rg -n "std\.crypto" blood/packages/
+python3 tests/scripts/tst_blood_host_parity.py
 
-# 3. Build all 4 pure-Blood built-in WASM plugins (1,707,816 B, -1.0% vs Rust) & run live Node v22 E2E (541 assertions)
+# 3. Build all 4 pure-Blood built-in WASM plugins & run live Node v22 E2E (541 assertions)
 ./blood/scripts/build-blood-plugins.sh
 
-# 4. Build & run live C11 cdylib (libbrulion_blood.so) + staticlib (libbrulion_blood.a) + brulion_ffi.h compat tests (384 + 384 assertions)
+# 4. Build & run live C11 cdylib (libbrulion_blood.so) + staticlib (libbrulion_blood.a) + brulion_ffi.h compat tests (531 + 531 assertions)
 ./blood/scripts/test-cabi.sh
 
-# 5. Build libbrulion_blood.{so,a} & verify src-tauri integration (11 live RPCs + live Rust wasmi 2.0.5 check, dylib & static)
+# 5. Build libbrulion_blood.{so,a} & verify src-tauri integration (12 live RPCs + live Rust wasmi 2.0.5 check, dylib & static)
 ./blood/scripts/test-tauri-blood.sh
 (cd src-tauri && BRULION_BLOOD_LINK_KIND=static cargo test --locked --features blood-engine --lib blood_engine::)
 

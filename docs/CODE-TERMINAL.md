@@ -2,28 +2,27 @@
 
 The terminal panel of the Code mode (the coding-agent workspace: projects, agent threads, a git
 changes panel and this terminal) is a real terminal emulator: an xterm-compatible parser and screen
-model in core, a pseudo-terminal per platform, and a Qt Quick view that paints only what changed.
+model in pure Rust, a cross-platform PTY host in `src-tauri`, and a React terminal view (`web/`).
 
 ```
-src/core/term/        brulion::term — GUI-free (QtCore): Parser, Screen, Terminal, keys, widths,
-                      the text as lines and its search (screentext.h), links without OSC 8 (links.h)
-src/platform/pty.h    brulion::platform::Pty — pty_posix.cpp (Linux, macOS, BSDs) / pty_conpty.cpp
-                      (Windows) / pty_none.cpp
-src/app/terminal/     brulion::terminal — TerminalSession, TerminalGroup (a tab: splits),
-                      TerminalThread (a thread's tabs), TerminalRegistry (every thread's), TerminalView;
-                      terminalwiring.cpp (in the app: the registry follows the notebook),
-                      shellLaunch() (Windows' shells)
-src/app/qml/terminal/ TerminalPanel.qml (a thread's tabs, splits, find, the menu), TerminalTab.qml,
-                      TerminalPane.qml (one terminal), TerminalFindBar.qml
+rust/crates/brulion-term/          Pure-Rust xterm emulator (#![forbid(unsafe_code)]): Parser,
+                                   Screen, Terminal, keys, widths, screentext search, links
+rust/crates/brulion-app-terminal/  Application-layer terminal helpers & shell launch configuration
+src-tauri/src/code_pty.rs          Cross-platform PTY host (`portable-pty`) + `code_pty_*` commands
+src-tauri/src/remote_threads/      Remote terminal streaming over ACP/Tailscale (`brulion://remote-terminal-output`)
+web/src/views/m10a/code/           React terminal panel, tabs, search bar, and ANSI span renderer
 ```
 
-Data flow: the program writes to the pty → `Pty::dataReceived` → `TerminalSession` feeds
-`term::Terminal` (parser → screen; replies to queries go back through `Terminal::reply` →
-`Pty::write`) → `TerminalSession::contentChanged` → `TerminalView` asks for the rectangles of the
-dirty rows and paints them on the next frame. Keys go the other way: `TerminalView` →
-`term::encodeKey()` → `TerminalSession::writeBytes()` → `Pty::write()`.
+Data flow: the program writes to the PTY → `src-tauri/src/code_pty.rs` feeds `brulion_term::Terminal`
+(parser → screen; replies to queries go back to the PTY) → emits `brulion://terminal-output`
+(`PtyScreenSnapshotDto`) to the React terminal view. Keys go the other way via `code_pty_input`
+→ `brulion_term::keys::encode_key` → PTY write.
 
-## The emulator (`src/core/term`)
+*(Note: detailed DEC/xterm emulation rules below preserve the original design specification; all
+runtime code now lives in the pure-Rust crates, Tauri host, and React view above rather than legacy
+C++/Qt/QML/Atrament components, which were retired in Phase 10.)*
+
+## The emulator (`rust/crates/brulion-term`)
 
 ### Parser (`parser.h`)
 
