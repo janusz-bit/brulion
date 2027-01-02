@@ -7,6 +7,13 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.61.0 — 2 stycznia 2027
+
+**Blood v0.0.30, skille dla agentów AI i poprawki niezawodności**
+- **Blood `v0.0.30`, zero odłożonych RPC i SDK ABI v2** — Zaktualizowano przypięty toolchain i pakiety Blood do `v0.0.30`, zaimplementowano w czystym Bloodzie wszystkie 13 pozostałych odłożonych metod RPC (`231` natywnych w Bloodzie + `12` w audytowanym Ruście crypto/TLS + `0` odłożonych, w tym operacje na folderach, `flashcards.undo` oraz inspekcję/dokumentację/profile/presety Plugin Kernela), dodano SDK Plugin Kernela ABI v2 w Bloodzie i resolver 5 kardynalności slotów UI (`brulion_plugin_sdk`), przeportowano osadzenia Fali B, podglądy linków OpenGraph/oEmbed oraz archiwizację offline do czystego Blooda i rozszerzono kierowanie metod w aplikacji desktopowej do 12 (`editor.headings`).
+- **Skille dla agentów AI i synchronizacja dokumentacji** — Dodano rozbudowany skill `brulion` i nowy skill `brulion-extensions` z pełnymi referencjami CLI/MCP oraz Plugin Kernel ABI v2 (instalowane w pakiecie `brulion-cli` pod `share/brulion/agent-skills/`), dodano skill repozytorium `plugin-dev`, zsynchronizowano dokumentację techniczną oraz polskie, angielskie i niemieckie przewodniki w aplikacji z czystym Plugin Kernelem WASM i Bloodem `v0.0.30`, zaktualizowano komunikaty pomocy CLI/MCP pod Blood Scratch i wtyczki WASM oraz zsynchronizowano wersję SDK generowaną przez `brulion-cli plugin new --lang rust`.
+- **Poprawki w Trybie kodu i widoku Agenci** — Naprawiono obsługę ścieżek dosłownych Windows (`\\?\`) i przywracanie paska błędów terminala w Trybie kodu oraz wyeliminowano tworzenie duplikatów pustych wątków przy wielokrotnym klikaniu **Nowy wątek** w widoku **Agenci**.
+
 ## 0.60.0 — 1 stycznia 2027
 
 **Czysty Plugin Kernel WASM (ABI v2), usunięcie Luau i płynność przewijania**

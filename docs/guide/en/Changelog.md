@@ -7,6 +7,13 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.61.0 — January 2, 2027
+
+**Blood v0.0.30, AI agent skills & reliability fixes**
+- **Blood `v0.0.30`, zero deferred RPCs & ABI v2 SDK** — Upgraded the pinned Blood toolchain and packages to `v0.0.30`, implemented all 13 remaining deferred RPCs in pure Blood (`231` native Blood + `12` audited Rust crypto/TLS + `0` deferred, including folder CRUD, `flashcards.undo`, and Plugin Kernel inspection/docs/profiles/presets), added the Blood Plugin Kernel ABI v2 SDK and 5-cardinality UI slot resolver (`brulion_plugin_sdk`), ported Wave B embeds, OpenGraph/oEmbed link previews, and offline web archiving to pure Blood, and expanded desktop Blood routing to 12 methods (`editor.headings`).
+- **AI agent skills & documentation sync** — Shipped upgraded `brulion` and new `brulion-extensions` skills with complete CLI/MCP and Plugin Kernel ABI v2 references (installed under `share/brulion/agent-skills/` in `brulion-cli`), added the `plugin-dev` repository skill, synchronized technical docs and the English, Polish, and German in-app guides with Pure-WASM Plugin Kernel and Blood `v0.0.30`, updated CLI/MCP help text for Blood Scratch and WASM plugins, and aligned `brulion-cli plugin new --lang rust` with the current workspace SDK version.
+- **Code mode & Agents reliability fixes** — Fixed Windows verbatim (`\\?\`) path handling and terminal error banner recovery in Code mode, and deduplicated repeated **New thread** clicks in **Agents** so empty draft threads are reused cleanly.
+
 ## 0.60.0 — January 1, 2027
 
 **Pure-WASM Plugin Kernel (ABI v2), Luau retirement & scroll smoothness**

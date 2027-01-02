@@ -7,6 +7,13 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.61.0 — 2. Januar 2027
+
+**Blood v0.0.30, KI-Agenten-Skills & Zuverlässigkeitskorrekturen**
+- **Blood `v0.0.30`, null zurückgestellte RPCs & ABI-v2-SDK** — Angepinnte Blood-Toolchain und Pakete auf `v0.0.30` aktualisiert, alle 13 verbliebenen zurückgestellten RPCs in reinem Blood umgesetzt (`231` nativ in Blood + `12` in geprüftem Rust Crypto/TLS + `0` zurückgestellt, darunter Ordner-CRUD, `flashcards.undo` sowie Plugin-Kernel-Inspektion/Dokumentation/Profile/Presets), das Blood-Plugin-Kernel-ABI-v2-SDK mit 5-Kardinalitäten-UI-Slot-Resolver (`brulion_plugin_sdk`) ergänzt, Wave-B-Embeds, OpenGraph/oEmbed-Linkvorschauen und Offline-Webarchivierung nach reinem Blood portiert sowie das Desktop-Blood-Routing auf 12 Methoden erweitert (`editor.headings`).
+- **KI-Agenten-Skills & Dokumentationsabgleich** — Den erweiterten Skill `brulion` und den neuen Skill `brulion-extensions` samt vollständigen CLI/MCP- und Plugin-Kernel-ABI-v2-Referenzen ausgeliefert (im `brulion-cli`-Paket unter `share/brulion/agent-skills/` installiert), den Repository-Skill `plugin-dev` ergänzt, technische Dokumentation sowie die englischen, polnischen und deutschen In-App-Anleitungen auf den reinen WASM-Plugin-Kernel und Blood `v0.0.30` abgestimmt, CLI/MCP-Hilfetexte für Blood Scratch und WASM-Plugins aktualisiert und `brulion-cli plugin new --lang rust` an die aktuelle Workspace-SDK-Version angepasst.
+- **Korrekturen im Code-Modus und bei Agenten** — Die Verarbeitung von Windows-Verbatim-Pfaden (`\\?\`) und die Wiederherstellung des Terminal-Fehlerbanners im Code-Modus behoben sowie wiederholte Klicks auf **Neuer Thread** unter **Agenten** dedupliziert, sodass leere Entwurfs-Threads sauber wiederverwendet werden.
+
 ## 0.60.0 — 1. Januar 2027
 
 **Reiner WASM-Plugin-Kernel (ABI v2), Entfernung von Luau & flüssiges Scrollen**
