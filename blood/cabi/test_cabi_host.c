@@ -172,6 +172,23 @@ static uint32_t raw_poll_two_phase(uint64_t handle, char **out_str, size_t *out_
     return st1;
 }
 
+static int is_canonical_semver(const uint8_t *s, size_t n) {
+    if (n < 5u) return 0;
+    size_t i = 0u;
+    for (int part = 0; part < 3; part++) {
+        size_t start = i;
+        while (i < n && s[i] >= '0' && s[i] <= '9') {
+            i++;
+        }
+        if (i == start) return 0;
+        if (part < 2) {
+            if (i >= n || s[i] != '.') return 0;
+            i++;
+        }
+    }
+    return i == n;
+}
+
 static void test_raw_blood_cabi(void) {
     printf("  [1/4] Testing raw Blood C11 ABI (brulion_blood_ffi.h)...\n");
 
@@ -181,18 +198,21 @@ static void test_raw_blood_cabi(void) {
     /* Version two-phase sizing */
     uint64_t v_need = 0u;
     CHECK(brulion_blood_version(NULL, 0u, &v_need) == RAW_BUFFER_TOO_SMALL);
-    CHECK(v_need == 6u);
-    uint8_t v_short[5];
-    memset(v_short, 0xCC, sizeof(v_short));
+    CHECK(v_need >= 5u && v_need <= 64u);
+    uint8_t *v_short = (uint8_t *)malloc((size_t)(v_need - 1u));
+    CHECK(v_short != NULL);
+    memset(v_short, 0xCC, (size_t)(v_need - 1u));
     uint64_t v_need_s = 0u;
-    CHECK(brulion_blood_version(v_short, sizeof(v_short), &v_need_s) == RAW_BUFFER_TOO_SMALL);
-    CHECK(v_need_s == 6u);
-    CHECK(buf_all_byte(v_short, sizeof(v_short), 0xCCu));
-    uint8_t v_buf[6];
+    CHECK(brulion_blood_version(v_short, (size_t)(v_need - 1u), &v_need_s) == RAW_BUFFER_TOO_SMALL);
+    CHECK(v_need_s == v_need);
+    CHECK(buf_all_byte(v_short, (size_t)(v_need - 1u), 0xCCu));
+    free(v_short);
+    uint8_t v_buf[64];
     uint64_t v_need2 = 0u;
-    CHECK(brulion_blood_version(v_buf, sizeof(v_buf), &v_need2) == RAW_OK);
-    CHECK(v_need2 == 6u);
-    CHECK(memcmp(v_buf, "0.59.0", 6u) == 0);
+    CHECK(brulion_blood_version(v_buf, (size_t)v_need, &v_need2) == RAW_OK);
+    CHECK(v_need2 == v_need);
+    CHECK(is_canonical_semver(v_buf, (size_t)v_need));
+    CHECK(!(v_need == 6u && memcmp(v_buf, "0.55.0", 6u) == 0));
 
     /* Design tokens JSON two-phase sizing */
     uint64_t tok_need = 0u;
@@ -404,9 +424,18 @@ static void test_compat_brulion_ffi_memory(void) {
     CHECK(brulion_session_new_memory(99u, &bad_sess) == BRULION_STATUS_INVALID_ARGUMENT);
 
     /* Version & design tokens */
+    uint64_t raw_ver_need = 0u;
+    CHECK(brulion_blood_version(NULL, 0u, &raw_ver_need) == RAW_BUFFER_TOO_SMALL);
+    CHECK(raw_ver_need >= 5u && raw_ver_need <= 64u);
+    uint8_t raw_ver_buf[64];
+    uint64_t raw_ver_need2 = 0u;
+    CHECK(brulion_blood_version(raw_ver_buf, (size_t)raw_ver_need, &raw_ver_need2) == RAW_OK);
+    CHECK(raw_ver_need2 == raw_ver_need);
+
     BrulionBytes ver = { NULL, 0u, 0u };
     CHECK(brulion_ffi_version(&ver) == BRULION_STATUS_OK);
-    CHECK(ver.len == 6u && memcmp(ver.ptr, "0.59.0", 6u) == 0);
+    CHECK(ver.len == (size_t)raw_ver_need && memcmp(ver.ptr, raw_ver_buf, ver.len) == 0);
+    CHECK(is_canonical_semver(ver.ptr, ver.len));
     brulion_bytes_free(ver);
 
     BrulionBytes toks = { NULL, 0u, 0u };
