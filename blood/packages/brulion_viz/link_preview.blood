@@ -1,0 +1,1316 @@
+namespace brulion_viz
+
+// =============================================================================
+// Pure-Blood Link Preview HTML & oEmbed JSON Parser
+// (port of `rust/crates/brulion-webpicture/src/link_preview/{parser,json}.rs`)
+//
+// Bounded, linear-time, zero-recursion, zero-regex, zero `std.crypto`,
+// zero ambient authority (`caps: []`).
+// Reuses `parse_web_url` and `is_private_host` from `webpicture.blood`.
+// =============================================================================
+
+pub const MAX_HTML_SCAN_BYTES: u64 = 262144u64
+pub const MAX_TITLE_CHARS: u64 = 240u64
+pub const MAX_DESCRIPTION_CHARS: u64 = 500u64
+pub const MAX_SITE_NAME_CHARS: u64 = 120u64
+
+priv const LP_MAX_TAG_BYTES: u64 = 8192u64
+priv const LP_MAX_ATTRS_PER_TAG: u64 = 64u64
+priv const LP_MAX_OEMBED_JSON_BYTES: u64 = 65536u64
+priv const LP_MAX_ENTITY_BODY: u64 = 16u64
+priv const LP_MAX_JSON_DEPTH: u64 = 32u64
+priv const LP_MAX_JSON_KEYS: u64 = 256u64
+priv const LP_MAX_JSON_STRING_BYTES: u64 = 16384u64
+
+@derive(Eq, Show, std.Json)
+pub struct LinkPreviewMetadata {
+    pub url: str = ""
+    pub title: Option<str> = .None
+    pub description: Option<str> = .None
+    pub site_name: Option<str> = .None
+    pub image_url: Option<str> = .None
+    pub favicon_url: Option<str> = .None
+    pub oembed_url: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OEmbedMetadata {
+    pub kind: Option<str> = .None
+    pub title: Option<str> = .None
+    pub description: Option<str> = .None
+    pub author_name: Option<str> = .None
+    pub provider_name: Option<str> = .None
+    pub thumbnail_url: Option<str> = .None
+}
+
+// ---- Content-Type Helpers ---------------------------------------------------
+
+priv fn lp_media_type(content_type: str) -> str {
+    let parts = content_type.split(";")
+    if parts.is_empty() {
+        return ""
+    }
+    to_ascii_lower(parts[0u64].trim())
+}
+
+/// Returns `true` when `content_type` represents an HTML or XHTML document.
+pub fn is_html_content_type(content_type: str) -> bool {
+    let media = lp_media_type(content_type)
+    media == "text/html" || media == "application/xhtml+xml"
+}
+
+/// Returns `true` when `content_type` represents a JSON or oEmbed JSON response.
+pub fn is_json_content_type(content_type: str) -> bool {
+    let media = lp_media_type(content_type)
+    media == "application/json" || media == "application/json+oembed"
+}
+
+// ---- Low-Level Byte & Character Helpers -------------------------------------
+
+priv fn lp_ascii_lower_byte(ch: u8) -> u8 {
+    if ch >= 65u8 && ch <= 90u8 { ch + 32u8 } else { ch }
+}
+
+priv fn lp_is_ascii_digit(ch: u8) -> bool {
+    ch >= 48u8 && ch <= 57u8
+}
+
+priv fn lp_is_ascii_alpha(ch: u8) -> bool {
+    (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
+}
+
+priv fn lp_is_ascii_alnum(ch: u8) -> bool {
+    lp_is_ascii_alpha(ch) || lp_is_ascii_digit(ch)
+}
+
+priv fn lp_hex_nibble(ch: u8) -> Option<u8> {
+    if ch >= 48u8 && ch <= 57u8 {
+        .Some(ch - 48u8)
+    } else if ch >= 97u8 && ch <= 102u8 {
+        .Some(ch - 87u8)
+    } else if ch >= 65u8 && ch <= 70u8 {
+        .Some(ch - 55u8)
+    } else {
+        .None
+    }
+}
+
+priv fn lp_parse_u32_dec(s: str) -> Option<u32> {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 7u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0..b.len() {
+        if !lp_is_ascii_digit(b[i]) {
+            return .None
+        }
+        acc = acc * 10u64 + (b[i] - 48u8).to_u64()
+    }
+    if acc > 4294967295u64 { .None } else { .Some(acc.to_u32()) }
+}
+
+priv fn lp_parse_u32_hex(s: str) -> Option<u32> {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 6u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0..b.len() {
+        let .Some(n) = lp_hex_nibble(b[i]) else { return .None }
+        acc = (acc << 4u64) | n.to_u64()
+    }
+    .Some(acc.to_u32())
+}
+
+priv fn lp_eq_ci(a: str, b_lower: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b_lower
+    if ab.len() != bb.len() {
+        return false
+    }
+    for i in 0..ab.len() {
+        if lp_ascii_lower_byte(ab[i]) != bb[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn lp_find_byte(b: [u8], from: u64, lim: u64, needle: u8) -> Option<u64> {
+    let cap = if lim < b.len() { lim } else { b.len() }
+    let i = from
+    while i < cap {
+        if b[i] == needle {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn lp_find_ascii_ci(b: [u8], from: u64, lim: u64, needle_lower: str) -> Option<u64> {
+    let nb: [u8] = needle_lower
+    let cap = if lim < b.len() { lim } else { b.len() }
+    if nb.is_empty() || from + nb.len() > cap {
+        return .None
+    }
+    let last = cap - nb.len()
+    let first = nb[0u64]
+    let i = from
+    while i <= last {
+        if lp_ascii_lower_byte(b[i]) == first {
+            let ok = true
+            let k = 1u64
+            while k < nb.len() {
+                if lp_ascii_lower_byte(b[i + k]) != nb[k] {
+                    ok = false
+                    break
+                }
+                k = k + 1u64
+            }
+            if ok {
+                return .Some(i)
+            }
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn lp_find_bytes(b: [u8], from: u64, lim: u64, needle: str) -> Option<u64> {
+    let nb: [u8] = needle
+    let cap = if lim < b.len() { lim } else { b.len() }
+    if nb.is_empty() || from + nb.len() > cap {
+        return .None
+    }
+    let last = cap - nb.len()
+    let first = nb[0u64]
+    let i = from
+    while i <= last {
+        if b[i] == first {
+            let ok = true
+            let k = 1u64
+            while k < nb.len() {
+                if b[i + k] != nb[k] {
+                    ok = false
+                    break
+                }
+                k = k + 1u64
+            }
+            if ok {
+                return .Some(i)
+            }
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn lp_bound_utf8_prefix(s: str, max_bytes: u64) -> str {
+    let b: [u8] = s
+    if b.len() <= max_bytes {
+        return s.clone()
+    }
+    let end = max_bytes
+    let back = 0u64
+    while end > 0u64 && back < 4u64 && (b[end - 1u64] & 0xc0u8) == 0x80u8 {
+        end = end - 1u64
+        back = back + 1u64
+    }
+    if end > 0u64 {
+        let lead = b[end - 1u64]
+        let expected = if (lead & 0x80u8) == 0u8 {
+            1u64
+        } else if (lead & 0xe0u8) == 0xc0u8 {
+            2u64
+        } else if (lead & 0xf0u8) == 0xe0u8 {
+            3u64
+        } else if (lead & 0xf8u8) == 0xf0u8 {
+            4u64
+        } else {
+            1u64
+        }
+        if max_bytes - (end - 1u64) < expected {
+            end = end - 1u64
+        }
+    }
+    slice_str(s, 0u64, end)
+}
+
+priv fn lp_floor_char_boundary(b: [u8], index: u64) -> u64 {
+    if index >= b.len() {
+        return b.len()
+    }
+    let idx = index
+    while idx > 0u64 && (b[idx] & 0xc0u8) == 0x80u8 {
+        idx = idx - 1u64
+    }
+    idx
+}
+
+// ---- Single-Pass HTML Entity Decoding ---------------------------------------
+
+priv fn lp_decode_entity_body(body: str) -> Option<u32> {
+    if body.starts_with("#") {
+        let num = slice_str(body, 1u64, body.len())
+        let cp = if num.starts_with("x") || num.starts_with("X") {
+            let hex = slice_str(num, 1u64, num.len())
+            let .Some(v) = lp_parse_u32_hex(hex) else { return .None }
+            v
+        } else {
+            let .Some(v) = lp_parse_u32_dec(num) else { return .None }
+            v
+        }
+        // Reject NUL, UTF-16 surrogates, and codepoints beyond U+10FFFF.
+        if cp == 0u32 || (cp >= 55296u32 && cp <= 57343u32) || cp > 1114111u32 {
+            return .None
+        }
+        return .Some(cp)
+    }
+    match body {
+        "amp" => .Some(38u32)
+        "lt" => .Some(60u32)
+        "gt" => .Some(62u32)
+        "quot" => .Some(34u32)
+        "apos" => .Some(39u32)
+        "nbsp" => .Some(160u32)
+        "ndash" => .Some(8211u32)
+        "mdash" => .Some(8212u32)
+        "hellip" => .Some(8230u32)
+        "lsquo" => .Some(8216u32)
+        "rsquo" => .Some(8217u32)
+        "ldquo" => .Some(8220u32)
+        "rdquo" => .Some(8221u32)
+        "laquo" => .Some(171u32)
+        "raquo" => .Some(187u32)
+        "copy" => .Some(169u32)
+        "reg" => .Some(174u32)
+        "trade" => .Some(8482u32)
+        "middot" => .Some(183u32)
+        "bull" => .Some(8226u32)
+        _ => .None
+    }
+}
+
+/// Decodes common HTML named and numeric (`&#...;` / `&#x...;`) character references
+/// in a single linear pass without double-decoding and preserving UTF-8 diacritics.
+pub fn decode_html_entities(input: str) -> str {
+    if !input.contains("&") {
+        return input.clone()
+    }
+    let b: [u8] = input
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 38u8 {
+            let lim = if i + 1u64 + LP_MAX_ENTITY_BODY + 1u64 < b.len() {
+                i + 1u64 + LP_MAX_ENTITY_BODY + 1u64
+            } else {
+                b.len()
+            }
+            if lp_find_byte(b, i + 1u64, lim, 59u8) is .Some(semi) && semi > i + 1u64 {
+                let body = slice_str(input, i + 1u64, semi)
+                if lp_decode_entity_body(body) is .Some(cp) {
+                    brulion_vault.push_codepoint(mut out, cp)
+                    i = semi + 1u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn lp_is_ws_cp(cp: u32) -> bool {
+    cp == 32u32 || cp == 9u32 || cp == 10u32 || cp == 11u32 || cp == 12u32 || cp == 13u32
+        || cp == 160u32 || (cp >= 8192u32 && cp <= 8202u32) || cp == 12288u32
+}
+
+priv fn lp_is_ctrl_cp(cp: u32) -> bool {
+    cp < 32u32 || (cp >= 127u32 && cp <= 159u32)
+}
+
+priv fn lp_clean_text_field(raw: str, max_chars: u64) -> Option<str> {
+    let out = std.bytes.Bytes.new()
+    let count = 0u64
+    let pending_space = false
+    for cp in raw.chars() {
+        if lp_is_ws_cp(cp) {
+            if out.len() > 0u64 {
+                pending_space = true
+            }
+            continue
+        }
+        if lp_is_ctrl_cp(cp) {
+            continue
+        }
+        if pending_space {
+            if count >= max_chars {
+                break
+            }
+            out.push_byte(32u8)
+            count = count + 1u64
+            pending_space = false
+        }
+        if count >= max_chars {
+            break
+        }
+        brulion_vault.push_codepoint(mut out, cp)
+        count = count + 1u64
+    }
+    let trimmed = (out.to_str() ?? "").trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+// ---- SSRF-Safe Public URL Resolution ----------------------------------------
+
+priv fn lp_origin_of(u: ParsedWebUrl) -> str {
+    if u.port != 0u16 {
+        "${u.scheme}://${u.host}:${u.port}"
+    } else {
+        "${u.scheme}://${u.host}"
+    }
+}
+
+priv fn lp_dirname_path(path: str) -> str {
+    let b: [u8] = path
+    let i = b.len()
+    while i > 0u64 {
+        i = i - 1u64
+        if b[i] == 47u8 {
+            return slice_str(path, 0u64, i + 1u64)
+        }
+    }
+    "/"
+}
+
+priv fn lp_normalize_dot_segments(raw_path: str) -> Option<str> {
+    let parts = raw_path.split("/")
+    let stack: Vec<str> = []
+    let ends_slash = raw_path.ends_with("/")
+    for i in 0..parts.len() {
+        let seg = parts[i]
+        let lo = to_ascii_lower(seg)
+        if seg.is_empty() || seg == "." {
+            continue
+        }
+        if seg == ".." || lo == "%2e%2e" || lo == ".%2e" || lo == "%2e." {
+            if stack.len() > 0u64 {
+                let _ = try { stack.pop()? } catch { NotFound { .. } => return .None }
+            } else {
+                // Path traversal escaping root.
+                return .None
+            }
+            continue
+        }
+        stack.push(seg.clone())
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(47u8)
+    for i in 0..stack.len() {
+        if i > 0u64 {
+            out.push_byte(47u8)
+        }
+        out.push_str(stack[i])
+    }
+    if ends_slash && out.len() > 1u64 {
+        out.push_byte(47u8)
+    }
+    try {
+        .Some(out.to_str()?)
+    } catch {
+        Malformed { .. } => .None
+    }
+}
+
+/// Validates and resolves `candidate` relative to `page_url` into a public
+/// `http://` or `https://` URL, rejecting private/loopback/RFC1918/link-local/
+/// CGNAT/ULA hosts, userinfo credentials, control characters, and unsafe schemes.
+pub fn resolve_public_url(page_url: str, candidate: str) -> Option<str> {
+    let raw = candidate.trim()
+    if raw.is_empty() || raw.len() > 2048u64 {
+        return .None
+    }
+    if has_forbidden_url_bytes(raw) {
+        return .None
+    }
+
+    let base_opt: Option<ParsedWebUrl> = match (try parse_web_url(page_url)) {
+        .Ok(u) => .Some(u)
+        .Err(_) => .None
+    }
+
+    let abs = if raw.starts_with("//") {
+        let scheme = match base_opt {
+            .Some(b) => b.scheme
+            .None => "https"
+        }
+        "${scheme}:${raw}"
+    } else if extract_scheme_prefix_lower(raw) is .Some(scheme) {
+        if scheme != "http" && scheme != "https" {
+            return .None
+        }
+        raw.clone()
+    } else {
+        let .Some(base) = base_opt else { return .None }
+        let origin = lp_origin_of(base)
+        if raw.starts_with("/") {
+            "${origin}${raw}"
+        } else if raw.starts_with("?") {
+            "${origin}${base.path}${raw}"
+        } else if raw.starts_with("#") {
+            return .None
+        } else {
+            let dir = lp_dirname_path(base.path)
+            let combined = "${dir}${raw}"
+            let q_pos: Option<u64> = try { .Some(combined.find("?")?) } catch { NotFound { .. } => .None }
+            let (p_part, q_part) = match q_pos {
+                .Some(qp) => (slice_str(combined, 0u64, qp), slice_str(combined, qp, combined.len()))
+                .None => (combined, "")
+            }
+            let .Some(norm_p) = lp_normalize_dot_segments(p_part) else { return .None }
+            "${origin}${norm_p}${q_part}"
+        }
+    }
+
+    let parsed = match (try parse_web_url(abs)) {
+        .Ok(u) => u
+        .Err(_) => return .None
+    }
+    if parsed.scheme != "http" && parsed.scheme != "https" {
+        return .None
+    }
+    if is_private_host(parsed.host) {
+        return .None
+    }
+    .Some(parsed.raw)
+}
+
+// ---- Bounded HTML Tag Scanner -----------------------------------------------
+
+priv struct LpAttr {
+    key: str
+    value: str
+}
+
+priv struct LpTagScan {
+    name: str
+    attrs: Vec<LpAttr>
+    next_i: u64
+}
+
+priv fn lp_scan_tag(text: str, b: [u8], start: u64) -> LpTagScan {
+    let max_end = lp_floor_char_boundary(b, start + LP_MAX_TAG_BYTES)
+    let i = start + 1u64
+    let name_start = i
+    while i < max_end && (lp_is_ascii_alnum(b[i]) || b[i] == 45u8 || b[i] == 58u8 || b[i] == 95u8) {
+        i = i + 1u64
+    }
+    let name = to_ascii_lower(slice_str(text, name_start, i))
+    let attrs: Vec<LpAttr> = []
+
+    while i < max_end {
+        while i < max_end && is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        if i >= max_end {
+            break
+        }
+        if b[i] == 62u8 {
+            i = i + 1u64
+            break
+        }
+        if b[i] == 47u8 {
+            i = i + 1u64
+            if i < max_end && b[i] == 62u8 {
+                i = i + 1u64
+                break
+            }
+            continue
+        }
+        let key_start = i
+        while i < max_end
+            && !is_ascii_ws(b[i])
+            && b[i] != 61u8
+            && b[i] != 62u8
+            && b[i] != 47u8
+        {
+            i = i + 1u64
+        }
+        if i == key_start {
+            i = i + 1u64
+            continue
+        }
+        let key = to_ascii_lower(slice_str(text, key_start, i))
+        while i < max_end && is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        let val = ""
+        if i < max_end && b[i] == 61u8 {
+            i = i + 1u64
+            while i < max_end && is_ascii_ws(b[i]) {
+                i = i + 1u64
+            }
+            if i < max_end && (b[i] == 34u8 || b[i] == 39u8) {
+                let quote = b[i]
+                i = i + 1u64
+                let v_start = i
+                while i < max_end && b[i] != quote {
+                    i = i + 1u64
+                }
+                val = slice_str(text, v_start, i)
+                if i < max_end && b[i] == quote {
+                    i = i + 1u64
+                }
+            } else {
+                let v_start = i
+                while i < max_end && !is_ascii_ws(b[i]) && b[i] != 62u8 {
+                    i = i + 1u64
+                }
+                val = slice_str(text, v_start, i)
+            }
+        }
+        if attrs.len() < LP_MAX_ATTRS_PER_TAG {
+            attrs.push(LpAttr { key, value: val })
+        }
+    }
+
+    let next_i = if i > start + 1u64 { i } else { start + 1u64 }
+    LpTagScan { name, attrs, next_i }
+}
+
+priv fn lp_attr_value(attrs: [LpAttr], key_lower: str) -> Option<str> {
+    for i in 0..attrs.len() {
+        if attrs[i].key == key_lower {
+            return .Some(attrs[i].value.clone())
+        }
+    }
+    .None
+}
+
+// ---- Link Preview HTML Parser -----------------------------------------------
+
+/// Parses OpenGraph, Twitter Card, `<title>`, canonical `<link>`, favicon, and
+/// oEmbed discovery metadata from the leading `MAX_HTML_SCAN_BYTES` of `html`,
+/// stopping immediately at `</head>`.
+pub fn parse_link_preview_html(page_url: str, html: str) -> LinkPreviewMetadata {
+    let bounded = lp_bound_utf8_prefix(html, MAX_HTML_SCAN_BYTES)
+    let text = if bounded.starts_with("\u{FEFF}") {
+        slice_str(bounded, 3u64, bounded.len())
+    } else {
+        bounded
+    }
+    let b: [u8] = text
+    let n = b.len()
+
+    let og_title: Option<str> = .None
+    let tw_title: Option<str> = .None
+    let html_title: Option<str> = .None
+
+    let og_desc: Option<str> = .None
+    let tw_desc: Option<str> = .None
+    let meta_desc: Option<str> = .None
+
+    let og_site: Option<str> = .None
+    let app_name: Option<str> = .None
+
+    let og_url: Option<str> = .None
+    let canonical_url: Option<str> = .None
+
+    let og_image_secure: Option<str> = .None
+    let og_image_url: Option<str> = .None
+    let og_image: Option<str> = .None
+    let tw_image_src: Option<str> = .None
+    let tw_image: Option<str> = .None
+
+    let favicon_icon: Option<str> = .None
+    let favicon_apple: Option<str> = .None
+    let oembed_url: Option<str> = .None
+
+    let i = 0u64
+    while i < n {
+        let .Some(lt_pos) = lp_find_byte(b, i, n, 60u8) else { break }
+        i = lt_pos
+
+        // HTML comment <!-- ... -->
+        if i + 4u64 <= n
+            && b[i + 1u64] == 33u8
+            && b[i + 2u64] == 45u8
+            && b[i + 3u64] == 45u8
+        {
+            match lp_find_bytes(b, i + 4u64, n, "-->") {
+                .Some(end_pos) => {
+                    i = end_pos + 3u64
+                    continue
+                }
+                .None => break
+            }
+        }
+
+        // Closing tag </...>
+        if i + 1u64 < n && b[i + 1u64] == 47u8 {
+            let ns = i + 2u64
+            let j = ns
+            while j < n && lp_is_ascii_alpha(b[j]) {
+                j = j + 1u64
+            }
+            let close_name = to_ascii_lower(slice_str(text, ns, j))
+            let next_gt = match lp_find_byte(b, j, n, 62u8) {
+                .Some(gt) => gt + 1u64
+                .None => n
+            }
+            if close_name == "head" {
+                break
+            }
+            i = if next_gt > i + 1u64 { next_gt } else { i + 1u64 }
+            continue
+        }
+
+        // Skip doctype / processing instructions <!...> or <?...>
+        if i + 1u64 < n && (b[i + 1u64] == 33u8 || b[i + 1u64] == 63u8) {
+            i = match lp_find_byte(b, i + 1u64, n, 62u8) {
+                .Some(gt) => gt + 1u64
+                .None => n
+            }
+            continue
+        }
+
+        // Stray `<`
+        if i + 1u64 >= n || !lp_is_ascii_alpha(b[i + 1u64]) {
+            i = i + 1u64
+            continue
+        }
+
+        let tag = lp_scan_tag(text, b, i)
+        i = tag.next_i
+
+        if tag.name == "script" {
+            match lp_find_ascii_ci(b, i, n, "</script") {
+                .Some(end_pos) => {
+                    i = match lp_find_byte(b, end_pos + 8u64, n, 62u8) {
+                        .Some(gt) => gt + 1u64
+                        .None => n
+                    }
+                }
+                .None => break
+            }
+        } else if tag.name == "style" {
+            match lp_find_ascii_ci(b, i, n, "</style") {
+                .Some(end_pos) => {
+                    i = match lp_find_byte(b, end_pos + 7u64, n, 62u8) {
+                        .Some(gt) => gt + 1u64
+                        .None => n
+                    }
+                }
+                .None => break
+            }
+        } else if tag.name == "title" {
+            let end_lim = lp_floor_char_boundary(b, i + LP_MAX_TAG_BYTES)
+            if lp_find_ascii_ci(b, i, end_lim, "</title") is .Some(close_pos) {
+                if html_title is .None {
+                    let decoded = decode_html_entities(slice_str(text, i, close_pos))
+                    html_title = lp_clean_text_field(decoded, MAX_TITLE_CHARS)
+                }
+                i = match lp_find_byte(b, close_pos + 7u64, n, 62u8) {
+                    .Some(gt) => gt + 1u64
+                    .None => n
+                }
+            }
+        } else if tag.name == "meta" {
+            let .Some(content_raw) = lp_attr_value(tag.attrs, "content") else { continue }
+            let key_raw = match lp_attr_value(tag.attrs, "property") {
+                .Some(p) => p
+                .None => match lp_attr_value(tag.attrs, "name") {
+                    .Some(nm) => nm
+                    .None => ""
+                }
+            }
+            let key = to_ascii_lower(key_raw.trim())
+            if key.is_empty() {
+                continue
+            }
+            let decoded = decode_html_entities(content_raw)
+            if key == "og:title" && og_title is .None {
+                og_title = lp_clean_text_field(decoded, MAX_TITLE_CHARS)
+            } else if key == "twitter:title" && tw_title is .None {
+                tw_title = lp_clean_text_field(decoded, MAX_TITLE_CHARS)
+            } else if key == "og:description" && og_desc is .None {
+                og_desc = lp_clean_text_field(decoded, MAX_DESCRIPTION_CHARS)
+            } else if key == "twitter:description" && tw_desc is .None {
+                tw_desc = lp_clean_text_field(decoded, MAX_DESCRIPTION_CHARS)
+            } else if key == "description" && meta_desc is .None {
+                meta_desc = lp_clean_text_field(decoded, MAX_DESCRIPTION_CHARS)
+            } else if key == "og:site_name" && og_site is .None {
+                og_site = lp_clean_text_field(decoded, MAX_SITE_NAME_CHARS)
+            } else if key == "application-name" && app_name is .None {
+                app_name = lp_clean_text_field(decoded, MAX_SITE_NAME_CHARS)
+            } else if key == "og:url" && og_url is .None {
+                og_url = resolve_public_url(page_url, decoded)
+            } else if key == "og:image:secure_url" && og_image_secure is .None {
+                og_image_secure = resolve_public_url(page_url, decoded)
+            } else if key == "og:image:url" && og_image_url is .None {
+                og_image_url = resolve_public_url(page_url, decoded)
+            } else if key == "og:image" && og_image is .None {
+                og_image = resolve_public_url(page_url, decoded)
+            } else if key == "twitter:image:src" && tw_image_src is .None {
+                tw_image_src = resolve_public_url(page_url, decoded)
+            } else if key == "twitter:image" && tw_image is .None {
+                tw_image = resolve_public_url(page_url, decoded)
+            }
+        } else if tag.name == "link" {
+            let .Some(rel_raw) = lp_attr_value(tag.attrs, "rel") else { continue }
+            let .Some(href_raw) = lp_attr_value(tag.attrs, "href") else { continue }
+            let href_decoded = decode_html_entities(href_raw)
+            let is_canonical = false
+            let is_alternate = false
+            let is_icon = false
+            let is_apple_icon = false
+            let toks = rel_raw.split(" ")
+            for k in 0..toks.len() {
+                let tok = toks[k].trim()
+                if lp_eq_ci(tok, "canonical") {
+                    is_canonical = true
+                } else if lp_eq_ci(tok, "alternate") {
+                    is_alternate = true
+                } else if lp_eq_ci(tok, "icon") {
+                    is_icon = true
+                } else if lp_eq_ci(tok, "apple-touch-icon") || lp_eq_ci(tok, "apple-touch-icon-precomposed") {
+                    is_apple_icon = true
+                }
+            }
+            if is_canonical && canonical_url is .None {
+                canonical_url = resolve_public_url(page_url, href_decoded)
+            }
+            if is_alternate && oembed_url is .None {
+                let ltype = match lp_attr_value(tag.attrs, "type") {
+                    .Some(t) => lp_media_type(t)
+                    .None => ""
+                }
+                if ltype == "application/json+oembed" {
+                    oembed_url = resolve_public_url(page_url, href_decoded)
+                }
+            }
+            if is_icon && favicon_icon is .None {
+                favicon_icon = resolve_public_url(page_url, href_decoded)
+            } else if is_apple_icon && favicon_apple is .None {
+                favicon_apple = resolve_public_url(page_url, href_decoded)
+            }
+        }
+    }
+
+    let title: Option<str> = match og_title {
+        .Some(t) => .Some(t)
+        .None => match tw_title {
+            .Some(t) => .Some(t)
+            .None => html_title
+        }
+    }
+    let description: Option<str> = match og_desc {
+        .Some(d) => Option.Some(d)
+        .None => match tw_desc {
+            .Some(d) => Option.Some(d)
+            .None => meta_desc
+        }
+    }
+    let site_name: Option<str> = match og_site {
+        .Some(s) => Option.Some(s)
+        .None => app_name
+    }
+    let image_url: Option<str> = match og_image_secure {
+        .Some(u) => Option.Some(u)
+        .None => match og_image_url {
+            .Some(u) => Option.Some(u)
+            .None => match og_image {
+                .Some(u) => Option.Some(u)
+                .None => match tw_image_src {
+                    .Some(u) => Option.Some(u)
+                    .None => tw_image
+                }
+            }
+        }
+    }
+    let favicon_url: Option<str> = match favicon_icon {
+        .Some(u) => Option.Some(u)
+        .None => favicon_apple
+    }
+    let final_url = match og_url {
+        .Some(u) => u
+        .None => match canonical_url {
+            .Some(u) => u
+            .None => match resolve_public_url(page_url, page_url) {
+                .Some(u) => u
+                .None => page_url.clone()
+            }
+        }
+    }
+
+    LinkPreviewMetadata {
+        url: final_url
+        title
+        description
+        site_name
+        image_url
+        favicon_url
+        oembed_url
+    }
+}
+
+// ---- Iterative, Bounded RFC 8259 Flat-Object Reader for oEmbed JSON ---------
+
+priv struct LpJsonCursor {
+    text: str
+    bytes: [u8]
+    pos: u64
+}
+
+priv fn lp_json_skip_ws(mut cur: LpJsonCursor) {
+    while cur.pos < cur.bytes.len() {
+        let ch = cur.bytes[cur.pos]
+        if ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
+            cur.pos = cur.pos + 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn lp_json_peek(cur: LpJsonCursor) -> Option<u8> {
+    if cur.pos < cur.bytes.len() {
+        .Some(cur.bytes[cur.pos])
+    } else {
+        .None
+    }
+}
+
+priv fn lp_json_parse_hex4(mut cur: LpJsonCursor) -> Option<u32> {
+    if cur.pos + 4u64 > cur.bytes.len() {
+        return .None
+    }
+    let acc = 0u32
+    for k in 0u64..4u64 {
+        let .Some(n) = lp_hex_nibble(cur.bytes[cur.pos + k]) else { return .None }
+        acc = (acc << 4u32) | n.to_u32()
+    }
+    cur.pos = cur.pos + 4u64
+    .Some(acc)
+}
+
+priv fn lp_json_consume_lit(mut cur: LpJsonCursor, lit: str) -> bool {
+    let lb: [u8] = lit
+    if cur.pos + lb.len() > cur.bytes.len() {
+        return false
+    }
+    for k in 0..lb.len() {
+        if cur.bytes[cur.pos + k] != lb[k] {
+            return false
+        }
+    }
+    cur.pos = cur.pos + lb.len()
+    true
+}
+
+priv fn lp_json_parse_string(mut cur: LpJsonCursor, max_bytes: u64) -> Option<str> {
+    if lp_json_peek(cur) != .Some(34u8) {
+        return .None
+    }
+    cur.pos = cur.pos + 1u64
+    let out = std.bytes.Bytes.new()
+    while cur.pos < cur.bytes.len() {
+        let ch = cur.bytes[cur.pos]
+        if ch == 34u8 {
+            cur.pos = cur.pos + 1u64
+            return try { .Some(out.to_str()?) } catch { Malformed { .. } => .None }
+        }
+        if ch < 32u8 {
+            return .None
+        }
+        if ch == 92u8 {
+            cur.pos = cur.pos + 1u64
+            let .Some(esc) = lp_json_peek(cur) else { return .None }
+            cur.pos = cur.pos + 1u64
+            if esc == 34u8 {
+                out.push_byte(34u8)
+            } else if esc == 92u8 {
+                out.push_byte(92u8)
+            } else if esc == 47u8 {
+                out.push_byte(47u8)
+            } else if esc == 98u8 {
+                out.push_byte(8u8)
+            } else if esc == 102u8 {
+                out.push_byte(12u8)
+            } else if esc == 110u8 {
+                out.push_byte(10u8)
+            } else if esc == 114u8 {
+                out.push_byte(13u8)
+            } else if esc == 116u8 {
+                out.push_byte(9u8)
+            } else if esc == 117u8 {
+                let .Some(first) = lp_json_parse_hex4(mut cur) else { return .None }
+                let cp = if first >= 55296u32 && first <= 56319u32 {
+                    if cur.pos + 2u64 > cur.bytes.len()
+                        || cur.bytes[cur.pos] != 92u8
+                        || cur.bytes[cur.pos + 1u64] != 117u8
+                    {
+                        return .None
+                    }
+                    cur.pos = cur.pos + 2u64
+                    let .Some(second) = lp_json_parse_hex4(mut cur) else { return .None }
+                    if second < 56320u32 || second > 57343u32 {
+                        return .None
+                    }
+                    65536u32 + (((first - 55296u32) << 10u32) | (second - 56320u32))
+                } else if first >= 56320u32 && first <= 57343u32 {
+                    return .None
+                } else {
+                    first
+                }
+                brulion_vault.push_codepoint(mut out, cp)
+            } else {
+                return .None
+            }
+        } else {
+            out.push_byte(ch)
+            cur.pos = cur.pos + 1u64
+        }
+        if out.len() > max_bytes {
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn lp_json_skip_string(mut cur: LpJsonCursor) -> bool {
+    if lp_json_peek(cur) != .Some(34u8) {
+        return false
+    }
+    cur.pos = cur.pos + 1u64
+    while cur.pos < cur.bytes.len() {
+        let ch = cur.bytes[cur.pos]
+        if ch == 34u8 {
+            cur.pos = cur.pos + 1u64
+            return true
+        }
+        if ch < 32u8 {
+            return false
+        }
+        if ch == 92u8 {
+            cur.pos = cur.pos + 1u64
+            let .Some(esc) = lp_json_peek(cur) else { return false }
+            cur.pos = cur.pos + 1u64
+            if esc == 117u8 {
+                if lp_json_parse_hex4(mut cur) is .None {
+                    return false
+                }
+            } else if esc != 34u8 && esc != 92u8 && esc != 47u8 && esc != 98u8
+                && esc != 102u8 && esc != 110u8 && esc != 114u8 && esc != 116u8
+            {
+                return false
+            }
+        } else {
+            cur.pos = cur.pos + 1u64
+        }
+    }
+    false
+}
+
+priv fn lp_json_skip_number(mut cur: LpJsonCursor) -> bool {
+    if lp_json_peek(cur) == .Some(45u8) {
+        cur.pos = cur.pos + 1u64
+    }
+    let .Some(d) = lp_json_peek(cur) else { return false }
+    if d == 48u8 {
+        cur.pos = cur.pos + 1u64
+    } else if d >= 49u8 && d <= 57u8 {
+        cur.pos = cur.pos + 1u64
+        while lp_json_peek(cur) is .Some(n) && lp_is_ascii_digit(n) {
+            cur.pos = cur.pos + 1u64
+        }
+    } else {
+        return false
+    }
+    if lp_json_peek(cur) == .Some(46u8) {
+        cur.pos = cur.pos + 1u64
+        if !(lp_json_peek(cur) is .Some(n) && lp_is_ascii_digit(n)) {
+            return false
+        }
+        while lp_json_peek(cur) is .Some(n) && lp_is_ascii_digit(n) {
+            cur.pos = cur.pos + 1u64
+        }
+    }
+    if lp_json_peek(cur) is .Some(e) && (e == 101u8 || e == 69u8) {
+        cur.pos = cur.pos + 1u64
+        if lp_json_peek(cur) is .Some(sgn) && (sgn == 43u8 || sgn == 45u8) {
+            cur.pos = cur.pos + 1u64
+        }
+        if !(lp_json_peek(cur) is .Some(n) && lp_is_ascii_digit(n)) {
+            return false
+        }
+        while lp_json_peek(cur) is .Some(n) && lp_is_ascii_digit(n) {
+            cur.pos = cur.pos + 1u64
+        }
+    }
+    true
+}
+
+@derive(Copy)
+priv struct LpJsonFrame {
+    is_array: bool
+    need_value: bool
+    after_value: bool
+}
+
+priv fn lp_json_skip_container(mut cur: LpJsonCursor) -> bool {
+    let .Some(open) = lp_json_peek(cur) else { return false }
+    let first = if open == 91u8 {
+        LpJsonFrame { is_array: true, need_value: false, after_value: false }
+    } else if open == 123u8 {
+        LpJsonFrame { is_array: false, need_value: false, after_value: false }
+    } else {
+        return false
+    }
+    cur.pos = cur.pos + 1u64
+    let stack: Vec<LpJsonFrame> = [first]
+
+    while stack.len() > 0u64 {
+        lp_json_skip_ws(mut cur)
+        let top_idx = stack.len() - 1u64
+        let top = stack[top_idx]
+        if top.is_array {
+            if !top.need_value && lp_json_peek(cur) == .Some(93u8) {
+                cur.pos = cur.pos + 1u64
+                let _ = try { stack.pop()? } catch { NotFound { .. } => return false }
+                continue
+            }
+            if top.after_value {
+                if lp_json_peek(cur) != .Some(44u8) {
+                    return false
+                }
+                cur.pos = cur.pos + 1u64
+                stack[top_idx] = LpJsonFrame { is_array: true, need_value: true, after_value: false }
+                continue
+            }
+            stack[top_idx] = LpJsonFrame { is_array: true, need_value: false, after_value: true }
+        } else {
+            if !top.need_value && lp_json_peek(cur) == .Some(125u8) {
+                cur.pos = cur.pos + 1u64
+                let _ = try { stack.pop()? } catch { NotFound { .. } => return false }
+                continue
+            }
+            if top.after_value {
+                if lp_json_peek(cur) != .Some(44u8) {
+                    return false
+                }
+                cur.pos = cur.pos + 1u64
+                stack[top_idx] = LpJsonFrame { is_array: false, need_value: true, after_value: false }
+                continue
+            }
+            if !lp_json_skip_string(mut cur) {
+                return false
+            }
+            lp_json_skip_ws(mut cur)
+            if lp_json_peek(cur) != .Some(58u8) {
+                return false
+            }
+            cur.pos = cur.pos + 1u64
+            stack[top_idx] = LpJsonFrame { is_array: false, need_value: false, after_value: true }
+        }
+
+        lp_json_skip_ws(mut cur)
+        let .Some(next) = lp_json_peek(cur) else { return false }
+        if next == 91u8 {
+            if stack.len() >= LP_MAX_JSON_DEPTH {
+                return false
+            }
+            cur.pos = cur.pos + 1u64
+            stack.push(LpJsonFrame { is_array: true, need_value: false, after_value: false })
+        } else if next == 123u8 {
+            if stack.len() >= LP_MAX_JSON_DEPTH {
+                return false
+            }
+            cur.pos = cur.pos + 1u64
+            stack.push(LpJsonFrame { is_array: false, need_value: false, after_value: false })
+        } else if next == 34u8 {
+            if !lp_json_skip_string(mut cur) {
+                return false
+            }
+        } else if next == 116u8 {
+            if !lp_json_consume_lit(mut cur, "true") {
+                return false
+            }
+        } else if next == 102u8 {
+            if !lp_json_consume_lit(mut cur, "false") {
+                return false
+            }
+        } else if next == 110u8 {
+            if !lp_json_consume_lit(mut cur, "null") {
+                return false
+            }
+        } else if next == 45u8 || lp_is_ascii_digit(next) {
+            if !lp_json_skip_number(mut cur) {
+                return false
+            }
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+priv fn lp_parse_flat_json_strings(json_body: str, max_bytes: u64) -> Option<Map<str, str>> {
+    let jb: [u8] = json_body
+    if jb.len() > max_bytes {
+        return .None
+    }
+    let clean = if json_body.starts_with("\u{FEFF}") {
+        slice_str(json_body, 3u64, jb.len())
+    } else {
+        json_body.clone()
+    }
+    let cb: [u8] = clean
+    let cur = LpJsonCursor { text: clean.clone(), bytes: cb, pos: 0u64 }
+    lp_json_skip_ws(mut cur)
+    if lp_json_peek(cur) != .Some(123u8) {
+        return .None
+    }
+    cur.pos = cur.pos + 1u64
+    let out: Map<str, str> = Map.new()
+    let key_count = 0u64
+
+    lp_json_skip_ws(mut cur)
+    if lp_json_peek(cur) == .Some(125u8) {
+        cur.pos = cur.pos + 1u64
+        lp_json_skip_ws(mut cur)
+        if cur.pos == cur.bytes.len() {
+            return .Some(out)
+        }
+        return .None
+    }
+
+    while true {
+        if key_count >= LP_MAX_JSON_KEYS {
+            return .None
+        }
+        lp_json_skip_ws(mut cur)
+        let .Some(key) = lp_json_parse_string(mut cur, 256u64) else { return .None }
+        lp_json_skip_ws(mut cur)
+        if lp_json_peek(cur) != .Some(58u8) {
+            return .None
+        }
+        cur.pos = cur.pos + 1u64
+        lp_json_skip_ws(mut cur)
+
+        let .Some(next) = lp_json_peek(cur) else { return .None }
+        if next == 34u8 {
+            let .Some(val) = lp_json_parse_string(mut cur, LP_MAX_JSON_STRING_BYTES) else {
+                return .None
+            }
+            let _ = out.insert(key, val)
+        } else if next == 116u8 {
+            if !lp_json_consume_lit(mut cur, "true") {
+                return .None
+            }
+        } else if next == 102u8 {
+            if !lp_json_consume_lit(mut cur, "false") {
+                return .None
+            }
+        } else if next == 110u8 {
+            if !lp_json_consume_lit(mut cur, "null") {
+                return .None
+            }
+        } else if next == 45u8 || lp_is_ascii_digit(next) {
+            if !lp_json_skip_number(mut cur) {
+                return .None
+            }
+        } else if next == 123u8 || next == 91u8 {
+            if !lp_json_skip_container(mut cur) {
+                return .None
+            }
+        } else {
+            return .None
+        }
+        key_count = key_count + 1u64
+
+        lp_json_skip_ws(mut cur)
+        let .Some(sep) = lp_json_peek(cur) else { return .None }
+        if sep == 44u8 {
+            cur.pos = cur.pos + 1u64
+        } else if sep == 125u8 {
+            cur.pos = cur.pos + 1u64
+            break
+        } else {
+            return .None
+        }
+    }
+
+    lp_json_skip_ws(mut cur)
+    if cur.pos == cur.bytes.len() {
+        .Some(out)
+    } else {
+        .None
+    }
+}
+
+priv fn lp_map_get(map: Map<str, str>, key: str) -> Option<str> {
+    try {
+        .Some(map.get(key)?)
+    } catch {
+        NotFound { .. } => .None
+    }
+}
+
+/// Parses an oEmbed JSON payload, ignoring the `html` field to prevent script/iframe
+/// injection and strictly validating `thumbnail_url` (and `url` for `type == "photo"`)
+/// as public `http(s)` URLs.
+pub fn parse_oembed_json(page_url: str, json_body: str) -> Option<OEmbedMetadata> {
+    let .Some(map) = lp_parse_flat_json_strings(json_body, LP_MAX_OEMBED_JSON_BYTES) else {
+        return .None
+    }
+    let kind: Option<str> = match lp_map_get(map, "type") {
+        .Some(s) => lp_clean_text_field(s, 32u64)
+        .None => .None
+    }
+    let title: Option<str> = match lp_map_get(map, "title") {
+        .Some(s) => lp_clean_text_field(s, MAX_TITLE_CHARS)
+        .None => .None
+    }
+    let description: Option<str> = match lp_map_get(map, "description") {
+        .Some(s) => lp_clean_text_field(s, MAX_DESCRIPTION_CHARS)
+        .None => .None
+    }
+    let author_name: Option<str> = match lp_map_get(map, "author_name") {
+        .Some(s) => lp_clean_text_field(s, MAX_SITE_NAME_CHARS)
+        .None => .None
+    }
+    let provider_name: Option<str> = match lp_map_get(map, "provider_name") {
+        .Some(s) => lp_clean_text_field(s, MAX_SITE_NAME_CHARS)
+        .None => .None
+    }
+    let thumbnail_url: Option<str> = match lp_map_get(map, "thumbnail_url") {
+        .Some(raw) => resolve_public_url(page_url, raw)
+        .None => .None
+    }
+    if thumbnail_url is .None && kind is .Some(k) && lp_eq_ci(k, "photo") {
+        if lp_map_get(map, "url") is .Some(raw) {
+            thumbnail_url = resolve_public_url(page_url, raw)
+        }
+    }
+    if title is .None
+        && description is .None
+        && provider_name is .None
+        && author_name is .None
+        && thumbnail_url is .None
+    {
+        return .None
+    }
+    .Some(OEmbedMetadata {
+        kind
+        title
+        description
+        author_name
+        provider_name
+        thumbnail_url
+    })
+}

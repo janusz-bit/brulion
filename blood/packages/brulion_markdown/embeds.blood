@@ -1,0 +1,3123 @@
+namespace brulion_markdown
+
+// =============================================================================
+// Pure-Blood Media, Social & Developer Embed Parsers
+// (port of `rust/crates/brulion-markdown/src/{mediaembed,socialembed}.rs`)
+//
+// Linear-time, zero-recursion, zero-regex, zero `std.crypto`, zero ambient
+// authority (`caps: []`).
+//
+// Media embeds:
+//   - Vimeo, Spotify, SoundCloud, Loom
+//   - Obsidian Markdown `![](url)` / wiki `![[url|Caption]]`
+//   - Logseq `{{video url}}` (Vimeo & Loom only)
+//   - Official HTML `<iframe>` snippets (duplicate-`src` rejected)
+//   - Privacy-safe canonical embed URLs (`dnt=1` for Vimeo,
+//     `auto_play=false` for SoundCloud, never `autoplay=1`)
+//
+// Social & developer embeds:
+//   - Bluesky, Reddit, CodePen, Figma
+//   - Obsidian Markdown `![](url)` / wiki `![[url|Caption]]`
+//   - Official HTML `<iframe>` snippets (duplicate-`src` rejected)
+//   - Official HTML `<blockquote>` snippets (optional official companion
+//     `<script>` safely stripped/ignored, never executed)
+//   - Strict `http://`/`https://` link allowlist (rejects `javascript:`,
+//     `data:`, `vbscript:`), `<script>`/`<style>` stripping, Polish UTF-8
+//     preservation (`ąćęłńóśźż`).
+// =============================================================================
+
+pub const MAX_OPEN_TAG_BYTES: u64 = 4096u64
+pub const MAX_EMBED_BYTES: u64 = 8192u64
+pub const MAX_IFRAME_EMBED_BYTES: u64 = 8192u64
+pub const MAX_BLOCKQUOTE_EMBED_BYTES: u64 = 65536u64
+pub const MAX_SOUNDCLOUD_SLUG_LEN: u64 = 128u64
+pub const MAX_EMBED_SLUG_LEN: u64 = 128u64
+pub const MAX_EMBED_START_SECONDS: u32 = 86400u32
+
+// ---- Media Embed Types ------------------------------------------------------
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum MediaEmbedProvider {
+    Vimeo
+    Spotify
+    SoundCloud
+    Loom
+}
+
+pub fn MediaEmbedProvider.as_str(p: MediaEmbedProvider) -> str {
+    match p {
+        .Vimeo => "vimeo"
+        .Spotify => "spotify"
+        .SoundCloud => "soundcloud"
+        .Loom => "loom"
+    }
+}
+
+pub fn MediaEmbedProvider.display_name(p: MediaEmbedProvider) -> str {
+    match p {
+        .Vimeo => "Vimeo"
+        .Spotify => "Spotify"
+        .SoundCloud => "SoundCloud"
+        .Loom => "Loom"
+    }
+}
+
+pub fn MediaEmbedProvider.is_video(p: MediaEmbedProvider) -> bool {
+    match p {
+        .Vimeo => true
+        .Loom => true
+        .Spotify => false
+        .SoundCloud => false
+    }
+}
+
+pub fn MediaEmbedProvider.is_audio(p: MediaEmbedProvider) -> bool {
+    match p {
+        .Spotify => true
+        .SoundCloud => true
+        .Vimeo => false
+        .Loom => false
+    }
+}
+
+pub fn MediaEmbedProvider.supports_video_macro(p: MediaEmbedProvider) -> bool {
+    match p {
+        .Vimeo => true
+        .Loom => true
+        .Spotify => false
+        .SoundCloud => false
+    }
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum MediaEmbedSourceKind {
+    Html
+    MarkdownImage
+    Macro
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MediaEmbedUrl {
+    pub provider: MediaEmbedProvider
+    pub item_id: str
+    pub resource_kind: str
+    pub start_seconds: Option<u32>
+    pub canonical_url: str
+    pub embed_url: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MediaEmbed {
+    pub provider: MediaEmbedProvider
+    pub source_kind: MediaEmbedSourceKind
+    pub item_id: str
+    pub resource_kind: str
+    pub url: str
+    pub embed_url: str
+    pub caption: Option<str>
+    pub start_seconds: Option<u32>
+}
+
+// ---- Social & Developer Embed Types -----------------------------------------
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SocialEmbedProvider {
+    Bluesky
+    Reddit
+    CodePen
+    Figma
+}
+
+pub fn SocialEmbedProvider.as_str(p: SocialEmbedProvider) -> str {
+    match p {
+        .Bluesky => "bluesky"
+        .Reddit => "reddit"
+        .CodePen => "codepen"
+        .Figma => "figma"
+    }
+}
+
+pub fn SocialEmbedProvider.display_name(p: SocialEmbedProvider) -> str {
+    match p {
+        .Bluesky => "Bluesky"
+        .Reddit => "Reddit"
+        .CodePen => "CodePen"
+        .Figma => "Figma"
+    }
+}
+
+pub fn SocialEmbedProvider.is_social(p: SocialEmbedProvider) -> bool {
+    match p {
+        .Bluesky => true
+        .Reddit => true
+        .CodePen => false
+        .Figma => false
+    }
+}
+
+pub fn SocialEmbedProvider.is_developer(p: SocialEmbedProvider) -> bool {
+    match p {
+        .CodePen => true
+        .Figma => true
+        .Bluesky => false
+        .Reddit => false
+    }
+}
+
+pub fn SocialEmbedProvider.embed_origin(p: SocialEmbedProvider) -> str {
+    match p {
+        .Bluesky => "https://embed.bsky.app"
+        .Reddit => "https://embed.reddit.com"
+        .CodePen => "https://codepen.io"
+        .Figma => "https://embed.figma.com"
+    }
+}
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum SocialEmbedSourceKind {
+    Html
+    MarkdownImage
+}
+
+@derive(Eq, Show, std.Json)
+pub enum SocialEmbedRun {
+    Text(str)
+    Link { label: str, href: str }
+    Break
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SocialEmbedUrl {
+    pub provider: SocialEmbedProvider
+    pub item_id: str
+    pub resource_kind: str
+    pub author_handle: Option<str>
+    pub community: Option<str>
+    pub canonical_url: str
+    pub embed_url: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SocialEmbed {
+    pub provider: SocialEmbedProvider
+    pub source_kind: SocialEmbedSourceKind
+    pub item_id: str
+    pub resource_kind: str
+    pub url: str
+    pub embed_url: str
+    pub title: Option<str>
+    pub author_name: Option<str>
+    pub author_handle: Option<str>
+    pub community: Option<str>
+    pub date_label: Option<str>
+    pub lang: Option<str>
+    pub dir: Option<str>
+    pub caption: Option<str>
+    pub paragraphs: Vec<Vec<SocialEmbedRun>>
+}
+
+// ---- Shared Low-Level Byte & ASCII Helpers ----------------------------------
+
+priv struct EmParsedHttpUrl {
+    host: str
+    segments: Vec<str>
+    query: Option<str>
+    fragment: Option<str>
+}
+
+priv struct EmAttr {
+    key: str
+    value: str
+}
+
+priv struct EmTagOpen {
+    attrs: Vec<EmAttr>
+    end_pos: u64
+    self_closing: bool
+}
+
+@derive(Copy)
+priv struct EmTagClose {
+    start_pos: u64
+    end_pos: u64
+}
+
+priv struct EmAnchorHit {
+    start: u64
+    href: str
+    label: str
+}
+
+priv fn em_is_ascii_ws(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 11u8 || ch == 12u8 || ch == 13u8
+}
+
+priv fn em_is_ascii_digit(ch: u8) -> bool {
+    ch >= 48u8 && ch <= 57u8
+}
+
+priv fn em_is_ascii_alpha(ch: u8) -> bool {
+    (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8)
+}
+
+priv fn em_is_ascii_alnum(ch: u8) -> bool {
+    em_is_ascii_alpha(ch) || em_is_ascii_digit(ch)
+}
+
+priv fn em_is_ascii_hex(ch: u8) -> bool {
+    em_is_ascii_digit(ch) || (ch >= 65u8 && ch <= 70u8) || (ch >= 97u8 && ch <= 102u8)
+}
+
+priv fn em_ascii_lower_byte(ch: u8) -> u8 {
+    if ch >= 65u8 && ch <= 90u8 { ch + 32u8 } else { ch }
+}
+
+priv fn em_to_ascii_lower(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() {
+        out.push_byte(em_ascii_lower_byte(b[i]))
+    }
+    out.to_str() ?? ""
+}
+
+priv fn em_slice(s: str, lo: u64, hi: u64) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let a = if lo > n { n } else { lo }
+    let z = if hi > n { n } else { hi }
+    if z <= a {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(z - a)
+    for i in a..z {
+        out.push_byte(b[i])
+    }
+    out.to_str() ?? ""
+}
+
+priv fn em_find_byte(s: str, from: u64, needle: u8) -> Option<u64> {
+    let b: [u8] = s
+    let i = from
+    while i < b.len() {
+        if b[i] == needle {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn em_find_bytes_ci(s: str, from: u64, needle_lower: str) -> Option<u64> {
+    let hb: [u8] = s
+    let nb: [u8] = needle_lower
+    if nb.is_empty() || from + nb.len() > hb.len() {
+        return .None
+    }
+    let limit = hb.len() - nb.len()
+    let first = nb[0u64]
+    let i = from
+    while i <= limit {
+        if em_ascii_lower_byte(hb[i]) == first {
+            let ok = true
+            let k = 1u64
+            while k < nb.len() {
+                if em_ascii_lower_byte(hb[i + k]) != nb[k] {
+                    ok = false
+                    break
+                }
+                k = k + 1u64
+            }
+            if ok {
+                return .Some(i)
+            }
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn em_starts_with_ci(s: str, prefix_lower: str) -> bool {
+    let sb: [u8] = s
+    let pb: [u8] = prefix_lower
+    if sb.len() < pb.len() {
+        return false
+    }
+    for i in 0..pb.len() {
+        if em_ascii_lower_byte(sb[i]) != pb[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn em_strip_prefix_ci(s: str, prefix_lower: str) -> Option<str> {
+    if !em_starts_with_ci(s, prefix_lower) {
+        return .None
+    }
+    .Some(em_slice(s, prefix_lower.len(), s.len()))
+}
+
+priv fn em_eq_ci(a: str, b_lower: str) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b_lower
+    if ab.len() != bb.len() {
+        return false
+    }
+    for i in 0..ab.len() {
+        if em_ascii_lower_byte(ab[i]) != bb[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn em_trim_spaces_tabs(s: str) -> str {
+    let b: [u8] = s
+    let lo = 0u64
+    let hi = b.len()
+    while lo < hi && (b[lo] == 32u8 || b[lo] == 9u8) {
+        lo = lo + 1u64
+    }
+    while hi > lo && (b[hi - 1u64] == 32u8 || b[hi - 1u64] == 9u8) {
+        hi = hi - 1u64
+    }
+    em_slice(s, lo, hi)
+}
+
+priv fn em_trim_ascii_start(s: str) -> str {
+    let b: [u8] = s
+    let lo = 0u64
+    while lo < b.len() && em_is_ascii_ws(b[lo]) {
+        lo = lo + 1u64
+    }
+    em_slice(s, lo, b.len())
+}
+
+priv fn em_trim_ascii_end(s: str) -> str {
+    let b: [u8] = s
+    let hi = b.len()
+    while hi > 0u64 && em_is_ascii_ws(b[hi - 1u64]) {
+        hi = hi - 1u64
+    }
+    em_slice(s, 0u64, hi)
+}
+
+priv fn em_has_ws_or_ctrl(s: str) -> bool {
+    for cp in s.chars() {
+        if cp < 32u32 || cp == 127u32 || (cp >= 128u32 && cp <= 159u32) {
+            return true
+        }
+        if cp == 32u32 || cp == 160u32 || (cp >= 8192u32 && cp <= 8202u32) || cp == 12288u32 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn em_trim_end_char(s: str, ch_byte: u8) -> str {
+    let b: [u8] = s
+    let hi = b.len()
+    while hi > 0u64 && b[hi - 1u64] == ch_byte {
+        hi = hi - 1u64
+    }
+    em_slice(s, 0u64, hi)
+}
+
+priv fn em_split_once_byte(s: str, sep: u8) -> Option<(str, str)> {
+    match em_find_byte(s, 0u64, sep) {
+        .Some(pos) => .Some((em_slice(s, 0u64, pos), em_slice(s, pos + 1u64, s.len())))
+        .None => .None
+    }
+}
+
+priv fn em_collapse_ws(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let pending = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if em_is_ascii_ws(ch) {
+            if out.len() > 0u64 {
+                pending = true
+            }
+        } else {
+            if pending {
+                out.push_byte(32u8)
+                pending = false
+            }
+            out.push_byte(ch)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn em_hex_nibble(ch: u8) -> Option<u8> {
+    if ch >= 48u8 && ch <= 57u8 {
+        .Some(ch - 48u8)
+    } else if ch >= 97u8 && ch <= 102u8 {
+        .Some(ch - 87u8)
+    } else if ch >= 65u8 && ch <= 70u8 {
+        .Some(ch - 55u8)
+    } else {
+        .None
+    }
+}
+
+priv fn em_parse_u32_dec(s: str) -> Option<u32> {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 10u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0..b.len() {
+        let ch = b[i]
+        if !em_is_ascii_digit(ch) {
+            return .None
+        }
+        acc = acc * 10u64 + (ch - 48u8).to_u64()
+        if acc > 4294967295u64 {
+            return .None
+        }
+    }
+    .Some(acc.to_u32())
+}
+
+priv fn em_parse_u32_hex(s: str) -> Option<u32> {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 6u64 {
+        return .None
+    }
+    let acc = 0u64
+    for i in 0..b.len() {
+        let .Some(n) = em_hex_nibble(b[i]) else {
+            return .None
+        }
+        acc = (acc << 4u64) | n.to_u64()
+    }
+    .Some(acc.to_u32())
+}
+
+priv fn em_is_nonzero_digits(s: str, max_len: u64) -> bool {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > max_len {
+        return false
+    }
+    let has_nz = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if !em_is_ascii_digit(ch) {
+            return false
+        }
+        if ch != 48u8 {
+            has_nz = true
+        }
+    }
+    has_nz
+}
+
+priv fn em_is_ascii_hex_range(s: str, min_len: u64, max_len: u64) -> bool {
+    let b: [u8] = s
+    if b.len() < min_len || b.len() > max_len {
+        return false
+    }
+    for i in 0..b.len() {
+        if !em_is_ascii_hex(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn em_is_all_alnum(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        if !em_is_ascii_alnum(b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn em_is_slug_chars(s: str) -> bool {
+    let b: [u8] = s
+    let has_alnum = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if em_is_ascii_alnum(ch) {
+            has_alnum = true
+        } else if ch != 95u8 && ch != 45u8 {
+            return false
+        }
+    }
+    has_alnum
+}
+
+priv fn em_percent_encode(input: str) -> str {
+    let hex: [u8] = "0123456789ABCDEF"
+    let b: [u8] = input
+    let out = std.bytes.Bytes.with_capacity(b.len() + 16u64)
+    for i in 0..b.len() {
+        let ch = b[i]
+        if em_is_ascii_alnum(ch) || ch == 45u8 || ch == 95u8 || ch == 46u8 || ch == 126u8 {
+            out.push_byte(ch)
+        } else {
+            out.push_byte(37u8)
+            out.push_byte(hex[(ch >> 4u8).to_u64()])
+            out.push_byte(hex[(ch & 15u8).to_u64()])
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn em_percent_decode_strict(input: str) -> Option<str> {
+    let b: [u8] = input
+    if b.is_empty() || b.len() > MAX_OPEN_TAG_BYTES {
+        return .None
+    }
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        let ch = b[i]
+        let decoded = 0u8
+        if ch == 37u8 {
+            if i + 2u64 >= b.len() {
+                return .None
+            }
+            let .Some(hi) = em_hex_nibble(b[i + 1u64]) else {
+                return .None
+            }
+            let .Some(lo) = em_hex_nibble(b[i + 2u64]) else {
+                return .None
+            }
+            decoded = (hi << 4u8) | lo
+            i = i + 3u64
+        } else {
+            decoded = ch
+            i = i + 1u64
+        }
+        // Reject NUL and ASCII control bytes.
+        if decoded < 32u8 || decoded == 127u8 {
+            return .None
+        }
+        out.push_byte(decoded)
+    }
+    try {
+        .Some(out.to_str()?)
+    } catch {
+        Malformed { .. } => .None
+    }
+}
+
+priv fn em_split_http_url(raw: str) -> Option<EmParsedHttpUrl> {
+    let trimmed = em_trim_spaces_tabs(raw.trim())
+    if trimmed.is_empty() || trimmed.len() > MAX_OPEN_TAG_BYTES || em_has_ws_or_ctrl(trimmed) {
+        return .None
+    }
+    let rest = match em_strip_prefix_ci(trimmed, "https://") {
+        .Some(r) => r
+        .None => match em_strip_prefix_ci(trimmed, "http://") {
+            .Some(r) => r
+            .None => return .None
+        }
+    }
+    let .Some(slash) = em_find_byte(rest, 0u64, 47u8) else {
+        return .None
+    }
+    let authority = em_slice(rest, 0u64, slash)
+    if authority.is_empty()
+        || authority.contains("@")
+        || authority.contains(":")
+        || authority.contains("\\")
+    {
+        return .None
+    }
+    let host = em_to_ascii_lower(authority)
+    let path_and_more = em_slice(rest, slash + 1u64, rest.len())
+
+    let before_frag = path_and_more.clone()
+    let fragment: Option<str> = .None
+    if em_split_once_byte(path_and_more, 35u8) is .Some((bf, frag)) {
+        before_frag = bf
+        fragment = .Some(frag)
+    }
+
+    let raw_path = before_frag.clone()
+    let query: Option<str> = .None
+    if em_split_once_byte(before_frag, 63u8) is .Some((rp, q)) {
+        raw_path = rp
+        query = .Some(q)
+    }
+    if raw_path.contains("\\") {
+        return .None
+    }
+    let path = em_trim_end_char(raw_path, 47u8)
+    if path.is_empty() {
+        return .None
+    }
+    let segments = path.split("/")
+    for i in 0..segments.len() {
+        if segments[i].is_empty() {
+            return .None
+        }
+    }
+    .Some(EmParsedHttpUrl { host, segments, query, fragment })
+}
+
+priv fn em_find_query_param(query: str, key_lower: str) -> Option<str> {
+    let pairs = query.split("&")
+    for i in 0..pairs.len() {
+        if em_split_once_byte(pairs[i], 61u8) is .Some((k, v)) {
+            if em_eq_ci(k, key_lower) && !v.is_empty() {
+                return .Some(v)
+            }
+        }
+    }
+    .None
+}
+
+priv fn em_is_safe_http_url(url: str) -> bool {
+    let trimmed = url.trim()
+    let rest = match em_strip_prefix_ci(trimmed, "https://") {
+        .Some(r) => r
+        .None => match em_strip_prefix_ci(trimmed, "http://") {
+            .Some(r) => r
+            .None => return false
+        }
+    }
+    if rest.is_empty() || em_has_ws_or_ctrl(trimmed) || rest.starts_with("/") {
+        return false
+    }
+    true
+}
+
+priv fn em_contains_script_marker(s: str) -> bool {
+    em_find_bytes_ci(s, 0u64, "<script") is .Some(_)
+        || em_find_bytes_ci(s, 0u64, "</script") is .Some(_)
+}
+
+// ---- Timestamp Parsing (for Vimeo & Loom `?t=` / `#t=`) ----------------------
+
+/// Parses a media start offset (`83`, `83s`, `1m23s`, `1h2m3s`, `1:23`, `1:02:03`)
+/// into seconds (`1..=86400`).
+pub fn parse_embed_timestamp(raw: str) -> Option<u32> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.len() > 24u64 {
+        return .None
+    }
+    let plain = if trimmed.ends_with("s") || trimmed.ends_with("S") {
+        em_slice(trimmed, 0u64, trimmed.len() - 1u64)
+    } else {
+        trimmed.clone()
+    }
+    if !plain.is_empty() {
+        if em_parse_u32_dec(plain) is .Some(secs) {
+            if secs >= 1u32 && secs <= MAX_EMBED_START_SECONDS {
+                return .Some(secs)
+            }
+            return .None
+        }
+    }
+    if trimmed.contains(":") {
+        let parts = trimmed.split(":")
+        let total = 0u64
+        if parts.len() == 2u64 {
+            let .Some(m) = em_parse_u32_dec(parts[0u64]) else { return .None }
+            let .Some(s) = em_parse_u32_dec(parts[1u64]) else { return .None }
+            if s >= 60u32 {
+                return .None
+            }
+            total = m.to_u64() * 60u64 + s.to_u64()
+        } else if parts.len() == 3u64 {
+            let .Some(h) = em_parse_u32_dec(parts[0u64]) else { return .None }
+            let .Some(m) = em_parse_u32_dec(parts[1u64]) else { return .None }
+            let .Some(s) = em_parse_u32_dec(parts[2u64]) else { return .None }
+            if m >= 60u32 || s >= 60u32 {
+                return .None
+            }
+            total = h.to_u64() * 3600u64 + m.to_u64() * 60u64 + s.to_u64()
+        } else {
+            return .None
+        }
+        if total >= 1u64 && total <= MAX_EMBED_START_SECONDS.to_u64() {
+            return .Some(total.to_u32())
+        }
+        return .None
+    }
+
+    // Unit form: `1h2m3s`, `1m23s`, `2m`, `1h30s`
+    let b: [u8] = trimmed
+    let i = 0u64
+    let acc = 0u64
+    let last_rank = 0u8
+    while i < b.len() {
+        let num_start = i
+        while i < b.len() && em_is_ascii_digit(b[i]) {
+            i = i + 1u64
+        }
+        if i == num_start || i >= b.len() {
+            return .None
+        }
+        let .Some(val) = em_parse_u32_dec(em_slice(trimmed, num_start, i)) else {
+            return .None
+        }
+        let unit = em_ascii_lower_byte(b[i])
+        let rank = 0u8
+        let mult = 0u64
+        if unit == 104u8 {
+            rank = 1u8
+            mult = 3600u64
+        } else if unit == 109u8 {
+            rank = 2u8
+            mult = 60u64
+        } else if unit == 115u8 {
+            rank = 3u8
+            mult = 1u64
+        } else {
+            return .None
+        }
+        if rank <= last_rank {
+            return .None
+        }
+        last_rank = rank
+        acc = acc + val.to_u64() * mult
+        if acc > MAX_EMBED_START_SECONDS.to_u64() {
+            return .None
+        }
+        i = i + 1u64
+    }
+    if acc >= 1u64 && acc <= MAX_EMBED_START_SECONDS.to_u64() {
+        .Some(acc.to_u32())
+    } else {
+        .None
+    }
+}
+
+// ---- HTML Entity Decoding & Tag Scanner (Single-Pass, Bounded) --------------
+
+priv fn em_decode_single_entity(entity: str) -> Option<u32> {
+    if entity.starts_with("#") {
+        let num = em_slice(entity, 1u64, entity.len())
+        let cp = if num.starts_with("x") || num.starts_with("X") {
+            let hex = em_slice(num, 1u64, num.len())
+            let .Some(v) = em_parse_u32_hex(hex) else { return .None }
+            v
+        } else {
+            if num.is_empty() || num.len() > 7u64 {
+                return .None
+            }
+            let .Some(v) = em_parse_u32_dec(num) else { return .None }
+            v
+        }
+        if cp == 0u32 || (cp >= 55296u32 && cp <= 57343u32) || cp > 1114111u32 {
+            return .None
+        }
+        return .Some(cp)
+    }
+    match entity {
+        "amp" => .Some(38u32)
+        "lt" => .Some(60u32)
+        "gt" => .Some(62u32)
+        "quot" => .Some(34u32)
+        "apos" => .Some(39u32)
+        "nbsp" => .Some(160u32)
+        "ndash" => .Some(8211u32)
+        "mdash" => .Some(8212u32)
+        "hellip" => .Some(8230u32)
+        "lsquo" => .Some(8216u32)
+        "rsquo" => .Some(8217u32)
+        "ldquo" => .Some(8220u32)
+        "rdquo" => .Some(8221u32)
+        "laquo" => .Some(171u32)
+        "raquo" => .Some(187u32)
+        "copy" => .Some(169u32)
+        "reg" => .Some(174u32)
+        "trade" => .Some(8482u32)
+        "middot" => .Some(183u32)
+        "bull" => .Some(8226u32)
+        _ => .None
+    }
+}
+
+priv fn em_decode_html_entities(input: str) -> str {
+    if !input.contains("&") {
+        return input.clone()
+    }
+    let b: [u8] = input
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 38u8 {
+            let lim = if i + 18u64 < b.len() { i + 18u64 } else { b.len() }
+            let semi: Option<u64> = .None
+            let j = i + 1u64
+            while j < lim {
+                if b[j] == 59u8 {
+                    semi = .Some(j)
+                    break
+                }
+                j = j + 1u64
+            }
+            if semi is .Some(sp) && sp > i + 1u64 {
+                let entity = em_slice(input, i + 1u64, sp)
+                if em_decode_single_entity(entity) is .Some(cp) {
+                    brulion_vault.push_codepoint(mut out, cp)
+                    i = sp + 1u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    out.to_str() ?? ""
+}
+
+priv fn em_attr_value(attrs: [EmAttr], key_lower: str) -> Option<str> {
+    for i in 0..attrs.len() {
+        if em_eq_ci(attrs[i].key, key_lower) {
+            return .Some(attrs[i].value.clone())
+        }
+    }
+    .None
+}
+
+priv fn em_count_attr(attrs: [EmAttr], key_lower: str) -> u64 {
+    let count = 0u64
+    for i in 0..attrs.len() {
+        if em_eq_ci(attrs[i].key, key_lower) {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+priv fn em_parse_opening_tag(s: str, from: u64, tag_lower: str) -> Option<EmTagOpen> {
+    let b: [u8] = s
+    if from >= b.len() || b[from] != 60u8 {
+        return .None
+    }
+    let name_start = from + 1u64
+    let tb: [u8] = tag_lower
+    if name_start + tb.len() >= b.len() {
+        return .None
+    }
+    for k in 0..tb.len() {
+        if em_ascii_lower_byte(b[name_start + k]) != tb[k] {
+            return .None
+        }
+    }
+    let i = name_start + tb.len()
+    let sep = b[i]
+    if !em_is_ascii_ws(sep) && sep != 62u8 && sep != 47u8 {
+        return .None
+    }
+    let limit = if from + MAX_OPEN_TAG_BYTES < b.len() {
+        from + MAX_OPEN_TAG_BYTES
+    } else {
+        b.len()
+    }
+    let attrs: Vec<EmAttr> = []
+    while i < limit {
+        while i < limit && em_is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        if i >= limit {
+            return .None
+        }
+        if b[i] == 62u8 {
+            return .Some(EmTagOpen { attrs, end_pos: i + 1u64, self_closing: false })
+        }
+        if b[i] == 47u8 && i + 1u64 < limit && b[i + 1u64] == 62u8 {
+            return .Some(EmTagOpen { attrs, end_pos: i + 2u64, self_closing: true })
+        }
+        let attr_start = i
+        while i < limit
+            && (em_is_ascii_alnum(b[i]) || b[i] == 45u8 || b[i] == 95u8 || b[i] == 58u8 || b[i] == 46u8)
+        {
+            i = i + 1u64
+        }
+        if i == attr_start {
+            return .None
+        }
+        let key = em_to_ascii_lower(em_slice(s, attr_start, i))
+        while i < limit && em_is_ascii_ws(b[i]) {
+            i = i + 1u64
+        }
+        let val = ""
+        if i < limit && b[i] == 61u8 {
+            i = i + 1u64
+            while i < limit && em_is_ascii_ws(b[i]) {
+                i = i + 1u64
+            }
+            if i >= limit {
+                return .None
+            }
+            if b[i] == 34u8 || b[i] == 39u8 {
+                let quote = b[i]
+                i = i + 1u64
+                let v_start = i
+                while i < limit && b[i] != quote {
+                    i = i + 1u64
+                }
+                if i >= limit {
+                    return .None
+                }
+                val = em_decode_html_entities(em_slice(s, v_start, i))
+                i = i + 1u64
+            } else {
+                let v_start = i
+                while i < limit
+                    && !em_is_ascii_ws(b[i])
+                    && b[i] != 62u8
+                    && b[i] != 34u8
+                    && b[i] != 39u8
+                    && b[i] != 60u8
+                    && b[i] != 96u8
+                {
+                    i = i + 1u64
+                }
+                val = em_decode_html_entities(em_slice(s, v_start, i))
+            }
+        }
+        if attrs.len() < 64u64 {
+            attrs.push(EmAttr { key, value: val })
+        }
+    }
+    .None
+}
+
+priv fn em_find_closing_tag(s: str, from: u64, limit_end: u64, tag_lower: str) -> Option<EmTagClose> {
+    let b: [u8] = s
+    let tb: [u8] = tag_lower
+    let cap = if limit_end < b.len() { limit_end } else { b.len() }
+    let i = from
+    while i + 2u64 + tb.len() < cap {
+        if b[i] == 60u8 && b[i + 1u64] == 47u8 {
+            let ok = for k in 0..tb.len() {
+                if em_ascii_lower_byte(b[i + 2u64 + k]) != tb[k] {
+                    break false
+                }
+            } else {
+                true
+            }
+            if ok {
+                let j = i + 2u64 + tb.len()
+                while j < cap && em_is_ascii_ws(b[j]) {
+                    j = j + 1u64
+                }
+                if j < cap && b[j] == 62u8 {
+                    return .Some(EmTagClose { start_pos: i, end_pos: j + 1u64 })
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn em_match_br_tag(s: str, from: u64) -> Option<u64> {
+    let b: [u8] = s
+    if from + 3u64 >= b.len() {
+        return .None
+    }
+    if b[from] != 60u8
+        || em_ascii_lower_byte(b[from + 1u64]) != 98u8
+        || em_ascii_lower_byte(b[from + 2u64]) != 114u8
+    {
+        return .None
+    }
+    let i = from + 3u64
+    while i < b.len() && em_is_ascii_ws(b[i]) {
+        i = i + 1u64
+    }
+    if i < b.len() && b[i] == 62u8 {
+        return .Some(i + 1u64)
+    }
+    if i + 1u64 < b.len() && b[i] == 47u8 && b[i + 1u64] == 62u8 {
+        return .Some(i + 2u64)
+    }
+    .None
+}
+
+priv fn em_skip_element(s: str, from: u64, limit_end: u64, tag_lower: str) -> Option<u64> {
+    let .Some(open) = em_parse_opening_tag(s, from, tag_lower) else {
+        return .None
+    }
+    if open.self_closing {
+        return .Some(open.end_pos)
+    }
+    match em_find_closing_tag(s, open.end_pos, limit_end, tag_lower) {
+        .Some(cl) => .Some(cl.end_pos)
+        .None => .Some(limit_end)
+    }
+}
+
+priv fn em_match_any_tag(s: str, from: u64, limit_end: u64) -> Option<u64> {
+    let b: [u8] = s
+    let cap = if limit_end < b.len() { limit_end } else { b.len() }
+    if from >= cap || b[from] != 60u8 {
+        return .None
+    }
+    // HTML comment <!-- ... -->
+    if from + 4u64 <= cap
+        && b[from + 1u64] == 33u8
+        && b[from + 2u64] == 45u8
+        && b[from + 3u64] == 45u8
+    {
+        let j = from + 4u64
+        while j + 2u64 < cap {
+            if b[j] == 45u8 && b[j + 1u64] == 45u8 && b[j + 2u64] == 62u8 {
+                return .Some(j + 3u64)
+            }
+            j = j + 1u64
+        }
+        return .None
+    }
+    let i = from + 1u64
+    if i < cap && b[i] == 47u8 {
+        i = i + 1u64
+    }
+    if i >= cap || !em_is_ascii_alpha(b[i]) {
+        return .None
+    }
+    let tag_lim = if from + MAX_OPEN_TAG_BYTES < cap {
+        from + MAX_OPEN_TAG_BYTES
+    } else {
+        cap
+    }
+    let quote = 0u8
+    while i < tag_lim {
+        let ch = b[i]
+        if quote != 0u8 {
+            if ch == quote {
+                quote = 0u8
+            }
+        } else if ch == 34u8 || ch == 39u8 {
+            quote = ch
+        } else if ch == 62u8 {
+            return .Some(i + 1u64)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn em_strip_tags_and_decode(s: str, lo: u64, hi: u64) -> str {
+    let b: [u8] = s
+    let cap = if hi < b.len() { hi } else { b.len() }
+    let out = std.bytes.Bytes.with_capacity(if cap > lo { cap - lo } else { 0u64 })
+    let i = lo
+    while i < cap {
+        if b[i] == 60u8 {
+            if em_skip_element(s, i, cap, "script") is .Some(next_i) {
+                i = next_i
+                continue
+            }
+            if em_skip_element(s, i, cap, "style") is .Some(next_i) {
+                i = next_i
+                continue
+            }
+            if em_match_any_tag(s, i, cap) is .Some(next_i) {
+                i = next_i
+                continue
+            }
+        }
+        out.push_byte(b[i])
+        i = i + 1u64
+    }
+    em_decode_html_entities(out.to_str() ?? "")
+}
+
+priv fn em_has_class_token(attrs: [EmAttr], token_lower: str) -> bool {
+    let .Some(cls) = em_attr_value(attrs, "class") else {
+        return false
+    }
+    let parts = cls.split(" ")
+    for i in 0..parts.len() {
+        let tok = parts[i].trim()
+        if !tok.is_empty() && em_eq_ci(tok, token_lower) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn em_clean_embed_caption(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    // Strip trailing Obsidian size suffix `|640x360` or `|640`.
+    let parts = trimmed.split("|")
+    if parts.len() >= 2u64 {
+        let last = parts[parts.len() - 1u64].trim()
+        if em_looks_like_embed_size(last) {
+            let rebuilt = std.bytes.Bytes.new()
+            for i in 0..(parts.len() - 1u64) {
+                if i > 0u64 {
+                    rebuilt.push_byte(124u8)
+                }
+                rebuilt.push_str(parts[i])
+            }
+            let base = (rebuilt.to_str() ?? "").trim()
+            if base.is_empty() {
+                return .None
+            }
+            return .Some(base)
+        }
+    }
+    .Some(trimmed)
+}
+
+priv fn em_looks_like_embed_size(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    if em_split_once_byte(s, 120u8) is .Some((w, h)) {
+        return em_is_nonzero_digits(w, 6u64) && em_is_nonzero_digits(h, 6u64)
+    }
+    em_is_nonzero_digits(s, 6u64)
+}
+
+priv fn em_find_unescaped_close_bracket(s: str, from: u64) -> Option<u64> {
+    let b: [u8] = s
+    let i = from
+    while i < b.len() {
+        if b[i] == 92u8 {
+            i = i + 2u64
+            continue
+        }
+        if b[i] == 93u8 {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn em_extract_md_image_url(dest_inner: str) -> Option<str> {
+    let d = dest_inner.trim()
+    if d.is_empty() {
+        return .None
+    }
+    if d.starts_with("<") {
+        let .Some(gt) = em_find_byte(d, 1u64, 62u8) else {
+            return .None
+        }
+        let inner = em_slice(d, 1u64, gt).trim()
+        if inner.is_empty() {
+            return .None
+        }
+        return .Some(inner)
+    }
+    // Strip optional `"title"` or `'title'` after whitespace.
+    let b: [u8] = d
+    let i = 0u64
+    while i < b.len() && !em_is_ascii_ws(b[i]) {
+        i = i + 1u64
+    }
+    let url = em_slice(d, 0u64, i)
+    if url.is_empty() {
+        .None
+    } else {
+        .Some(url)
+    }
+}
+
+priv fn em_normalize_iframe_src(raw_src: str) -> str {
+    let trimmed = raw_src.trim()
+    if trimmed.starts_with("//") {
+        let rest = em_slice(trimmed, 2u64, trimmed.len())
+        "https://${rest}"
+    } else {
+        trimmed
+    }
+}
+
+// =============================================================================
+// Part 1: Media Embeds (Vimeo, Spotify, SoundCloud, Loom)
+// =============================================================================
+
+/// Parses a Vimeo video URL (`dnt=1`, never `autoplay=1`).
+pub fn parse_vimeo_url(raw: str) -> Option<MediaEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    let is_player = url.host == "player.vimeo.com"
+    let is_web = url.host == "vimeo.com" || url.host == "www.vimeo.com"
+    if !is_player && !is_web {
+        return .None
+    }
+    let segs = url.segments
+    let id_raw = ""
+    let path_hash: Option<str> = .None
+    if is_player {
+        if segs.len() == 2u64 && em_eq_ci(segs[0u64], "video") {
+            id_raw = segs[1u64].clone()
+        } else {
+            return .None
+        }
+    } else {
+        if segs.len() == 1u64 {
+            id_raw = segs[0u64].clone()
+        } else if segs.len() == 2u64 && em_eq_ci(segs[0u64], "video") {
+            id_raw = segs[1u64].clone()
+        } else if segs.len() == 2u64 {
+            id_raw = segs[0u64].clone()
+            path_hash = .Some(segs[1u64].clone())
+        } else if segs.len() == 3u64 && em_eq_ci(segs[0u64], "manage") && em_eq_ci(segs[1u64], "videos") {
+            id_raw = segs[2u64].clone()
+        } else if segs.len() == 4u64 && em_eq_ci(segs[0u64], "manage") && em_eq_ci(segs[1u64], "videos") {
+            id_raw = segs[2u64].clone()
+            path_hash = .Some(segs[3u64].clone())
+        } else {
+            return .None
+        }
+    }
+    if !em_is_nonzero_digits(id_raw, 20u64) {
+        return .None
+    }
+    let privacy_hash: Option<str> = match path_hash {
+        .Some(h) => if em_is_ascii_hex_range(h, 6u64, 32u64) {
+            .Some(em_to_ascii_lower(h))
+        } else {
+            return .None
+        }
+        .None => match url.query {
+            .Some(q) => match em_find_query_param(q, "h") {
+                .Some(h) => if em_is_ascii_hex_range(h, 6u64, 32u64) {
+                    .Some(em_to_ascii_lower(h))
+                } else {
+                    .None
+                }
+                .None => .None
+            }
+            .None => .None
+        }
+    }
+
+    let start_raw: Option<str> = .None
+    if url.fragment is .Some(frag) {
+        start_raw = em_find_query_param(frag, "t")
+    }
+    if start_raw is .None && url.query is .Some(q) {
+        start_raw = em_find_query_param(q, "t")
+    }
+    let start_seconds: Option<u32> = match start_raw {
+        .Some(t) => parse_embed_timestamp(t)
+        .None => .None
+    }
+
+    let canonical_url = "https://vimeo.com/${id_raw}"
+    let embed_url = "https://player.vimeo.com/video/${id_raw}?"
+    if privacy_hash is .Some(h) {
+        canonical_url = "${canonical_url}/${h}"
+        embed_url = "${embed_url}h=${h}&"
+    }
+    embed_url = "${embed_url}dnt=1"
+    if start_seconds is .Some(secs) {
+        canonical_url = "${canonical_url}#t=${secs}s"
+        embed_url = "${embed_url}#t=${secs}s"
+    }
+
+    .Some(MediaEmbedUrl {
+        provider: .Vimeo
+        item_id: id_raw
+        resource_kind: "video"
+        start_seconds
+        canonical_url
+        embed_url
+    })
+}
+
+priv fn em_is_spotify_intl(s: str) -> bool {
+    let .Some(rest) = em_strip_prefix_ci(s, "intl-") else {
+        return false
+    }
+    let b: [u8] = rest
+    if b.len() < 2u64 || b.len() > 12u64 {
+        return false
+    }
+    if b[0u64] == 45u8 || b[b.len() - 1u64] == 45u8 {
+        return false
+    }
+    for i in 0..b.len() {
+        if !em_is_ascii_alnum(b[i]) && b[i] != 45u8 {
+            return false
+        }
+    }
+    true
+}
+
+/// Parses a Spotify track, album, playlist, episode, or show URL.
+pub fn parse_spotify_url(raw: str) -> Option<MediaEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    if url.host != "open.spotify.com" {
+        return .None
+    }
+    let segs = url.segments
+    let kind_raw = ""
+    let id_raw = ""
+    let podcast_only = false
+    if segs.len() == 2u64 {
+        kind_raw = segs[0u64].clone()
+        id_raw = segs[1u64].clone()
+    } else if segs.len() == 3u64 && em_eq_ci(segs[0u64], "embed") {
+        kind_raw = segs[1u64].clone()
+        id_raw = segs[2u64].clone()
+    } else if segs.len() == 3u64 && em_eq_ci(segs[0u64], "embed-podcast") {
+        kind_raw = segs[1u64].clone()
+        id_raw = segs[2u64].clone()
+        podcast_only = true
+    } else if segs.len() == 3u64 && em_is_spotify_intl(segs[0u64]) {
+        kind_raw = segs[1u64].clone()
+        id_raw = segs[2u64].clone()
+    } else {
+        return .None
+    }
+    let kind = em_to_ascii_lower(kind_raw)
+    let allowed = if podcast_only {
+        kind == "episode" || kind == "show"
+    } else {
+        kind == "track" || kind == "album" || kind == "playlist" || kind == "episode" || kind == "show"
+    }
+    if !allowed {
+        return .None
+    }
+    if id_raw.len() != 22u64 || !em_is_all_alnum(id_raw) {
+        return .None
+    }
+    let start_seconds: Option<u32> = match url.query {
+        .Some(q) => match em_find_query_param(q, "t") {
+            .Some(t) => parse_embed_timestamp(t)
+            .None => .None
+        }
+        .None => .None
+    }
+    let canonical_url = "https://open.spotify.com/${kind}/${id_raw}"
+    let embed_url = "https://open.spotify.com/embed/${kind}/${id_raw}"
+    if start_seconds is .Some(secs) {
+        canonical_url = "${canonical_url}?t=${secs}"
+        embed_url = "${embed_url}?t=${secs}"
+    }
+    .Some(MediaEmbedUrl {
+        provider: .Spotify
+        item_id: id_raw
+        resource_kind: kind
+        start_seconds
+        canonical_url
+        embed_url
+    })
+}
+
+priv fn em_is_valid_soundcloud_slug(s: str) -> bool {
+    !s.is_empty() && s.len() <= MAX_SOUNDCLOUD_SLUG_LEN && em_is_slug_chars(s)
+}
+
+priv fn em_is_reserved_soundcloud_root(s: str) -> bool {
+    let lo = em_to_ascii_lower(s)
+    match lo {
+        "discover" | "search" | "stream" | "upload" | "settings" | "pages" | "you"
+        | "charts" | "stations" | "people" | "messages" | "notifications" | "signin"
+        | "signup" | "logout" | "jobs" | "imprint" | "terms-of-use" | "mobile"
+        | "pro" | "go" | "creators" => true
+        _ => false
+    }
+}
+
+priv fn em_is_reserved_soundcloud_user_tab(s: str) -> bool {
+    let lo = em_to_ascii_lower(s)
+    match lo {
+        "likes" | "tracks" | "albums" | "sets" | "reposts" | "followers"
+        | "following" | "popular-tracks" | "comments" | "recommended" => true
+        _ => false
+    }
+}
+
+priv fn em_parse_soundcloud_web_path(segs: [str]) -> Option<MediaEmbedUrl> {
+    let resource_kind = ""
+    let item_id = ""
+    if segs.len() == 2u64 {
+        let user = segs[0u64]
+        let track = segs[1u64]
+        if !em_is_valid_soundcloud_slug(user)
+            || em_is_reserved_soundcloud_root(user)
+            || !em_is_valid_soundcloud_slug(track)
+            || em_is_reserved_soundcloud_user_tab(track)
+        {
+            return .None
+        }
+        resource_kind = "track"
+        item_id = "${user}/${track}"
+    } else if segs.len() == 3u64 && em_eq_ci(segs[1u64], "sets") {
+        let user = segs[0u64]
+        let set_slug = segs[2u64]
+        if !em_is_valid_soundcloud_slug(user)
+            || em_is_reserved_soundcloud_root(user)
+            || !em_is_valid_soundcloud_slug(set_slug)
+        {
+            return .None
+        }
+        resource_kind = "set"
+        item_id = "${user}/sets/${set_slug}"
+    } else {
+        return .None
+    }
+    let canonical_url = "https://soundcloud.com/${item_id}"
+    let encoded = em_percent_encode(canonical_url)
+    let embed_url = "https://w.soundcloud.com/player/?url=${encoded}&auto_play=false"
+    .Some(MediaEmbedUrl {
+        provider: .SoundCloud
+        item_id
+        resource_kind
+        start_seconds: .None
+        canonical_url
+        embed_url
+    })
+}
+
+priv fn em_parse_soundcloud_inner(raw_inner: str) -> Option<MediaEmbedUrl> {
+    let .Some(inner) = em_split_http_url(raw_inner) else { return .None }
+    if inner.host == "soundcloud.com"
+        || inner.host == "www.soundcloud.com"
+        || inner.host == "m.soundcloud.com"
+    {
+        return em_parse_soundcloud_web_path(inner.segments)
+    }
+    if inner.host == "api.soundcloud.com" && inner.segments.len() == 2u64 {
+        let seg = inner.segments[0u64]
+        let id_raw = inner.segments[1u64]
+        let prefix = ""
+        let resource_kind = ""
+        if em_eq_ci(seg, "tracks") {
+            prefix = "tracks"
+            resource_kind = "track"
+        } else if em_eq_ci(seg, "playlists") {
+            prefix = "playlists"
+            resource_kind = "set"
+        } else {
+            return .None
+        }
+        if !em_is_nonzero_digits(id_raw, 20u64) {
+            return .None
+        }
+        let item_id = "${prefix}/${id_raw}"
+        let api_url = "https://api.soundcloud.com/${item_id}"
+        let encoded = em_percent_encode(api_url)
+        let embed_url = "https://w.soundcloud.com/player/?url=${encoded}&auto_play=false"
+        return .Some(MediaEmbedUrl {
+            provider: .SoundCloud
+            item_id
+            resource_kind
+            start_seconds: .None
+            canonical_url: embed_url.clone()
+            embed_url
+        })
+    }
+    .None
+}
+
+/// Parses a SoundCloud track/set URL or `w.soundcloud.com/player/?url=...` URL
+/// (`auto_play=false`, inner `url` decoded strictly once).
+pub fn parse_soundcloud_url(raw: str) -> Option<MediaEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    if url.host == "soundcloud.com"
+        || url.host == "www.soundcloud.com"
+        || url.host == "m.soundcloud.com"
+    {
+        return em_parse_soundcloud_web_path(url.segments)
+    }
+    if url.host == "w.soundcloud.com"
+        && url.segments.len() == 1u64
+        && em_eq_ci(url.segments[0u64], "player")
+    {
+        let .Some(q) = url.query else { return .None }
+        let .Some(encoded_target) = em_find_query_param(q, "url") else { return .None }
+        let .Some(decoded_target) = em_percent_decode_strict(encoded_target) else { return .None }
+        return em_parse_soundcloud_inner(decoded_target)
+    }
+    .None
+}
+
+/// Parses a Loom video URL (`loom.com/share/<32-hex>` or `loom.com/embed/<32-hex>`).
+pub fn parse_loom_url(raw: str) -> Option<MediaEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    if url.host != "loom.com" && url.host != "www.loom.com" {
+        return .None
+    }
+    if url.segments.len() != 2u64 {
+        return .None
+    }
+    let kind = url.segments[0u64]
+    let id_raw = url.segments[1u64]
+    if !em_eq_ci(kind, "share") && !em_eq_ci(kind, "embed") {
+        return .None
+    }
+    if !em_is_ascii_hex_range(id_raw, 32u64, 32u64) {
+        return .None
+    }
+    let item_id = em_to_ascii_lower(id_raw)
+    let start_raw: Option<str> = .None
+    if url.query is .Some(q) {
+        start_raw = em_find_query_param(q, "t")
+    }
+    if start_raw is .None && url.fragment is .Some(frag) {
+        start_raw = em_find_query_param(frag, "t")
+    }
+    let start_seconds: Option<u32> = match start_raw {
+        .Some(t) => parse_embed_timestamp(t)
+        .None => .None
+    }
+    let canonical_url = "https://www.loom.com/share/${item_id}"
+    let embed_url = "https://www.loom.com/embed/${item_id}"
+    if start_seconds is .Some(secs) {
+        canonical_url = "${canonical_url}?t=${secs}"
+        embed_url = "${embed_url}?t=${secs}"
+    }
+    .Some(MediaEmbedUrl {
+        provider: .Loom
+        item_id
+        resource_kind: "video"
+        start_seconds
+        canonical_url
+        embed_url
+    })
+}
+
+/// Parses a URL for Vimeo, Spotify, SoundCloud, or Loom.
+pub fn parse_media_embed_url(raw: str) -> Option<MediaEmbedUrl> {
+    if parse_vimeo_url(raw) is .Some(v) {
+        return .Some(v)
+    }
+    if parse_spotify_url(raw) is .Some(s) {
+        return .Some(s)
+    }
+    if parse_soundcloud_url(raw) is .Some(sc) {
+        return .Some(sc)
+    }
+    parse_loom_url(raw)
+}
+
+pub fn is_media_embed_url(raw: str) -> bool {
+    parse_media_embed_url(raw) is .Some(_)
+}
+
+priv fn em_is_generic_media_title(title: str) -> bool {
+    let lo = em_to_ascii_lower(title.trim())
+    match lo {
+        "vimeo video player" | "spotify embed" | "spotify" | "soundcloud"
+        | "soundcloud player" | "loom video player" => true
+        _ => false
+    }
+}
+
+/// Parses an official Vimeo, Spotify, SoundCloud, or Loom HTML `<iframe>` embed snippet.
+pub fn parse_media_embed_html(input: str) -> Option<MediaEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_EMBED_BYTES {
+        return .None
+    }
+    let .Some(open) = em_parse_opening_tag(trimmed, 0u64, "iframe") else {
+        return .None
+    }
+    if em_count_attr(open.attrs, "src") != 1u64 {
+        return .None
+    }
+    for i in 0..open.attrs.len() {
+        if em_contains_script_marker(open.attrs[i].value) {
+            return .None
+        }
+    }
+    let tail = em_slice(trimmed, open.end_pos, trimmed.len()).trim()
+    if tail.is_empty() {
+        if !open.self_closing {
+            return .None
+        }
+    } else {
+        if open.self_closing {
+            return .None
+        }
+        let .Some(cl) = em_find_closing_tag(tail, 0u64, tail.len(), "iframe") else {
+            return .None
+        }
+        let inner = em_slice(tail, 0u64, cl.start_pos)
+        let after = em_slice(tail, cl.end_pos, tail.len()).trim()
+        if inner.contains("<") || !after.is_empty() {
+            return .None
+        }
+    }
+    let .Some(raw_src) = em_attr_value(open.attrs, "src") else { return .None }
+    let .Some(parsed) = parse_media_embed_url(em_normalize_iframe_src(raw_src)) else {
+        return .None
+    }
+    let caption: Option<str> = match em_attr_value(open.attrs, "title") {
+        .Some(t) => {
+            let cleaned = t.trim()
+            if cleaned.is_empty() || em_is_generic_media_title(cleaned) {
+                .None
+            } else {
+                .Some(cleaned)
+            }
+        }
+        .None => .None
+    }
+    .Some(MediaEmbed {
+        provider: parsed.provider
+        source_kind: .Html
+        item_id: parsed.item_id
+        resource_kind: parsed.resource_kind
+        url: parsed.canonical_url
+        embed_url: parsed.embed_url
+        caption
+        start_seconds: parsed.start_seconds
+    })
+}
+
+/// Parses an Obsidian-compatible standalone `![](url)` or `![[url|Caption]]` media embed.
+pub fn parse_media_embed_markdown_image(input: str) -> Option<MediaEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.contains("\n") || trimmed.len() > MAX_OPEN_TAG_BYTES {
+        return .None
+    }
+    if trimmed.starts_with("![[") && trimmed.ends_with("]]") && trimmed.len() >= 5u64 {
+        let inner = em_slice(trimmed, 3u64, trimmed.len() - 2u64)
+        if inner.contains("]]") || inner.contains("[[") {
+            return .None
+        }
+        let (raw_url, raw_display) = match em_split_once_byte(inner, 124u8) {
+            .Some((u, d)) => (u.trim(), d.trim())
+            .None => (inner.trim(), "")
+        }
+        let .Some(parsed) = parse_media_embed_url(raw_url) else { return .None }
+        return .Some(MediaEmbed {
+            provider: parsed.provider
+            source_kind: .MarkdownImage
+            item_id: parsed.item_id
+            resource_kind: parsed.resource_kind
+            url: parsed.canonical_url
+            embed_url: parsed.embed_url
+            caption: em_clean_embed_caption(raw_display)
+            start_seconds: parsed.start_seconds
+        })
+    }
+    if !trimmed.starts_with("![") || !trimmed.ends_with(")") {
+        return .None
+    }
+    let .Some(close_br) = em_find_unescaped_close_bracket(trimmed, 2u64) else {
+        return .None
+    }
+    let tb: [u8] = trimmed
+    if close_br + 1u64 >= tb.len() || tb[close_br + 1u64] != 40u8 {
+        return .None
+    }
+    let alt = em_slice(trimmed, 2u64, close_br)
+    let dest_inner = em_slice(trimmed, close_br + 2u64, tb.len() - 1u64).trim()
+    let .Some(raw_url) = em_extract_md_image_url(dest_inner) else { return .None }
+    let .Some(parsed) = parse_media_embed_url(raw_url) else { return .None }
+    .Some(MediaEmbed {
+        provider: parsed.provider
+        source_kind: .MarkdownImage
+        item_id: parsed.item_id
+        resource_kind: parsed.resource_kind
+        url: parsed.canonical_url
+        embed_url: parsed.embed_url
+        caption: em_clean_embed_caption(alt)
+        start_seconds: parsed.start_seconds
+    })
+}
+
+/// Parses a Logseq-style `{{video <url>}}` macro embed (Vimeo and Loom only).
+pub fn parse_media_embed_macro(input: str) -> Option<MediaEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.contains("\n") || trimmed.len() > MAX_OPEN_TAG_BYTES {
+        return .None
+    }
+    if !trimmed.starts_with("{{") || !trimmed.ends_with("}}") || trimmed.len() < 4u64 {
+        return .None
+    }
+    let inner = em_slice(trimmed, 2u64, trimmed.len() - 2u64).trim()
+    let .Some(after_head) = em_strip_prefix_ci(inner, "video") else { return .None }
+    let ab: [u8] = after_head
+    if ab.is_empty() || !em_is_ascii_ws(ab[0u64]) {
+        return .None
+    }
+    let raw_url = after_head.trim()
+    if raw_url.is_empty() || em_has_ws_or_ctrl(raw_url) {
+        return .None
+    }
+    let .Some(parsed) = parse_media_embed_url(raw_url) else { return .None }
+    if !MediaEmbedProvider.supports_video_macro(parsed.provider) {
+        return .None
+    }
+    .Some(MediaEmbed {
+        provider: parsed.provider
+        source_kind: .Macro
+        item_id: parsed.item_id
+        resource_kind: parsed.resource_kind
+        url: parsed.canonical_url
+        embed_url: parsed.embed_url
+        caption: .None
+        start_seconds: parsed.start_seconds
+    })
+}
+
+/// Parses a media embed from HTML `<iframe>`, Markdown/wiki image, or Logseq `{{video url}}`.
+pub fn parse_media_embed(input: str) -> Option<MediaEmbed> {
+    if parse_media_embed_html(input) is .Some(e) {
+        return .Some(e)
+    }
+    if parse_media_embed_markdown_image(input) is .Some(e) {
+        return .Some(e)
+    }
+    parse_media_embed_macro(input)
+}
+
+// =============================================================================
+// Part 2: Social & Developer Embeds (Bluesky, Reddit, CodePen, Figma)
+// =============================================================================
+
+priv fn em_is_valid_bsky_handle(s: str) -> bool {
+    let sb: [u8] = s
+    if sb.len() < 3u64 || sb.len() > 253u64 || !s.contains(".") {
+        return false
+    }
+    let labels = s.split(".")
+    if labels.len() < 2u64 {
+        return false
+    }
+    for i in 0..labels.len() {
+        let lbl = labels[i]
+        let lb: [u8] = lbl
+        if lb.is_empty() || lb.len() > 63u64 {
+            return false
+        }
+        if lb[0u64] == 45u8 || lb[lb.len() - 1u64] == 45u8 {
+            return false
+        }
+        for j in 0..lb.len() {
+            if !em_is_ascii_alnum(lb[j]) && lb[j] != 45u8 {
+                return false
+            }
+        }
+        if i + 1u64 == labels.len() && !em_is_ascii_alpha(lb[0u64]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn em_is_valid_bsky_did(s: str) -> bool {
+    if em_strip_prefix_ci(s, "did:plc:") is .Some(plc) {
+        let pb: [u8] = plc
+        if pb.len() < 10u64 || pb.len() > 64u64 {
+            return false
+        }
+        for i in 0..pb.len() {
+            let ch = pb[i]
+            if !((ch >= 97u8 && ch <= 122u8) || em_is_ascii_digit(ch)) {
+                return false
+            }
+        }
+        return true
+    }
+    if em_strip_prefix_ci(s, "did:web:") is .Some(dom) {
+        return em_is_valid_bsky_handle(dom)
+    }
+    false
+}
+
+priv fn em_is_valid_bsky_actor(s: str) -> bool {
+    em_is_valid_bsky_did(s) || em_is_valid_bsky_handle(s)
+}
+
+priv fn em_is_valid_bsky_rkey(s: str) -> bool {
+    let sb: [u8] = s
+    sb.len() >= 1u64 && sb.len() <= 64u64 && em_is_slug_chars(s)
+}
+
+priv struct EmBskyAtUri {
+    actor: str
+    rkey: str
+}
+
+priv fn em_parse_bsky_at_uri(raw: str) -> Option<EmBskyAtUri> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_OPEN_TAG_BYTES || em_has_ws_or_ctrl(trimmed) {
+        return .None
+    }
+    let .Some(rest) = em_strip_prefix_ci(trimmed, "at://") else { return .None }
+    if rest.contains("?") || rest.contains("#") || rest.contains("\\") {
+        return .None
+    }
+    let segs = rest.split("/")
+    if segs.len() != 3u64 {
+        return .None
+    }
+    let actor = segs[0u64]
+    let coll = segs[1u64]
+    let rkey = segs[2u64]
+    if !em_eq_ci(coll, "app.bsky.feed.post")
+        || !em_is_valid_bsky_actor(actor)
+        || !em_is_valid_bsky_rkey(rkey)
+    {
+        return .None
+    }
+    .Some(EmBskyAtUri { actor: em_to_ascii_lower(actor), rkey: rkey.clone() })
+}
+
+/// Parses a Bluesky post URL.
+pub fn parse_bluesky_url(raw: str) -> Option<SocialEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    let segs = url.segments
+    let actor_raw = ""
+    let rkey_raw = ""
+    if url.host == "bsky.app" || url.host == "www.bsky.app" {
+        if segs.len() == 4u64 && em_eq_ci(segs[0u64], "profile") && em_eq_ci(segs[2u64], "post") {
+            actor_raw = segs[1u64]
+            rkey_raw = segs[3u64]
+        } else {
+            return .None
+        }
+    } else if url.host == "embed.bsky.app" {
+        if segs.len() == 4u64
+            && em_eq_ci(segs[0u64], "embed")
+            && em_eq_ci(segs[2u64], "app.bsky.feed.post")
+        {
+            actor_raw = segs[1u64]
+            rkey_raw = segs[3u64]
+        } else {
+            return .None
+        }
+    } else {
+        return .None
+    }
+    if !em_is_valid_bsky_actor(actor_raw) || !em_is_valid_bsky_rkey(rkey_raw) {
+        return .None
+    }
+    let actor = em_to_ascii_lower(actor_raw)
+    let author_handle: Option<str> = if em_is_valid_bsky_did(actor) {
+        .None
+    } else {
+        .Some(actor.clone())
+    }
+    .Some(SocialEmbedUrl {
+        provider: .Bluesky
+        item_id: "${actor}/${rkey_raw}"
+        resource_kind: "post"
+        author_handle
+        community: .None
+        canonical_url: "https://bsky.app/profile/${actor}/post/${rkey_raw}"
+        embed_url: "https://embed.bsky.app/embed/${actor}/app.bsky.feed.post/${rkey_raw}"
+    })
+}
+
+priv fn em_is_valid_reddit_sub(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() < 2u64 || b.len() > 32u64 || !em_is_ascii_alnum(b[0u64]) {
+        return false
+    }
+    for i in 0..b.len() {
+        if !em_is_ascii_alnum(b[i]) && b[i] != 95u8 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn em_is_valid_reddit_id(s: str) -> bool {
+    let b: [u8] = s
+    b.len() >= 1u64 && b.len() <= 16u64 && em_is_all_alnum(s)
+}
+
+priv fn em_is_valid_reddit_user(s: str) -> bool {
+    let b: [u8] = s
+    b.len() >= 1u64 && b.len() <= 32u64 && em_is_slug_chars(s)
+}
+
+priv fn em_classify_reddit_slug(slug: str) -> Option<bool> {
+    if slug.is_empty() || slug.len() > MAX_EMBED_SLUG_LEN * 3u64 {
+        return .None
+    }
+    if slug.len() <= MAX_EMBED_SLUG_LEN {
+        let b: [u8] = slug
+        let clean = for i in 0..b.len() {
+            if !em_is_ascii_alnum(b[i]) && b[i] != 95u8 && b[i] != 45u8 {
+                break false
+            }
+        } else {
+            true
+        }
+        if clean {
+            return .Some(true)
+        }
+    }
+    let .Some(decoded) = em_percent_decode_strict(slug) else { return .None }
+    if decoded.is_empty() || decoded.len() > MAX_EMBED_SLUG_LEN * 2u64 || em_has_ws_or_ctrl(decoded) {
+        return .None
+    }
+    if decoded.contains(".")
+        || decoded.contains("/")
+        || decoded.contains("\\")
+        || decoded.contains("<")
+        || decoded.contains(">")
+        || decoded.contains("\"")
+        || decoded.contains("'")
+    {
+        return .None
+    }
+    .Some(false)
+}
+
+/// Parses a Reddit post or comment URL.
+pub fn parse_reddit_url(raw: str) -> Option<SocialEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    if url.host != "reddit.com"
+        && url.host != "www.reddit.com"
+        && url.host != "old.reddit.com"
+        && url.host != "embed.reddit.com"
+    {
+        return .None
+    }
+    let segs = url.segments
+    if segs.len() < 4u64 || segs.len() > 6u64 {
+        return .None
+    }
+    if !em_eq_ci(segs[0u64], "r") || !em_eq_ci(segs[2u64], "comments") {
+        return .None
+    }
+    let sub = segs[1u64]
+    let post_id = segs[3u64]
+    if !em_is_valid_reddit_sub(sub) || !em_is_valid_reddit_id(post_id) {
+        return .None
+    }
+    let clean_slug: Option<str> = .None
+    let comment_id: Option<str> = .None
+    if segs.len() >= 5u64 {
+        let slug = segs[4u64].clone()
+        let .Some(keep) = em_classify_reddit_slug(slug) else { return .None }
+        if segs.len() == 6u64 {
+            let cid = segs[5u64].clone()
+            if !em_is_valid_reddit_id(cid) {
+                return .None
+            }
+            comment_id = .Some(cid)
+            if keep && !em_eq_ci(slug, "comment") {
+                clean_slug = .Some(slug)
+            }
+        } else if keep {
+            clean_slug = .Some(slug)
+        }
+    }
+    let community = "r/${sub}"
+    match comment_id {
+        .Some(cid) => {
+            let suffix = match clean_slug {
+                .Some(s) => "${s}/${cid}/"
+                .None => "comment/${cid}/"
+            }
+            .Some(SocialEmbedUrl {
+                provider: .Reddit
+                item_id: "r/${sub}/comments/${post_id}/comment/${cid}"
+                resource_kind: "comment"
+                author_handle: .None
+                community: .Some(community)
+                canonical_url: "https://www.reddit.com/r/${sub}/comments/${post_id}/${suffix}"
+                embed_url: "https://embed.reddit.com/r/${sub}/comments/${post_id}/${suffix}"
+            })
+        }
+        .None => {
+            let suffix = match clean_slug {
+                .Some(s) => "${s}/"
+                .None => ""
+            }
+            .Some(SocialEmbedUrl {
+                provider: .Reddit
+                item_id: "r/${sub}/comments/${post_id}"
+                resource_kind: "post"
+                author_handle: .None
+                community: .Some(community)
+                canonical_url: "https://www.reddit.com/r/${sub}/comments/${post_id}/${suffix}"
+                embed_url: "https://embed.reddit.com/r/${sub}/comments/${post_id}/${suffix}"
+            })
+        }
+    }
+}
+
+priv fn em_parse_reddit_user_handle(url_or_label: str) -> Option<str> {
+    if em_split_http_url(url_or_label) is .Some(url) {
+        if (url.host == "reddit.com" || url.host == "www.reddit.com" || url.host == "old.reddit.com")
+            && url.segments.len() == 2u64
+            && (em_eq_ci(url.segments[0u64], "user") || em_eq_ci(url.segments[0u64], "u"))
+            && em_is_valid_reddit_user(url.segments[1u64])
+        {
+            return .Some(url.segments[1u64].clone())
+        }
+    }
+    let trimmed = url_or_label.trim()
+    let user_opt: Option<str> = match em_strip_prefix_ci(trimmed, "u/") {
+        .Some(u) => .Some(u)
+        .None => em_strip_prefix_ci(trimmed, "/u/")
+    }
+    if user_opt is .Some(user) && em_is_valid_reddit_user(user) {
+        return .Some(user)
+    }
+    .None
+}
+
+priv fn em_is_valid_codepen_user(s: str) -> bool {
+    let b: [u8] = s
+    if b.is_empty() || b.len() > 64u64 || !em_is_slug_chars(s) {
+        return false
+    }
+    let lo = em_to_ascii_lower(s)
+    match lo {
+        "trending" | "search" | "challenges" | "assets" | "cdn" | "api" | "login"
+        | "signup" | "settings" | "about" | "docs" | "support" | "spark" | "picks"
+        | "popular" | "pen" | "embed" => false
+        _ => true
+    }
+}
+
+priv fn em_is_valid_codepen_slug(s: str) -> bool {
+    let b: [u8] = s
+    b.len() >= 1u64 && b.len() <= 32u64 && em_is_slug_chars(s)
+}
+
+/// Parses a CodePen pen or embed URL.
+pub fn parse_codepen_url(raw: str) -> Option<SocialEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    if url.host != "codepen.io" && url.host != "www.codepen.io" {
+        return .None
+    }
+    let segs = url.segments
+    let user = ""
+    let slug = ""
+    if segs.len() == 3u64 && (em_eq_ci(segs[1u64], "pen") || em_eq_ci(segs[1u64], "embed")) {
+        user = segs[0u64].clone()
+        slug = segs[2u64].clone()
+    } else if segs.len() == 4u64 && em_eq_ci(segs[1u64], "embed") && em_eq_ci(segs[2u64], "preview") {
+        user = segs[0u64].clone()
+        slug = segs[3u64].clone()
+    } else {
+        return .None
+    }
+    if !em_is_valid_codepen_user(user) || !em_is_valid_codepen_slug(slug) {
+        return .None
+    }
+    .Some(SocialEmbedUrl {
+        provider: .CodePen
+        item_id: "${user}/${slug}"
+        resource_kind: "pen"
+        author_handle: .Some(user.clone())
+        community: .None
+        canonical_url: "https://codepen.io/${user}/pen/${slug}"
+        embed_url: "https://codepen.io/${user}/embed/${slug}?default-tab=result"
+    })
+}
+
+priv fn em_is_valid_figma_key(s: str) -> bool {
+    let b: [u8] = s
+    b.len() >= 8u64 && b.len() <= 64u64 && em_is_slug_chars(s)
+}
+
+priv fn em_is_valid_figma_slug(slug: str) -> bool {
+    if slug.is_empty() || slug.len() > MAX_EMBED_SLUG_LEN * 3u64 || slug == "." || slug == ".." {
+        return false
+    }
+    let .Some(decoded) = em_percent_decode_strict(slug) else { return false }
+    if decoded.is_empty() || decoded.len() > MAX_EMBED_SLUG_LEN * 2u64 {
+        return false
+    }
+    if decoded.contains("/")
+        || decoded.contains("\\")
+        || decoded.contains("<")
+        || decoded.contains(">")
+        || decoded.contains("\"")
+        || decoded.contains("'")
+    {
+        return false
+    }
+    true
+}
+
+priv fn em_parse_figma_node_id(query: Option<str>) -> Option<str> {
+    let .Some(q) = query else { return .None }
+    let .Some(raw) = em_find_query_param(q, "node-id") else { return .None }
+    let .Some(decoded) = em_percent_decode_strict(raw) else { return .None }
+    let b: [u8] = decoded
+    if b.is_empty() || b.len() > 64u64 {
+        return .None
+    }
+    let has_digit = false
+    for i in 0..b.len() {
+        let ch = b[i]
+        if em_is_ascii_digit(ch) {
+            has_digit = true
+        } else if !em_is_ascii_alpha(ch) && ch != 45u8 && ch != 95u8 && ch != 58u8 {
+            return .None
+        }
+    }
+    if has_digit { .Some(decoded) } else { .None }
+}
+
+priv fn em_parse_figma_direct(url: EmParsedHttpUrl) -> Option<SocialEmbedUrl> {
+    let segs = url.segments
+    if segs.len() != 2u64 && segs.len() != 3u64 {
+        return .None
+    }
+    if segs.len() == 3u64 && !em_is_valid_figma_slug(segs[2u64]) {
+        return .None
+    }
+    let kind = em_to_ascii_lower(segs[0u64])
+    if kind != "file" && kind != "design" && kind != "board" && kind != "proto" {
+        return .None
+    }
+    let key_raw = segs[1u64]
+    if !em_is_valid_figma_key(key_raw) {
+        return .None
+    }
+    let canonical_url = "https://www.figma.com/${kind}/${key_raw}"
+    let embed_url = "https://embed.figma.com/${kind}/${key_raw}?embed-host=share"
+    if em_parse_figma_node_id(url.query) is .Some(node) {
+        let enc = em_percent_encode(node)
+        canonical_url = "${canonical_url}?node-id=${enc}"
+        embed_url = "${embed_url}&node-id=${enc}"
+    }
+    .Some(SocialEmbedUrl {
+        provider: .Figma
+        item_id: "${kind}/${key_raw}"
+        resource_kind: kind
+        author_handle: .None
+        community: .None
+        canonical_url
+        embed_url
+    })
+}
+
+/// Parses a Figma file, design, board, prototype, or legacy embed URL.
+pub fn parse_figma_url(raw: str) -> Option<SocialEmbedUrl> {
+    let .Some(url) = em_split_http_url(raw) else { return .None }
+    if url.host == "embed.figma.com" {
+        return em_parse_figma_direct(url)
+    }
+    if url.host != "figma.com" && url.host != "www.figma.com" {
+        return .None
+    }
+    if url.segments.len() == 1u64 && em_eq_ci(url.segments[0u64], "embed") {
+        let .Some(q) = url.query else { return .None }
+        let .Some(enc_target) = em_find_query_param(q, "url") else { return .None }
+        let .Some(decoded_target) = em_percent_decode_strict(enc_target) else { return .None }
+        let .Some(inner) = em_split_http_url(decoded_target) else { return .None }
+        if inner.host != "figma.com" && inner.host != "www.figma.com" {
+            return .None
+        }
+        return em_parse_figma_direct(inner)
+    }
+    em_parse_figma_direct(url)
+}
+
+/// Parses a URL for Bluesky, Reddit, CodePen, or Figma.
+pub fn parse_social_embed_url(raw: str) -> Option<SocialEmbedUrl> {
+    if parse_bluesky_url(raw) is .Some(b) {
+        return .Some(b)
+    }
+    if parse_reddit_url(raw) is .Some(r) {
+        return .Some(r)
+    }
+    if parse_codepen_url(raw) is .Some(c) {
+        return .Some(c)
+    }
+    parse_figma_url(raw)
+}
+
+pub fn is_social_embed_url(raw: str) -> bool {
+    parse_social_embed_url(raw) is .Some(_)
+}
+
+// ---- Companion Script Checks ------------------------------------------------
+
+priv fn em_is_companion_script(raw: str, allowed_srcs: [str]) -> bool {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_OPEN_TAG_BYTES {
+        return false
+    }
+    let .Some(open) = em_parse_opening_tag(trimmed, 0u64, "script") else {
+        return false
+    }
+    if open.self_closing || em_count_attr(open.attrs, "src") != 1u64 {
+        return false
+    }
+    let .Some(src) = em_attr_value(open.attrs, "src") else {
+        return false
+    }
+    let lower = em_to_ascii_lower(em_decode_html_entities(src.trim()).trim())
+    let allowed = for i in 0..allowed_srcs.len() {
+        if lower == allowed_srcs[i] {
+            break true
+        }
+    } else {
+        false
+    }
+    if !allowed {
+        return false
+    }
+    let rest = em_trim_ascii_start(em_slice(trimmed, open.end_pos, trimmed.len()))
+    let .Some(after_close) = em_strip_prefix_ci(rest, "</script") else {
+        return false
+    }
+    let after_ws = em_trim_ascii_start(after_close)
+    if !after_ws.starts_with(">") {
+        return false
+    }
+    em_slice(after_ws, 1u64, after_ws.len()).trim().is_empty()
+}
+
+pub fn is_bluesky_embed_script_line(line: str) -> bool {
+    em_is_companion_script(
+        line,
+        [
+            "https://embed.bsky.app/static/embed.js",
+            "http://embed.bsky.app/static/embed.js",
+            "//embed.bsky.app/static/embed.js",
+        ],
+    )
+}
+
+pub fn is_reddit_embed_script_line(line: str) -> bool {
+    em_is_companion_script(
+        line,
+        [
+            "https://embed.reddit.com/widgets.js",
+            "http://embed.reddit.com/widgets.js",
+            "//embed.reddit.com/widgets.js",
+        ],
+    )
+}
+
+// ---- Inline HTML Run Tokenizer for Blockquote Embeds ------------------------
+
+priv fn em_push_text_run(mut runs: Vec<SocialEmbedRun>, text: str) {
+    if text.is_empty() {
+        return
+    }
+    if runs.len() > 0u64 {
+        let last_idx = runs.len() - 1u64
+        if runs[last_idx] is .Text(prev) {
+            runs[last_idx] = .Text("${prev}${text}")
+            return
+        }
+    }
+    runs.push(.Text(text.clone()))
+}
+
+priv fn em_push_break_run(mut runs: Vec<SocialEmbedRun>) {
+    if runs.is_empty() {
+        return
+    }
+    let last_idx = runs.len() - 1u64
+    if !(runs[last_idx] is .Break) {
+        runs.push(.Break)
+    }
+}
+
+priv fn em_strip_trailing_url_punct(url: str) -> (str, u64) {
+    let b: [u8] = url
+    let end = b.len()
+    while end > 0u64 {
+        let last = b[end - 1u64]
+        let drop = false
+        if last == 46u8 || last == 44u8 || last == 59u8 || last == 58u8 || last == 33u8 || last == 63u8 {
+            drop = true
+        } else if last == 41u8 {
+            let opens = 0u64
+            let closes = 0u64
+            for k in 0..end {
+                if b[k] == 40u8 { opens = opens + 1u64 }
+                if b[k] == 41u8 { closes = closes + 1u64 }
+            }
+            drop = closes > opens
+        } else if last == 93u8 {
+            let opens = 0u64
+            let closes = 0u64
+            for k in 0..end {
+                if b[k] == 91u8 { opens = opens + 1u64 }
+                if b[k] == 93u8 { closes = closes + 1u64 }
+            }
+            drop = closes > opens
+        }
+        if drop {
+            end = end - 1u64
+        } else {
+            break
+        }
+    }
+    (em_slice(url, 0u64, end), b.len() - end)
+}
+
+priv fn em_push_line_autolinks(mut runs: Vec<SocialEmbedRun>, line: str) {
+    let lb: [u8] = line
+    let cursor = 0u64
+    while cursor < lb.len() {
+        let h1 = em_find_bytes_ci(line, cursor, "https://")
+        let h2 = em_find_bytes_ci(line, cursor, "http://")
+        let next_pos: Option<u64> = match (h1, h2) {
+            (.Some(a), .Some(b)) => .Some(if a < b { a } else { b })
+            (.Some(a), .None) => .Some(a)
+            (.None, .Some(b)) => .Some(b)
+            (.None, .None) => .None
+        }
+        let .Some(url_start) = next_pos else {
+            em_push_text_run(mut runs, em_slice(line, cursor, lb.len()))
+            break
+        }
+        if url_start > cursor {
+            let prev_b = lb[url_start - 1u64]
+            if em_is_ascii_alnum(prev_b) {
+                let adv = if url_start + 4u64 < lb.len() { url_start + 4u64 } else { lb.len() }
+                em_push_text_run(mut runs, em_slice(line, cursor, adv))
+                cursor = adv
+                continue
+            }
+            em_push_text_run(mut runs, em_slice(line, cursor, url_start))
+        }
+        let end = url_start
+        while end < lb.len()
+            && !em_is_ascii_ws(lb[end])
+            && lb[end] != 60u8
+            && lb[end] != 62u8
+            && lb[end] != 34u8
+            && lb[end] != 39u8
+        {
+            end = end + 1u64
+        }
+        let candidate = em_slice(line, url_start, end)
+        let (clean, trailing_len) = em_strip_trailing_url_punct(candidate)
+        if em_is_safe_http_url(clean) && clean.len() > 8u64 {
+            runs.push(.Link { label: clean.clone(), href: clean })
+            if trailing_len > 0u64 {
+                em_push_text_run(mut runs, em_slice(candidate, candidate.len() - trailing_len, candidate.len()))
+            }
+        } else {
+            em_push_text_run(mut runs, candidate)
+        }
+        cursor = end
+    }
+}
+
+priv fn em_push_decoded_text_runs(mut runs: Vec<SocialEmbedRun>, raw: str) {
+    let decoded = em_decode_html_entities(raw)
+    let lines = decoded.split("\n")
+    for i in 0..lines.len() {
+        if i > 0u64 {
+            em_push_break_run(mut runs)
+        }
+        em_push_line_autolinks(mut runs, lines[i])
+    }
+}
+
+priv fn em_trim_runs(runs: Vec<SocialEmbedRun>) -> Vec<SocialEmbedRun> {
+    let start = 0u64
+    let end = runs.len()
+    while start < end && runs[start] is .Break {
+        start = start + 1u64
+    }
+    while end > start && runs[end - 1u64] is .Break {
+        end = end - 1u64
+    }
+    let out: Vec<SocialEmbedRun> = []
+    for i in start..end {
+        let r = runs[i].clone()
+        if i == start && r is .Text(t) {
+            let trimmed = em_trim_ascii_start(t)
+            if trimmed.is_empty() {
+                continue
+            }
+            r = .Text(trimmed)
+        }
+        if i + 1u64 == end && r is .Text(t) {
+            let trimmed = em_trim_ascii_end(t)
+            if trimmed.is_empty() {
+                continue
+            }
+            r = .Text(trimmed)
+        }
+        out.push(r)
+    }
+    out
+}
+
+priv fn em_tokenize_inline_html(html: str) -> Vec<SocialEmbedRun> {
+    let runs: Vec<SocialEmbedRun> = []
+    let b: [u8] = html
+    let i = 0u64
+    let text_start = 0u64
+    while i < b.len() {
+        if b[i] != 60u8 {
+            i = i + 1u64
+            continue
+        }
+        if i > text_start {
+            em_push_decoded_text_runs(mut runs, em_slice(html, text_start, i))
+        }
+        if em_match_br_tag(html, i) is .Some(next_i) {
+            em_push_break_run(mut runs)
+            i = next_i
+            text_start = i
+            continue
+        }
+        if em_skip_element(html, i, b.len(), "script") is .Some(next_i) {
+            i = next_i
+            text_start = i
+            continue
+        }
+        if em_skip_element(html, i, b.len(), "style") is .Some(next_i) {
+            i = next_i
+            text_start = i
+            continue
+        }
+        if em_parse_opening_tag(html, i, "a") is .Some(open) {
+            if em_find_closing_tag(html, open.end_pos, b.len(), "a") is .Some(cl) {
+                let raw_label = em_strip_tags_and_decode(html, open.end_pos, cl.start_pos)
+                let href = match em_attr_value(open.attrs, "href") {
+                    .Some(h) => em_decode_html_entities(h.trim())
+                    .None => ""
+                }
+                let label = if raw_label.trim().is_empty() {
+                    href.clone()
+                } else {
+                    raw_label
+                }
+                if em_is_safe_http_url(href) && !label.is_empty() {
+                    runs.push(.Link { label, href })
+                } else if !label.is_empty() {
+                    em_push_text_run(mut runs, label)
+                }
+                i = cl.end_pos
+                text_start = i
+                continue
+            }
+        }
+        if em_match_any_tag(html, i, b.len()) is .Some(next_i) {
+            i = next_i
+            text_start = i
+            continue
+        }
+        text_start = i
+        i = i + 1u64
+    }
+    if text_start < b.len() {
+        em_push_decoded_text_runs(mut runs, em_slice(html, text_start, b.len()))
+    }
+    em_trim_runs(runs)
+}
+
+priv fn em_push_paragraph_chunks(p_body: str, mut out: Vec<Vec<SocialEmbedRun>>) {
+    let normalized = p_body.replace("\r\n", "\n").replace("\r", "\n")
+    let lines = normalized.split("\n")
+    let current = std.bytes.Bytes.new()
+    for i in 0..lines.len() {
+        let ln = lines[i]
+        if ln.trim().is_empty() {
+            let chunk = current.to_str() ?? ""
+            if !chunk.trim().is_empty() {
+                let runs = em_tokenize_inline_html(chunk)
+                if !runs.is_empty() {
+                    out.push(runs)
+                }
+            }
+            current = std.bytes.Bytes.new()
+        } else {
+            if current.len() > 0u64 {
+                current.push_byte(10u8)
+            }
+            current.push_str(ln)
+        }
+    }
+    let tail_chunk = current.to_str() ?? ""
+    if !tail_chunk.trim().is_empty() {
+        let runs = em_tokenize_inline_html(tail_chunk)
+        if !runs.is_empty() {
+            out.push(runs)
+        }
+    }
+}
+
+priv fn em_collect_anchor_links(s: str, lo: u64, hi: u64) -> Vec<EmAnchorHit> {
+    let out: Vec<EmAnchorHit> = []
+    let b: [u8] = s
+    let cap = if hi < b.len() { hi } else { b.len() }
+    let i = lo
+    while i < cap {
+        if b[i] != 60u8 {
+            i = i + 1u64
+            continue
+        }
+        if em_skip_element(s, i, cap, "script") is .Some(next_i) {
+            i = next_i
+            continue
+        }
+        if em_skip_element(s, i, cap, "style") is .Some(next_i) {
+            i = next_i
+            continue
+        }
+        if em_parse_opening_tag(s, i, "a") is .Some(open) {
+            if em_find_closing_tag(s, open.end_pos, cap, "a") is .Some(cl) {
+                let href = match em_attr_value(open.attrs, "href") {
+                    .Some(h) => em_decode_html_entities(h.trim())
+                    .None => ""
+                }
+                let label = em_strip_tags_and_decode(s, open.end_pos, cl.start_pos)
+                out.push(EmAnchorHit { start: i, href, label })
+                i = cl.end_pos
+                continue
+            }
+            i = open.end_pos
+            continue
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+priv struct EmOpenPTag {
+    start_pos: u64
+    attrs: Vec<EmAttr>
+    body_start: u64
+}
+
+priv fn em_find_next_p_tag(s: str, from: u64, limit_end: u64) -> Option<EmOpenPTag> {
+    let b: [u8] = s
+    let cap = if limit_end < b.len() { limit_end } else { b.len() }
+    let i = from
+    while i < cap {
+        if b[i] != 60u8 {
+            i = i + 1u64
+            continue
+        }
+        if em_skip_element(s, i, cap, "script") is .Some(next_i) {
+            i = next_i
+            continue
+        }
+        if em_skip_element(s, i, cap, "style") is .Some(next_i) {
+            i = next_i
+            continue
+        }
+        if em_parse_opening_tag(s, i, "p") is .Some(open) {
+            return .Some(EmOpenPTag {
+                start_pos: i
+                attrs: open.attrs
+                body_start: open.end_pos
+            })
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn em_sanitize_lang(raw: str) -> Option<str> {
+    let t = raw.trim()
+    let b: [u8] = t
+    if b.is_empty() || b.len() > 16u64 {
+        return .None
+    }
+    for i in 0..b.len() {
+        if !em_is_ascii_alnum(b[i]) && b[i] != 45u8 && b[i] != 95u8 {
+            return .None
+        }
+    }
+    .Some(t)
+}
+
+priv fn em_sanitize_dir(raw: str) -> Option<str> {
+    let lo = em_to_ascii_lower(raw.trim())
+    if lo == "ltr" || lo == "rtl" || lo == "auto" {
+        .Some(lo)
+    } else {
+        .None
+    }
+}
+
+priv struct EmExtractedBq {
+    paragraphs: Vec<Vec<SocialEmbedRun>>
+    tail_html: str
+    lang: Option<str>
+    dir: Option<str>
+}
+
+priv fn em_extract_paragraphs_and_tail(inner: str, bq_attrs: [EmAttr]) -> EmExtractedBq {
+    let lang: Option<str> = match em_attr_value(bq_attrs, "data-lang") {
+        .Some(v) => em_sanitize_lang(v)
+        .None => match em_attr_value(bq_attrs, "lang") {
+            .Some(v) => em_sanitize_lang(v)
+            .None => .None
+        }
+    }
+    let dir: Option<str> = match em_attr_value(bq_attrs, "dir") {
+        .Some(v) => em_sanitize_dir(v)
+        .None => .None
+    }
+    let paragraphs: Vec<Vec<SocialEmbedRun>> = []
+    let tail_buf = std.bytes.Bytes.new()
+    let cursor = 0u64
+    let n = inner.len()
+    while cursor < n {
+        if em_find_next_p_tag(inner, cursor, n) is .Some(pt) {
+            tail_buf.push_str(em_slice(inner, cursor, pt.start_pos))
+            if lang is .None && em_attr_value(pt.attrs, "lang") is .Some(lv) {
+                lang = em_sanitize_lang(lv)
+            }
+            if dir is .None && em_attr_value(pt.attrs, "dir") is .Some(dv) {
+                dir = em_sanitize_dir(dv)
+            }
+            let (p_close, next_cursor) = match em_find_closing_tag(inner, pt.body_start, n, "p") {
+                .Some(cl) => (cl.start_pos, cl.end_pos)
+                .None => (n, n)
+            }
+            let p_body = em_slice(inner, pt.body_start, p_close)
+            em_push_paragraph_chunks(p_body, mut paragraphs)
+            cursor = next_cursor
+        } else {
+            tail_buf.push_str(em_slice(inner, cursor, n))
+            break
+        }
+    }
+    EmExtractedBq {
+        paragraphs
+        tail_html: tail_buf.to_str() ?? ""
+        lang
+        dir
+    }
+}
+
+priv fn em_clean_date_label(label: str) -> Option<str> {
+    let t = em_collapse_ws(label)
+    if t.is_empty() || is_social_embed_url(t) {
+        .None
+    } else {
+        .Some(t)
+    }
+}
+
+priv fn em_strip_leading_dash(s: str) -> str {
+    let cur = s.trim()
+    while true {
+        if cur.starts_with("\u{2014}") {
+            cur = em_slice(cur, 3u64, cur.len()).trim()
+        } else if cur.starts_with("\u{2013}") {
+            cur = em_slice(cur, 3u64, cur.len()).trim()
+        } else if cur.starts_with("--") {
+            cur = em_slice(cur, 2u64, cur.len()).trim()
+        } else if cur.starts_with("-") {
+            cur = em_slice(cur, 1u64, cur.len()).trim()
+        } else {
+            break
+        }
+    }
+    cur
+}
+
+priv fn em_parse_bsky_attribution(raw: str) -> (Option<str>, Option<str>) {
+    let s = em_strip_leading_dash(raw)
+    if s.is_empty() {
+        return (.None, .None)
+    }
+    // Look for last `(@handle)`
+    let sb: [u8] = s
+    let open_pos: Option<u64> = .None
+    let i = 0u64
+    while i + 1u64 < sb.len() {
+        if sb[i] == 40u8 && sb[i + 1u64] == 64u8 {
+            open_pos = .Some(i)
+        }
+        i = i + 1u64
+    }
+    if open_pos is .Some(op) {
+        if em_find_byte(s, op + 2u64, 41u8) is .Some(cp) {
+            let cand = em_slice(s, op + 2u64, cp).trim()
+            if em_is_valid_bsky_handle(cand) {
+                let name_part = em_collapse_ws(em_slice(s, 0u64, op).trim())
+                let name_opt: Option<str> = if name_part.is_empty() { .None } else { .Some(name_part) }
+                return (name_opt, .Some(em_to_ascii_lower(cand)))
+            }
+        }
+    }
+    if s.starts_with("@") {
+        let stripped = em_slice(s, 1u64, s.len())
+        if em_is_valid_bsky_handle(stripped) {
+            return (.None, .Some(em_to_ascii_lower(stripped)))
+        }
+    }
+    let cleaned = em_collapse_ws(s)
+    if cleaned.is_empty() {
+        (.None, .None)
+    } else {
+        (.Some(cleaned), .None)
+    }
+}
+
+priv fn em_parse_bluesky_blockquote(input: str) -> Option<SocialEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_BLOCKQUOTE_EMBED_BYTES {
+        return .None
+    }
+    let .Some(open) = em_parse_opening_tag(trimmed, 0u64, "blockquote") else {
+        return .None
+    }
+    if !em_has_class_token(open.attrs, "bluesky-embed") {
+        return .None
+    }
+    for i in 0..open.attrs.len() {
+        if em_contains_script_marker(open.attrs[i].value) {
+            return .None
+        }
+    }
+    let .Some(cl) = em_find_closing_tag(trimmed, open.end_pos, trimmed.len(), "blockquote") else {
+        return .None
+    }
+    let inner = em_slice(trimmed, open.end_pos, cl.start_pos)
+    let trailing = em_slice(trimmed, cl.end_pos, trimmed.len()).trim()
+    if !trailing.is_empty() && !is_bluesky_embed_script_line(trailing) {
+        return .None
+    }
+    let at_uri: Option<EmBskyAtUri> = match em_attr_value(open.attrs, "data-bluesky-uri") {
+        .Some(raw_uri) => match em_parse_bsky_at_uri(raw_uri) {
+            .Some(u) => .Some(u)
+            .None => return .None
+        }
+        .None => .None
+    }
+    let ex = em_extract_paragraphs_and_tail(inner, open.attrs)
+    let tail_links = em_collect_anchor_links(ex.tail_html, 0u64, ex.tail_html.len())
+
+    let link_url: Option<SocialEmbedUrl> = .None
+    let date_label: Option<str> = .None
+    let attr_prefix = ""
+    let found_in_tail = false
+
+    let ti = tail_links.len()
+    while ti > 0u64 {
+        ti = ti - 1u64
+        let lnk = tail_links[ti].clone()
+        if parse_bluesky_url(lnk.href) is .Some(parsed) {
+            link_url = .Some(parsed)
+            date_label = em_clean_date_label(lnk.label)
+            attr_prefix = em_strip_tags_and_decode(ex.tail_html, 0u64, lnk.start)
+            found_in_tail = true
+            break
+        }
+    }
+    if !found_in_tail {
+        attr_prefix = em_strip_tags_and_decode(ex.tail_html, 0u64, ex.tail_html.len())
+        let all_links = em_collect_anchor_links(inner, 0u64, inner.len())
+        let ai = all_links.len()
+        while ai > 0u64 {
+            ai = ai - 1u64
+            let lnk = all_links[ai].clone()
+            if parse_bluesky_url(lnk.href) is .Some(parsed) {
+                link_url = .Some(parsed)
+                date_label = em_clean_date_label(lnk.label)
+                break
+            }
+        }
+    }
+
+    let item_id = ""
+    let canonical_url = ""
+    let embed_url = ""
+    let url_handle: Option<str> = .None
+    match (at_uri, link_url) {
+        (.Some(uri), .Some(lnk)) => {
+            let parts = lnk.item_id.split("/")
+            let link_rkey = if parts.len() >= 2u64 { parts[parts.len() - 1u64] } else { "" }
+            if link_rkey != uri.rkey {
+                return .None
+            }
+            item_id = lnk.item_id
+            canonical_url = lnk.canonical_url
+            embed_url = "https://embed.bsky.app/embed/${uri.actor}/app.bsky.feed.post/${uri.rkey}"
+            url_handle = match lnk.author_handle {
+                .Some(h) => .Some(h)
+                .None => if em_is_valid_bsky_did(uri.actor) { .None } else { .Some(uri.actor) }
+            }
+        }
+        (.Some(uri), .None) => {
+            item_id = "${uri.actor}/${uri.rkey}"
+            canonical_url = "https://bsky.app/profile/${uri.actor}/post/${uri.rkey}"
+            embed_url = "https://embed.bsky.app/embed/${uri.actor}/app.bsky.feed.post/${uri.rkey}"
+            url_handle = if em_is_valid_bsky_did(uri.actor) { .None } else { .Some(uri.actor) }
+        }
+        (.None, .Some(lnk)) => {
+            item_id = lnk.item_id
+            canonical_url = lnk.canonical_url
+            embed_url = lnk.embed_url
+            url_handle = lnk.author_handle
+        }
+        (.None, .None) => return .None
+    }
+
+    let (author_name, parsed_handle) = em_parse_bsky_attribution(attr_prefix)
+    let author_handle: Option<str> = match parsed_handle {
+        .Some(h) => Option.Some(h)
+        .None => url_handle
+    }
+    .Some(SocialEmbed {
+        provider: .Bluesky
+        source_kind: .Html
+        item_id
+        resource_kind: "post"
+        url: canonical_url
+        embed_url
+        title: .None
+        author_name
+        author_handle
+        community: .None
+        date_label
+        lang: ex.lang
+        dir: ex.dir
+        caption: .None
+        paragraphs: ex.paragraphs
+    })
+}
+
+priv fn em_parse_reddit_blockquote(input: str) -> Option<SocialEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_BLOCKQUOTE_EMBED_BYTES {
+        return .None
+    }
+    let .Some(open) = em_parse_opening_tag(trimmed, 0u64, "blockquote") else {
+        return .None
+    }
+    if !em_has_class_token(open.attrs, "reddit-embed-bq") {
+        return .None
+    }
+    for i in 0..open.attrs.len() {
+        if em_contains_script_marker(open.attrs[i].value) {
+            return .None
+        }
+    }
+    let .Some(cl) = em_find_closing_tag(trimmed, open.end_pos, trimmed.len(), "blockquote") else {
+        return .None
+    }
+    let inner = em_slice(trimmed, open.end_pos, cl.start_pos)
+    let trailing = em_slice(trimmed, cl.end_pos, trimmed.len()).trim()
+    if !trailing.is_empty() && !is_reddit_embed_script_line(trailing) {
+        return .None
+    }
+    let ex = em_extract_paragraphs_and_tail(inner, open.attrs)
+    let links = em_collect_anchor_links(inner, 0u64, inner.len())
+
+    let primary_url: Option<SocialEmbedUrl> = .None
+    let primary_label = ""
+    let discussion_title: Option<str> = .None
+    let author_handle: Option<str> = .None
+
+    for i in 0..links.len() {
+        let lnk = links[i].clone()
+        if parse_reddit_url(lnk.href) is .Some(parsed) {
+            let lbl = em_collapse_ws(lnk.label)
+            if primary_url is .None {
+                primary_url = .Some(parsed)
+                primary_label = lbl
+            } else if discussion_title is .None && !lbl.is_empty() && parse_reddit_url(lbl) is .None {
+                discussion_title = .Some(lbl)
+            }
+            continue
+        }
+        if author_handle is .None {
+            author_handle = match em_parse_reddit_user_handle(lnk.href) {
+                .Some(h) => .Some(h)
+                .None => em_parse_reddit_user_handle(lnk.label)
+            }
+        }
+    }
+
+    let .Some(parsed) = primary_url else { return .None }
+    let title: Option<str> = if !primary_label.is_empty()
+        && parse_reddit_url(primary_label) is .None
+        && !(parsed.resource_kind == "comment" && em_eq_ci(primary_label, "comment"))
+    {
+        .Some(primary_label)
+    } else {
+        discussion_title
+    }
+    .Some(SocialEmbed {
+        provider: .Reddit
+        source_kind: .Html
+        item_id: parsed.item_id
+        resource_kind: parsed.resource_kind
+        url: parsed.canonical_url
+        embed_url: parsed.embed_url
+        title
+        author_name: .None
+        author_handle
+        community: parsed.community
+        date_label: .None
+        lang: ex.lang
+        dir: ex.dir
+        caption: .None
+        paragraphs: ex.paragraphs
+    })
+}
+
+priv fn em_is_generic_social_title(title: str) -> bool {
+    let lo = em_to_ascii_lower(title.trim())
+    match lo {
+        "codepen" | "codepen embed" | "figma" | "figma embed"
+        | "bluesky" | "reddit" | "iframe" => true
+        _ => false
+    }
+}
+
+priv fn em_parse_social_iframe(input: str) -> Option<SocialEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.len() > MAX_IFRAME_EMBED_BYTES {
+        return .None
+    }
+    let .Some(open) = em_parse_opening_tag(trimmed, 0u64, "iframe") else {
+        return .None
+    }
+    if em_count_attr(open.attrs, "src") != 1u64 {
+        return .None
+    }
+    for i in 0..open.attrs.len() {
+        if em_contains_script_marker(open.attrs[i].value) {
+            return .None
+        }
+    }
+    let tail = em_slice(trimmed, open.end_pos, trimmed.len()).trim()
+    if tail.is_empty() {
+        if !open.self_closing {
+            return .None
+        }
+    } else {
+        if open.self_closing {
+            return .None
+        }
+        let .Some(cl) = em_find_closing_tag(tail, 0u64, tail.len(), "iframe") else {
+            return .None
+        }
+        let inner = em_slice(tail, 0u64, cl.start_pos)
+        let after = em_slice(tail, cl.end_pos, tail.len()).trim()
+        if inner.contains("<") || !after.is_empty() {
+            return .None
+        }
+    }
+    let .Some(raw_src) = em_attr_value(open.attrs, "src") else { return .None }
+    let .Some(parsed) = parse_social_embed_url(em_normalize_iframe_src(raw_src)) else {
+        return .None
+    }
+    let caption: Option<str> = match em_attr_value(open.attrs, "title") {
+        .Some(t) => {
+            let cleaned = t.trim()
+            if cleaned.is_empty() || em_is_generic_social_title(cleaned) {
+                .None
+            } else {
+                .Some(cleaned)
+            }
+        }
+        .None => .None
+    }
+    .Some(SocialEmbed {
+        provider: parsed.provider
+        source_kind: .Html
+        item_id: parsed.item_id
+        resource_kind: parsed.resource_kind
+        url: parsed.canonical_url
+        embed_url: parsed.embed_url
+        title: .None
+        author_name: .None
+        author_handle: parsed.author_handle
+        community: parsed.community
+        date_label: .None
+        lang: .None
+        dir: .None
+        caption
+        paragraphs: []
+    })
+}
+
+/// Parses an official Bluesky `<blockquote>`, Reddit `<blockquote>`, or
+/// Bluesky/Reddit/CodePen/Figma `<iframe>` HTML embed snippet.
+pub fn parse_social_embed_html(input: str) -> Option<SocialEmbed> {
+    if em_parse_bluesky_blockquote(input) is .Some(e) {
+        return .Some(e)
+    }
+    if em_parse_reddit_blockquote(input) is .Some(e) {
+        return .Some(e)
+    }
+    em_parse_social_iframe(input)
+}
+
+/// Parses an Obsidian-compatible standalone `![](url)` or `![[url|Caption]]` social/dev embed.
+pub fn parse_social_embed_markdown_image(input: str) -> Option<SocialEmbed> {
+    let trimmed = input.trim()
+    if trimmed.is_empty() || trimmed.contains("\n") || trimmed.len() > MAX_OPEN_TAG_BYTES {
+        return .None
+    }
+    if trimmed.starts_with("![[") && trimmed.ends_with("]]") && trimmed.len() >= 5u64 {
+        let inner = em_slice(trimmed, 3u64, trimmed.len() - 2u64)
+        if inner.contains("]]") || inner.contains("[[") {
+            return .None
+        }
+        let (raw_url, raw_display) = match em_split_once_byte(inner, 124u8) {
+            .Some((u, d)) => (u.trim(), d.trim())
+            .None => (inner.trim(), "")
+        }
+        let .Some(parsed) = parse_social_embed_url(raw_url) else { return .None }
+        return .Some(SocialEmbed {
+            provider: parsed.provider
+            source_kind: .MarkdownImage
+            item_id: parsed.item_id
+            resource_kind: parsed.resource_kind
+            url: parsed.canonical_url
+            embed_url: parsed.embed_url
+            title: .None
+            author_name: .None
+            author_handle: parsed.author_handle
+            community: parsed.community
+            date_label: .None
+            lang: .None
+            dir: .None
+            caption: em_clean_embed_caption(raw_display)
+            paragraphs: []
+        })
+    }
+    if !trimmed.starts_with("![") || !trimmed.ends_with(")") {
+        return .None
+    }
+    let .Some(close_br) = em_find_unescaped_close_bracket(trimmed, 2u64) else {
+        return .None
+    }
+    let tb: [u8] = trimmed
+    if close_br + 1u64 >= tb.len() || tb[close_br + 1u64] != 40u8 {
+        return .None
+    }
+    let alt = em_slice(trimmed, 2u64, close_br)
+    let dest_inner = em_slice(trimmed, close_br + 2u64, tb.len() - 1u64).trim()
+    let .Some(raw_url) = em_extract_md_image_url(dest_inner) else { return .None }
+    let .Some(parsed) = parse_social_embed_url(raw_url) else { return .None }
+    .Some(SocialEmbed {
+        provider: parsed.provider
+        source_kind: .MarkdownImage
+        item_id: parsed.item_id
+        resource_kind: parsed.resource_kind
+        url: parsed.canonical_url
+        embed_url: parsed.embed_url
+        title: .None
+        author_name: .None
+        author_handle: parsed.author_handle
+        community: parsed.community
+        date_label: .None
+        lang: .None
+        dir: .None
+        caption: em_clean_embed_caption(alt)
+        paragraphs: []
+    })
+}
+
+/// Parses a social/developer embed from official HTML or Markdown/wiki image syntax.
+pub fn parse_social_embed(input: str) -> Option<SocialEmbed> {
+    if parse_social_embed_html(input) is .Some(e) {
+        return .Some(e)
+    }
+    parse_social_embed_markdown_image(input)
+}

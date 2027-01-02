@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 #define BRULION_RPC_COUNT 243u
-#define BRULION_RPC_NATIVE_BLOOD_COUNT 218u
+#define BRULION_RPC_NATIVE_BLOOD_COUNT 231u
 #define BRULION_RPC_RUST_CRYPTO_COUNT 12u
 
 /* Canonical Nocny 2 / Papier 2 layout, breakpoint, and touch-target metrics. */

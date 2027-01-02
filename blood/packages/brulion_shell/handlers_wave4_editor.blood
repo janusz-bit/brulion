@@ -314,6 +314,9 @@ priv fn dispatch_wave4_editor_canvas(
     }
 
     if method == "editor.headings" {
+        if param_bool_or(params_json, "canonical", "", false) {
+            return .Some(ok_reply(method, canonical_editor_headings_json(s, params_json)))
+        }
         let md = match param_str(params_json, "markdown", "content") {
             .Some(c) => c
             .None => match param_str(params_json, "path", "pageId") {

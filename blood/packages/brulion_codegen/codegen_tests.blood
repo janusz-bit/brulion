@@ -205,7 +205,7 @@ priv fn bundle_rpc_source(bundle: CodegenBundle) -> str {
     bundle.files[0u64].content.clone()
 }
 
-/// Audits one generated `CodegenBundle` for 231/231 wire completeness, 218/12/1 route honesty,
+/// Audits one generated `CodegenBundle` for 243/243 wire completeness, 231/12/0 route honesty,
 /// and strict identifier bijection.
 priv fn audit_bundle_contract(
     bundle: CodegenBundle
@@ -214,7 +214,7 @@ priv fn audit_bundle_contract(
     bug_misclassify_crypto: bool
 ) -> bool {
     let methods = brulion_shell.canonical_rpc_methods()
-    if bundle.method_count != 243u64 || bundle.native_blood_count != 218u64 || bundle.rust_crypto_count != 12u64 {
+    if bundle.method_count != 243u64 || bundle.native_blood_count != 231u64 || bundle.rust_crypto_count != 12u64 {
         return false
     }
     let rpc_src = bundle_rpc_source(bundle)
@@ -296,14 +296,14 @@ priv fn audit_bundle_contract(
         }
     }
 
-    seen_idents.len() == 243u64 && native_seen == 218u64 && crypto_seen == 12u64 && deferred_seen == 13u64
+    seen_idents.len() == 243u64 && native_seen == 231u64 && crypto_seen == 12u64 && deferred_seen == 0u64
 }
 
 // =============================================================================
-// 1. Unit Tests: 231/231 Completeness, Bijection, Tokens, i18n, Determinism
+// 1. Unit Tests: 243/243 Completeness, Bijection, Tokens, i18n, Determinism
 // =============================================================================
 
-test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 routes, zero duplicate identifiers, and byte determinism" {
+test "all 4 target bundles contain 243/243 canonical RPC wire names, 231/12/0 routes, zero duplicate identifiers, and byte determinism" {
     let targets = all_targets()
     assert targets.len() == 4u64
 
@@ -314,7 +314,7 @@ test "all 4 target bundles contain 231/231 canonical RPC wire names, 218/12/1 ro
         assert b1 == b2
         assert b1.target == target
         assert b1.method_count == 243u64
-        assert b1.native_blood_count == 218u64
+        assert b1.native_blood_count == 231u64
         assert b1.rust_crypto_count == 12u64
         assert audit_bundle_contract(b1, false, false, false)
     }

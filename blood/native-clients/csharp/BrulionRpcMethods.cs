@@ -20,7 +20,7 @@ public enum BrulionRpcRoute
 public static class BrulionRpcMethods
 {
     public const int CanonicalCount = 243;
-    public const int NativeBloodCount = 218;
+    public const int NativeBloodCount = 231;
     public const int RustCryptoFfiCount = 12;
 
     public const string AppBootstrap = "app.bootstrap";

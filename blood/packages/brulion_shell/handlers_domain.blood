@@ -128,6 +128,13 @@ pub struct FlashcardReviewDto {
     pub card_id: str
     pub path: str
     pub outcome: brulion_fsrs.ReviewOutcome
+    pub undo_token: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct FlashcardsUndoDto {
+    pub undone: bool
+    pub steps_undone: u64
 }
 
 @derive(Eq, Show, std.Json)
@@ -1689,7 +1696,14 @@ priv fn dispatch_domain_methods(
         let last_idx = if card.last_line > 0u64 { card.last_line - 1u64 } else { 0u64 }
         let first_idx = if card.line > 0u64 { card.line - 1u64 } else { 0u64 }
         let target_line = if last_idx < lines.len() { last_idx } else { first_idx }
+        let undo_token = "fc-undo-${s.next_undo_id}"
+        s.next_undo_id += 1u64
         if target_line < lines.len() {
+            s.flashcard_undos.push(FlashcardUndoRecord {
+                token: undo_token.clone()
+                page_path: card.path.clone()
+                previous_content: content.clone()
+            })
             let existing_segs = brulion_fsrs.parse_sr_comment_segments(lines[target_line])
             let segs: Vec<str> = []
             let total_sibs = std.num.max(card.siblings, 1u64)
@@ -1715,6 +1729,177 @@ priv fn dispatch_domain_methods(
             card_id: card.id
             path: card.path
             outcome
+            undo_token
+        })))
+    }
+
+    if method == "flashcards.undo" {
+        let root = match require_open_vault(s, method) {
+            .Ok(r) => r
+            .Err(rep) => return .Some(rep)
+        }
+        // Mode 1: Stateless undo payload (`pageId` / `path` + `previousContent` / `previous_content`).
+        let page_opt = resolve_target_page_param(params_json)
+        let prev_opt = param_str(params_json, "previousContent", "previous_content")
+        if page_opt is .Some(raw_page) && prev_opt is .Some(prev_content) {
+            let norm = match (try brulion_vault.note_rel_path(raw_page)) {
+                .Ok(p) => p
+                .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+            }
+            let _ = match write_page_to_disk_and_index(mut s, root, norm, prev_content) {
+                .Ok(p) => p
+                .Err(rep) => return .Some(rep)
+            }
+            let _ = s.events.push(.PageUpdated, std.json.encode(norm))
+            if param_str(params_json, "token", "") is .Some(tok) {
+                let kept: Vec<FlashcardUndoRecord> = []
+                for r in s.flashcard_undos {
+                    if r.token != tok {
+                        kept.push(r.clone())
+                    }
+                }
+                s.flashcard_undos = kept
+            }
+            return .Some(ok_reply(method, std.json.encode(FlashcardsUndoDto {
+                undone: true
+                steps_undone: 1u64
+            })))
+        }
+        // Mode 2: Explicit `token` undo.
+        if param_str(params_json, "token", "") is .Some(tok) {
+            if tok.trim().is_empty() {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "Empty undo token"))
+            }
+            let matched: Option<FlashcardUndoRecord> = .None
+            let kept: Vec<FlashcardUndoRecord> = []
+            for r in s.flashcard_undos {
+                if r.token == tok.trim() && matched.is_none() {
+                    matched = .Some(r.clone())
+                } else {
+                    kept.push(r.clone())
+                }
+            }
+            let rec = match matched {
+                .Some(r) => r
+                .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Unknown flashcard undo token '$tok'"))
+            }
+            s.flashcard_undos = kept
+            let _ = match write_page_to_disk_and_index(mut s, root, rec.page_path, rec.previous_content) {
+                .Ok(p) => p
+                .Err(rep) => return .Some(rep)
+            }
+            let _ = s.events.push(.PageUpdated, std.json.encode(rec.page_path))
+            return .Some(ok_reply(method, std.json.encode(FlashcardsUndoDto {
+                undone: true
+                steps_undone: 1u64
+            })))
+        }
+        // Mode 3: `steps` array (token strings or `{ token }` / `{ pageId, previousContent }` objects).
+        if param_field_json(params_json, "steps", "") is .Some(steps_raw) {
+            let trimmed_steps = steps_raw.trim()
+            let cur = std.json.Cursor.new(trimmed_steps)
+            let kind = match (try cur.kind()) {
+                .Ok(k) => k
+                .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Malformed 'steps' array"))
+            }
+            if !(kind is .Array) {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "'steps' must be an array"))
+            }
+            let step_jsons: Vec<str> = []
+            while true {
+                let ne = match (try cur.next_elem()) {
+                    .Ok(opt) => opt
+                    .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Malformed element in 'steps'"))
+                }
+                match ne {
+                    .Some(el) => {
+                        let rb = match (try el.raw()) {
+                            .Ok(bs) => bs
+                            .Err(_) => return .Some(err_reply(method, .NativeBlood, "invalid_params", "Unreadable element in 'steps'"))
+                        }
+                        let rs = (try std.text.from_utf8_slice(rb)).ok() ?? ""
+                        step_jsons.push(rs.trim())
+                    }
+                    .None => break
+                }
+            }
+            if step_jsons.is_empty() {
+                return .Some(err_reply(method, .NativeBlood, "invalid_params", "No undo steps provided"))
+            }
+            let undone_count = 0u64
+            let idx = step_jsons.len()
+            while idx > 0u64 {
+                idx -= 1u64
+                let item = step_jsons[idx].clone()
+                let sp = resolve_target_page_param(item)
+                let sc = param_str(item, "previousContent", "previous_content")
+                if sp is .Some(raw_p) && sc is .Some(prev_c) {
+                    let norm = match (try brulion_vault.note_rel_path(raw_p)) {
+                        .Ok(p) => p
+                        .Err(e) => return .Some(err_reply(method, .NativeBlood, "jail_error", jail_error_text(e)))
+                    }
+                    let _ = match write_page_to_disk_and_index(mut s, root, norm, prev_c) {
+                        .Ok(p) => p
+                        .Err(rep) => return .Some(rep)
+                    }
+                    let _ = s.events.push(.PageUpdated, std.json.encode(norm))
+                    undone_count += 1u64
+                } else {
+                    let step_tok = if is_object_json(item) {
+                        param_str_or(item, ["token", "id"], "").trim()
+                    } else {
+                        (try std.json.decode<str>(item)).ok() ?? ""
+                    }
+                    if step_tok.is_empty() {
+                        return .Some(err_reply(method, .NativeBlood, "invalid_params", "Undo step missing token or pageId+previousContent"))
+                    }
+                    let matched: Option<FlashcardUndoRecord> = .None
+                    let kept: Vec<FlashcardUndoRecord> = []
+                    for r in s.flashcard_undos {
+                        if r.token == step_tok && matched.is_none() {
+                            matched = .Some(r.clone())
+                        } else {
+                            kept.push(r.clone())
+                        }
+                    }
+                    let rec = match matched {
+                        .Some(r) => r
+                        .None => return .Some(err_reply(method, .NativeBlood, "not_found", "Unknown flashcard undo token '$step_tok'"))
+                    }
+                    s.flashcard_undos = kept
+                    let _ = match write_page_to_disk_and_index(mut s, root, rec.page_path, rec.previous_content) {
+                        .Ok(p) => p
+                        .Err(rep) => return .Some(rep)
+                    }
+                    let _ = s.events.push(.PageUpdated, std.json.encode(rec.page_path))
+                    undone_count += 1u64
+                }
+            }
+            return .Some(ok_reply(method, std.json.encode(FlashcardsUndoDto {
+                undone: undone_count > 0u64
+                steps_undone: undone_count
+            })))
+        }
+        // Mode 4: Reject partial stateless payload (pageId without previousContent or vice versa).
+        if page_opt.is_some() || prev_opt.is_some() {
+            return .Some(err_reply(method, .NativeBlood, "invalid_params", "Stateless undo requires both 'pageId' and 'previousContent'"))
+        }
+        // Mode 5: Pop latest recorded undo snapshot if available.
+        if s.flashcard_undos.is_empty() {
+            return .Some(err_reply(method, .NativeBlood, "not_found", "No flashcard review available to undo"))
+        }
+        let rec = match (try s.flashcard_undos.pop()).ok() {
+            .Some(r) => r
+            .None => return .Some(err_reply(method, .NativeBlood, "not_found", "No flashcard review available to undo"))
+        }
+        let _ = match write_page_to_disk_and_index(mut s, root, rec.page_path, rec.previous_content) {
+            .Ok(p) => p
+            .Err(rep) => return .Some(rep)
+        }
+        let _ = s.events.push(.PageUpdated, std.json.encode(rec.page_path))
+        return .Some(ok_reply(method, std.json.encode(FlashcardsUndoDto {
+            undone: true
+            steps_undone: 1u64
         })))
     }
 

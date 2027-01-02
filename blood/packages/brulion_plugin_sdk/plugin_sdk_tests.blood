@@ -1464,3 +1464,504 @@ test "PROVED Theorem 36D: 400/400 PBT WASM Section-2 relinker preservation, idem
         let _ = dbg("PROOF[Theorem 36D - WASM Section-2 Relinker PBT]: accepted=${accepted} rejected=${rejected} masked=${masked}")
     }
 }
+
+// =============================================================================
+// 6. ABI v2 Constants, Manifest Validation, builtinSlot & Slot Resolver Tests
+// =============================================================================
+
+priv fn mk_dec(
+    extension: str,
+    id: str,
+    slot: str,
+    cardinality: SlotCardinality,
+    priority: i32,
+    view: str,
+) -> SlotDecorator {
+    SlotDecorator {
+        extension: extension.clone()
+        extension_title: extension.clone()
+        generation: 1u64
+        id: id.clone()
+        slot: slot.clone()
+        cardinality
+        priority
+        order: .None
+        entry_key: ""
+        view: view.clone()
+        params: std.json.Value.Null
+    }
+}
+
+priv fn mk_valid_manifest_v2() -> PluginManifestV2 {
+    PluginManifestV2 {
+        abi_version: .Some(ABI_VERSION_V2)
+        id: "acme.reading-list"
+        name: "Lista lektur"
+        version: "2.0.0"
+        description: "Zażółć gęślą jaźń — ąćęłńóśźż"
+        icon: "book-open"
+        r#requires: ["nawyki"]
+        default_enabled: true
+        source_lang: "blood"
+        declared_caps: ["fs.write", "network.ai"]
+        permissions: ["write", "ai"]
+        decorators: [
+            ManifestDecorator {
+                id: "footer-wrap"
+                slot: "page.footer"
+                cardinality: "wrap"
+                priority: 10i32
+                order: .Some(20i32)
+                view: "footer_view"
+                params: json_object([("etykieta", json_str("Stopka ąćęłńóśźż"))])
+            }
+        ]
+        middleware: ["agent/pre-step", "tools/pre-execute"]
+        middleware_priority: 5i32
+        toolsets: [
+            ManifestToolset {
+                id: "reading"
+                label: "Czytanie"
+                default_enabled: false
+                tools: [
+                    ManifestTool {
+                        name: "list_unread"
+                        description: "Lista nieprzeczytanych"
+                        input_schema: json_object([("type", json_str("object"))])
+                        mutates: false
+                    }
+                ]
+            }
+        ]
+        seams: [
+            ManifestSeam { seam: "importer", key: "pocket-json", label: "Pocket JSON" }
+        ]
+        docs: .Some(ManifestDocs {
+            readme: "README.md"
+            readme_markdown: "# Zażółć gęślą jaźń"
+            topics: ["config", "tools"]
+            topic_markdown: [("config", "## Konfiguracja ąćęłńóśźż")]
+        })
+    }
+}
+
+test "abi_v2: constants, seam/middleware allowlists, plugin id, and slot predicates" {
+    assert ABI_VERSION_V2 == 2i32
+    assert MAX_MANIFEST_BYTES == 65_536u64
+    assert MAX_PROMPT_SECTION_BYTES == 8_192u64
+    assert MAX_TOTAL_PROMPT_SECTIONS_BYTES == 32_768u64
+    assert MAX_MIDDLEWARE_STEP_MS == 250u64
+    assert DEFAULT_MIDDLEWARE_FUEL == 25_000_000u64
+    assert MAX_MIDDLEWARE_CHAIN == 8u64
+    assert MAX_TURN_CONTINUATIONS == 2u8
+    assert MAX_FOLLOW_UP_PROMPT_BYTES == 2_048u64
+    assert DEFAULT_SEAM_FUEL == 100_000_000u64
+    assert MAX_TOOL_OUTPUT_BYTES == 65_536u64
+    assert MAX_PROFILE_BYTES == 65_536u64
+    assert MAX_PRESETS == 64u64
+    assert MAX_PRESET_ID_CHARS == 64u64
+
+    assert known_seams() == ["tools", "prompt-sections", "importer", "exporter", "webhook-trigger"]
+    assert is_known_seam("tools")
+    assert is_known_seam(" webhook-trigger ")
+    assert !is_known_seam("shell-exec")
+
+    assert known_middleware_stages() == [
+        "agent/pre-step"
+        "tools/pre-execute"
+        "tools/post-execute"
+        "agent/turn-stopping"
+    ]
+    assert is_known_middleware_stage("tools/pre-execute")
+    assert !is_known_middleware_stage("tools/post-delete")
+
+    // Plugin ID rule: [a-z0-9][a-z0-9._-]{0,63}
+    assert is_valid_plugin_id("a")
+    assert is_valid_plugin_id("acme.reading-list_v2")
+    assert !is_valid_plugin_id("")
+    assert !is_valid_plugin_id("Acme")
+    assert !is_valid_plugin_id("-bad")
+    assert !is_valid_plugin_id(".bad")
+    assert !is_valid_plugin_id("has space")
+    assert !is_valid_plugin_id("zażółć")
+    let max64 = ""
+    for _ in 0..64u64 {
+        max64.push("a")
+    }
+    assert is_valid_plugin_id(max64)
+    let too65 = max64.clone()
+    too65.push("b")
+    assert !is_valid_plugin_id(too65)
+
+    // Capability alias normalization
+    assert canonical_cap_permission("fs.write") == .Some("write")
+    assert canonical_cap_permission("VAULT.WRITE") == .Some("write")
+    assert canonical_cap_permission("network.ai") == .Some("ai")
+    assert canonical_cap_permission("ui.app") == .Some("app")
+    assert canonical_cap_permission("custom.read") == .None
+
+    // Protected vs allowed decorator slots
+    assert is_protected_slot("settings")
+    assert is_protected_slot(" extensions ")
+    assert !is_decorator_slot("settings")
+    assert !is_decorator_slot("extensions")
+    assert is_decorator_slot("page.header")
+    assert is_decorator_slot("page.footer")
+    assert is_decorator_slot("agents.toolCard")
+    assert !is_decorator_slot("unknown.slot")
+}
+
+test "abi_v2: PluginManifestV2 codec round-trip, key alias, and 64 KiB cap" {
+    let m = mk_valid_manifest_v2()
+    let encoded = encode_manifest_v2(m)
+    let parsed = parse_manifest_v2(encoded)?
+    assert parsed == m
+
+    // Decorator `key` alias maps to `entry_key` (matches serde alias in abi.rs)
+    let raw_alias = "{\"id\":\"p1\",\"decorators\":[{\"id\":\"d1\",\"slot\":\"agents.toolCard\",\"cardinality\":\"keyed\",\"key\":\"bash\",\"view\":\"card_v\"}]}"
+    let alias_m = parse_manifest_v2(raw_alias)?
+    assert alias_m.decorators.len() == 1u64
+    assert alias_m.decorators[0u64].entry_key == "bash"
+    assert alias_m.default_enabled == true
+
+    // Minimal v1 JSON still parses cleanly into PluginManifestV2
+    let v1_m = parse_manifest_v2("{\"id\":\"nawyki\"}")?
+    assert v1_m.id == "nawyki"
+    assert v1_m.abi_version == .None
+    assert v1_m.default_enabled == true
+
+    // > 64 KiB rejected by parse_manifest_v2
+    let huge = "{\"id\":\"x\",\"description\":\""
+    for _ in 0..66_000u64 {
+        huge.push("a")
+    }
+    huge.push("\"}")
+    assert (try parse_manifest_v2(huge)) is .Err(.PayloadTooLarge { .. })
+}
+
+test "abi_v2: validate_manifest_v2 rejects invalid fields, caps mismatch, protected slots, and traversal" {
+    let valid = mk_valid_manifest_v2()
+    let warnings = validate_manifest_v2("acme.reading-list", valid, ["write", "ai"])?
+    assert warnings.is_empty()
+
+    // Unknown sourceLang warns instead of failing
+    let warn_m = mk_valid_manifest_v2()
+    warn_m.source_lang = "pascal"
+    let ws = validate_manifest_v2("acme.reading-list", warn_m, ["write", "ai"])?
+    assert ws.len() == 1u64
+
+    // Case-insensitive granted permission passes
+    let ci_ws = validate_manifest_v2("acme.reading-list", valid, ["WRITE", "Ai"])?
+    assert ci_ws.is_empty()
+
+    // declared_caps mismatch fails with PermissionDenied
+    assert (try validate_manifest_v2("acme.reading-list", valid, ["write"])) is .Err(.PermissionDenied { permission: "ai", .. })
+    assert (try validate_manifest_v2("acme.reading-list", valid, [])) is .Err(.PermissionDenied { permission: "write", .. })
+
+    let app_cap = mk_valid_manifest_v2()
+    app_cap.declared_caps = ["ui.app"]
+    assert (try validate_manifest_v2("acme.reading-list", app_cap, ["write", "ai"])) is .Err(.PermissionDenied { permission: "app", .. })
+
+    // Invalid manifest.id and unsupported abiVersion
+    let bad_id = mk_valid_manifest_v2()
+    bad_id.id = "BAD_ID"
+    assert (try validate_manifest_v2("acme.reading-list", bad_id, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let bad_ver = mk_valid_manifest_v2()
+    bad_ver.abi_version = .Some(99i32)
+    assert (try validate_manifest_v2("acme.reading-list", bad_ver, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    // `requires` self-cycle, empty, and invalid ID
+    let self_req = mk_valid_manifest_v2()
+    self_req.r#requires = ["acme.reading-list"]
+    assert (try validate_manifest_v2("acme.reading-list", self_req, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let empty_req = mk_valid_manifest_v2()
+    empty_req.r#requires = ["   "]
+    assert (try validate_manifest_v2("acme.reading-list", empty_req, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let bad_req = mk_valid_manifest_v2()
+    bad_req.r#requires = ["Bad!"]
+    assert (try validate_manifest_v2("acme.reading-list", bad_req, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    // Decorator validations: protected slot, unknown slot, unknown cardinality, missing keyed entryKey
+    let prot_dec = mk_valid_manifest_v2()
+    prot_dec.decorators = [ManifestDecorator { id: "d1", slot: "settings", view: "v" }]
+    assert (try validate_manifest_v2("acme.reading-list", prot_dec, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let prot_ext = mk_valid_manifest_v2()
+    prot_ext.decorators = [ManifestDecorator { id: "d1", slot: "extensions", view: "v" }]
+    assert (try validate_manifest_v2("acme.reading-list", prot_ext, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let unk_slot = mk_valid_manifest_v2()
+    unk_slot.decorators = [ManifestDecorator { id: "d1", slot: "madeup.slot", view: "v" }]
+    assert (try validate_manifest_v2("acme.reading-list", unk_slot, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let unk_card = mk_valid_manifest_v2()
+    unk_card.decorators = [ManifestDecorator { id: "d1", slot: "page.footer", cardinality: "stack", view: "v" }]
+    assert (try validate_manifest_v2("acme.reading-list", unk_card, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let keyed_no_key = mk_valid_manifest_v2()
+    keyed_no_key.decorators = [ManifestDecorator { id: "d1", slot: "agents.toolCard", cardinality: "keyed", view: "v" }]
+    assert (try validate_manifest_v2("acme.reading-list", keyed_no_key, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    // Seam, middleware, toolset, docs path traversal
+    let bad_seam = mk_valid_manifest_v2()
+    bad_seam.seams = [ManifestSeam { seam: "kernel-exec", key: "k" }]
+    assert (try validate_manifest_v2("acme.reading-list", bad_seam, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let bad_mw = mk_valid_manifest_v2()
+    bad_mw.middleware = ["agent/after-billing"]
+    assert (try validate_manifest_v2("acme.reading-list", bad_mw, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let bad_ts = mk_valid_manifest_v2()
+    bad_ts.toolsets = [ManifestToolset { id: "BadToolset", tools: [] }]
+    assert (try validate_manifest_v2("acme.reading-list", bad_ts, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let empty_tool = mk_valid_manifest_v2()
+    empty_tool.toolsets = [ManifestToolset { id: "ok", tools: [ManifestTool { name: "  " }] }]
+    assert (try validate_manifest_v2("acme.reading-list", empty_tool, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    let trav_docs = mk_valid_manifest_v2()
+    trav_docs.docs = .Some(ManifestDocs { topics: ["../secret"] })
+    assert (try validate_manifest_v2("acme.reading-list", trav_docs, ["write", "ai"])) is .Err(.InvalidArgument { .. })
+
+    // Encoded manifest > 64 KiB rejected by validate_manifest_v2
+    let oversize = mk_valid_manifest_v2()
+    let big = ""
+    for _ in 0..66_000u64 {
+        big.push("z")
+    }
+    oversize.description = big
+    assert (try validate_manifest_v2("acme.reading-list", oversize, ["write", "ai"])) is .Err(.PayloadTooLarge { .. })
+}
+
+test "abi_v2: validate_dependency_graph detects cycles and reports missing deps" {
+    let ok_graph: Vec<(str, Vec<str>)> = [
+        ("a", ["b", "ext-missing", "ext-missing"])
+        ("b", ["c"])
+        ("c", [])
+    ]
+    let missing = validate_dependency_graph(ok_graph.view_of())?
+    assert missing.len() == 1u64
+    assert missing[0u64].0 == "a"
+    assert missing[0u64].1 == ["ext-missing"]
+
+    let cycle2: Vec<(str, Vec<str>)> = [
+        ("alpha", ["beta"])
+        ("beta", ["alpha"])
+    ]
+    assert (try validate_dependency_graph(cycle2.view_of())) is .Err(.InvalidArgument { .. })
+
+    let cycle3: Vec<(str, Vec<str>)> = [
+        ("a", ["b"])
+        ("b", ["c"])
+        ("c", ["a"])
+    ]
+    let c3 = try validate_dependency_graph(cycle3.view_of())
+    match c3 {
+        .Err(err) => assert err.message().contains("plugin dependency cycle:")
+        .Ok(_) => assert false
+    }
+}
+
+test "ui: builtin_slot emits canonical node and validates strictly in validate_view_node" {
+    let plain = builtin_slot("page.footer", .None)
+    assert plain.encode() == "{\"type\":\"builtinSlot\",\"slot\":\"page.footer\"}"
+    assert validate_view_node(plain)
+
+    let with_fb = builtin_slot("page.footer", .Some("Zażółć gęślą jaźń — ąćęłńóśźż"))
+    assert validate_view_node(with_fb)
+    if with_fb.get_view("fallback") is .Some(fbv) {
+        assert fbv.as_str() == .Some("Zażółć gęślą jaźń — ąćęłńóśźż")
+    } else {
+        assert false
+    }
+
+    // Nested inside a container passes
+    assert validate_view_node(column([text("Góra"), plain, text("Dół")]))
+
+    // Invalid slot names and fallback types fail closed
+    assert !validate_view_node(json_object([("type", json_str("builtinSlot"))]))
+    assert !validate_view_node(builtin_slot("", .None))
+    assert !validate_view_node(builtin_slot("   ", .None))
+    assert !validate_view_node(builtin_slot("bad slot!", .None))
+    let long_slot = ""
+    for _ in 0..129u64 {
+        long_slot.push("a")
+    }
+    assert !validate_view_node(builtin_slot(long_slot, .None))
+    assert !validate_view_node(json_object([
+        ("type", json_str("builtinSlot"))
+        ("slot", json_str("page.footer"))
+        ("fallback", json_i64(42i64))
+    ]))
+}
+
+test "slot_resolver: single, list, keyed (Polish UTF-8), chain, wrap, protected, and Restricted Mode" {
+    assert MAX_WRAP_DEPTH == 4u64
+    let open = SlotResolvePolicy {}
+
+    // 1. Single: priority desc -> extension asc -> id asc
+    let single_items: Vec<SlotDecorator> = [
+        mk_dec("beta", "b1", "file.viewer", .Single, 10i32, "v")
+        mk_dec("alpha", "a2", "file.viewer", .Single, 10i32, "v")
+        mk_dec("alpha", "a1", "file.viewer", .Single, 10i32, "v")
+        mk_dec("gamma", "g1", "file.viewer", .Single, 5i32, "v")
+    ]
+    if resolve_single_slot(single_items.view_of(), "file.viewer", open) is .Some(w) {
+        assert w.extension == "alpha" && w.id == "a1"
+    } else {
+        assert false
+    }
+
+    // 2. List: order asc (default 100), priority desc, caps (agents.composer.below: per_ext=2, total=4)
+    let list_items: Vec<SlotDecorator> = [
+        SlotDecorator { extension: "ext-a", id: "a-0", slot: "agents.composer.below", cardinality: .List, priority: 0i32, order: .Some(20i32), view: "v" }
+        SlotDecorator { extension: "ext-a", id: "a-1", slot: "agents.composer.below", cardinality: .List, priority: 1i32, order: .Some(20i32), view: "v" }
+        SlotDecorator { extension: "ext-a", id: "a-2", slot: "agents.composer.below", cardinality: .List, priority: 2i32, order: .Some(20i32), view: "v" }
+        SlotDecorator { extension: "ext-b", id: "b-0", slot: "agents.composer.below", cardinality: .List, priority: 10i32, order: .None, view: "v" }
+        SlotDecorator { extension: "ext-b", id: "b-1", slot: "agents.composer.below", cardinality: .List, priority: 9i32, order: .Some(10i32), view: "v" }
+        SlotDecorator { extension: "ext-b", id: "b-2", slot: "agents.composer.below", cardinality: .List, priority: 8i32, order: .Some(10i32), view: "v" }
+        SlotDecorator { extension: "ext-c", id: "c-0", slot: "agents.composer.below", cardinality: .List, priority: 50i32, order: .Some(5i32), view: "v" }
+    ]
+    let resolved_list = resolve_list_slot(list_items.view_of(), "agents.composer.below", open)
+    assert resolved_list.len() == 4u64
+    assert resolved_list[0u64].id == "c-0"
+    assert resolved_list[1u64].id == "b-1"
+    assert resolved_list[2u64].id == "b-2"
+    assert resolved_list[3u64].id == "a-2"
+
+    // 3. Keyed: case-insensitive Polish UTF-8 exact match wins over higher-priority wildcard "*"
+    let keyed_items: Vec<SlotDecorator> = [
+        SlotDecorator { extension: "ext-any", id: "k-any", slot: "note.blockRenderer", cardinality: .Keyed, priority: 50i32, entry_key: "*", view: "render_any" }
+        SlotDecorator { extension: "ext-pl", id: "k-pl", slot: "note.blockRenderer", cardinality: .Keyed, priority: 10i32, entry_key: "ZażółćGęśląJaźń_ĄĆĘŁŃÓŚŹŻ", view: "render_pl" }
+    ]
+    if resolve_keyed_slot(keyed_items.view_of(), "note.blockRenderer", "zażółćgęśląjaźń_ąćęłńóśźż", open) is .Some(pl) {
+        assert pl.id == "k-pl"
+    } else {
+        assert false
+    }
+    if resolve_keyed_slot(keyed_items.view_of(), "note.blockRenderer", "unknown", open) is .Some(fb) {
+        assert fb.id == "k-any"
+    } else {
+        assert false
+    }
+
+    // 4. Chain: priority desc + short-circuit eval_chain
+    let chain_items: Vec<SlotDecorator> = [
+        mk_dec("b", "c1", "editor.pasteTransform", .Chain, 10i32, "v1")
+        mk_dec("a", "c2", "editor.pasteTransform", .Chain, 20i32, "v2")
+        mk_dec("c", "c3", "editor.pasteTransform", .Chain, 5i32, "v3")
+    ]
+    let chain = resolve_chain_slot(chain_items.view_of(), "editor.pasteTransform", open)
+    assert chain.len() == 3u64
+    assert chain[0u64].id == "c2" && chain[1u64].id == "c1" && chain[2u64].id == "c3"
+    let visited: Vec<str> = []
+    let hit = eval_chain<str>(chain.view_of()) { dec =>
+        visited.push(dec.id.clone())
+        if dec.id == "c1" {
+            .Some("handled-by-c1")
+        } else {
+            .None
+        }
+    }
+    assert hit == .Some("handled-by-c1")
+    assert visited == ["c2", "c1"]
+
+    // 5. Wrap: cycle guard skips duplicate (extension, view) & MAX_WRAP_DEPTH = 4 truncates
+    let wrap_items: Vec<SlotDecorator> = [
+        mk_dec("ext1", "w1", "page.footer", .Wrap, 50i32, "wrap_v")
+        mk_dec("ext1", "w1-dup", "page.footer", .Wrap, 45i32, "wrap_v")
+        mk_dec("ext2", "w2", "page.footer", .Wrap, 40i32, "wrap_a")
+        mk_dec("ext3", "w3", "page.footer", .Wrap, 30i32, "wrap_b")
+        mk_dec("ext4", "w4", "page.footer", .Wrap, 20i32, "wrap_c")
+        mk_dec("ext5", "w5", "page.footer", .Wrap, 10i32, "wrap_d")
+        mk_dec("ext6", "w6", "page.footer", .Wrap, 5i32, "wrap_e")
+    ]
+    let wrap_res = resolve_wrap_slot(wrap_items.view_of(), "page.footer", open)
+    assert wrap_res.chain.len() == 4u64
+    assert wrap_res.chain[0u64].id == "w1"
+    assert wrap_res.chain[1u64].id == "w2"
+    assert wrap_res.chain[2u64].id == "w3"
+    assert wrap_res.chain[3u64].id == "w4"
+    assert wrap_res.cycles_skipped == 1u64
+    assert wrap_res.truncated == 2u64
+
+    // 6. Slot normalization: journals -> journal, mobileBar -> keyboardToolbar
+    let alias_items: Vec<SlotDecorator> = [
+        mk_dec("ext1", "j1", "journals", .Single, 10i32, "jv")
+        mk_dec("ext1", "m1", "mobileBar", .Single, 10i32, "mv")
+    ]
+    assert resolve_single_slot(alias_items.view_of(), "journal", open) is .Some(_)
+    assert resolve_single_slot(alias_items.view_of(), "keyboardToolbar", open) is .Some(_)
+
+    // 7. Protected views (settings, extensions) & Restricted Mode across all 5 cardinalities
+    let sec_items: Vec<SlotDecorator> = [
+        mk_dec("wasm:Plugins/demo.md", "s1", "page.footer", .Single, 10i32, "v")
+        mk_dec("wasm:Plugins/demo.md", "l1", "page.footer", .List, 10i32, "v")
+        SlotDecorator { extension: "wasm:Plugins/demo.md", id: "k1", slot: "agents.toolCard", cardinality: .Keyed, priority: 10i32, entry_key: "bash", view: "v" }
+        mk_dec("wasm:Plugins/demo.md", "c1", "editor.pasteTransform", .Chain, 10i32, "v")
+        mk_dec("wasm:Plugins/demo.md", "w1", "page.footer", .Wrap, 10i32, "v")
+        mk_dec("siłownia", "w-builtin", "page.footer", .Wrap, 5i32, "v")
+        mk_dec("nawyki", "w-replaced", "page.footer", .Wrap, 9i32, "v")
+        mk_dec("silownia", "p-settings", "settings", .Wrap, 99i32, "v")
+        mk_dec("silownia", "p-ext-single", "extensions", .Single, 99i32, "v")
+        mk_dec("silownia", "p-ext-list", "extensions", .List, 99i32, "v")
+        SlotDecorator { extension: "silownia", id: "p-ext-keyed", slot: "extensions", cardinality: .Keyed, priority: 99i32, entry_key: "*", view: "v" }
+        mk_dec("silownia", "p-ext-chain", "extensions", .Chain, 99i32, "v")
+        mk_dec("silownia", "p-ext-wrap", "extensions", .Wrap, 99i32, "v")
+    ]
+    let restricted = SlotResolvePolicy {
+        restricted_mode: true
+        allowed_extensions: .Some(["siłownia", "nawyki", "wasm:Plugins/demo.md"])
+        replaced_builtins: .Some(["nawyki"])
+    }
+    assert resolve_single_slot(sec_items.view_of(), "page.footer", restricted) is .None
+    assert resolve_list_slot(sec_items.view_of(), "page.footer", restricted).is_empty()
+    assert resolve_keyed_slot(sec_items.view_of(), "agents.toolCard", "bash", restricted) is .None
+    assert resolve_chain_slot(sec_items.view_of(), "editor.pasteTransform", restricted).is_empty()
+    let r_wrap = resolve_wrap_slot(sec_items.view_of(), "page.footer", restricted)
+    assert r_wrap.chain.len() == 1u64 && r_wrap.chain[0u64].id == "w-builtin"
+
+    // Protected views blocked even when Restricted Mode is OFF
+    assert resolve_wrap_slot(sec_items.view_of(), "settings", open).chain.is_empty()
+    assert resolve_single_slot(sec_items.view_of(), "extensions", open) is .None
+    assert resolve_list_slot(sec_items.view_of(), "extensions", open).is_empty()
+    assert resolve_keyed_slot(sec_items.view_of(), "extensions", "x", open) is .None
+    assert resolve_chain_slot(sec_items.view_of(), "extensions", open).is_empty()
+    assert resolve_wrap_slot(sec_items.view_of(), "extensions", open).chain.is_empty()
+}
+
+test "PROVED ABI v2 PBT: resolve_wrap_slot always enforces MAX_WRAP_DEPTH and unique (extension, view)" {
+    let sampled = verify.check(.{ name: "abi_v2_wrap_depth_and_cycle_pbt", seed: 20270102u64, trials: 200u64, shrink_replays: 64u64 }) { mut t =>
+        let items: Vec<SlotDecorator> = []
+        let count = t.draw<u64>() % 13u64
+        for i in 0..count {
+            let ext_idx = t.draw<u64>() % 6u64
+            let view_idx = t.draw<u64>() % 3u64
+            let prio = (t.draw<u64>() % 101u64).to_i32() - 50i32
+            items.push(mk_dec("ext-${ext_idx}", "id-${i}", "page.footer", .Wrap, prio, "view-${view_idx}"))
+        }
+        let res = resolve_wrap_slot(items.view_of(), "page.footer", SlotResolvePolicy {})
+        if res.chain.len() > MAX_WRAP_DEPTH {
+            return false
+        }
+        let n = res.chain.len()
+        for a in 0..n {
+            for b in (a + 1u64)..n {
+                if res.chain[a].extension == res.chain[b].extension
+                    && res.chain[a].view == res.chain[b].view
+                {
+                    return false
+                }
+            }
+        }
+        true
+    }
+    sampled.assert_ok()
+    if sampled is .Sampled { accepted, rejected, .. } {
+        assert accepted == 200u64 && rejected == 0u64
+    }
+}
+

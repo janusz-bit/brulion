@@ -1269,3 +1269,144 @@ test "PROVED Theorem 30D: 7 fail-first verify.breaks mutation gates catch XSS, H
     ])
     let _ = dbg("PROOF[Theorem 30D - 7 Fail-First Mutation Gates]: ALL 7 GATES CAUGHT")
 }
+
+// =============================================================================
+// 5. Link Preview HTML & oEmbed JSON Parser Tests (`link_preview.blood`)
+// =============================================================================
+
+test "link_preview: content-type detection and single-pass HTML entity decoding" {
+    assert is_html_content_type("text/html; charset=utf-8")
+    assert is_html_content_type("APPLICATION/XHTML+XML")
+    assert !is_html_content_type("application/json")
+    assert is_json_content_type("application/json; charset=utf-8")
+    assert is_json_content_type("application/json+oembed")
+    assert !is_json_content_type("text/html")
+
+    // Polish diacritics preserved alongside named & numeric entities
+    let decoded = decode_html_entities("Zażółć &amp; gęślą &ldquo;jaźń&rdquo; &#x0141;&#243;d&#378; &mdash; ok")
+    assert decoded == "Zażółć & gęślą \u{201C}jaźń\u{201D} Łódź \u{2014} ok"
+
+    // No double-decoding attack: `&amp;lt;script&amp;gt;` must stay literal `&lt;script&gt;`
+    let dbl = decode_html_entities("&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;")
+    assert dbl == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert !dbl.contains("<script>")
+
+    // Invalid numeric entities rejected (NUL, UTF-16 surrogates, >0x10FFFF)
+    assert decode_html_entities("a&#0;b") == "a&#0;b"
+    assert decode_html_entities("a&#xD800;b") == "a&#xD800;b"
+    assert decode_html_entities("a&#xDFFF;b") == "a&#xDFFF;b"
+    assert decode_html_entities("a&#x110000;b") == "a&#x110000;b"
+}
+
+test "link_preview: OpenGraph vs Twitter vs title precedence, </head> early stop, and SSRF rejection" {
+    let html_og = """
+    <!doctype html>
+    <html>
+      <head>
+        <title>Fallback HTML Title</title>
+        <meta name="twitter:title" content="Twitter Title" />
+        <meta property="og:title" content="Zażółć &amp;amp; gęślą jaźń — ąćęłńóśźż" />
+        <meta name="description" content="Meta desc" />
+        <meta name="twitter:description" content="Twitter desc" />
+        <meta property="og:description" content="Opis OpenGraph z polskimi znakami: Łódź, Gdańsk" />
+        <meta property="og:site_name" content="Brulion Blog" />
+        <meta property="og:image" content="/assets/cover.png" />
+        <meta property="og:image:secure_url" content="https://cdn.example.com/secure.webp" />
+        <link rel="icon" href="/favicon.ico" />
+        <link rel="alternate" type="application/json+oembed" href="/oembed.json" />
+        <script>const x = "<meta property='og:title' content='EVIL'>";</script>
+      </head>
+      <body>
+        <meta property="og:site_name" content="LATE_BODY_SHOULD_BE_IGNORED" />
+        <meta property="og:url" content="https://evil.example/after-head" />
+      </body>
+    </html>
+    """
+    let p1 = parse_link_preview_html("https://example.com/blog/post", html_og)
+    assert p1.title == .Some("Zażółć &amp; gęślą jaźń — ąćęłńóśźż")
+    assert p1.description == .Some("Opis OpenGraph z polskimi znakami: Łódź, Gdańsk")
+    assert p1.site_name == .Some("Brulion Blog")
+    assert p1.image_url == .Some("https://cdn.example.com/secure.webp")
+    assert p1.favicon_url == .Some("https://example.com/favicon.ico")
+    assert p1.oembed_url == .Some("https://example.com/oembed.json")
+    assert p1.url == "https://example.com/blog/post"
+
+    // Twitter fallback when OG missing
+    let html_tw = "<html><head><title>Plain Title</title><meta name=\"twitter:title\" content=\"Tw Title\"><meta name=\"twitter:description\" content=\"Tw Desc\"></head></html>"
+    let p2 = parse_link_preview_html("https://example.com/a", html_tw)
+    assert p2.title == .Some("Tw Title")
+    assert p2.description == .Some("Tw Desc")
+
+    // <title> fallback when both OG and Twitter missing
+    let html_t = "<html><head><title>  Only   HTML   Title  </title><meta name=\"description\" content=\"Only Desc\"></head></html>"
+    let p3 = parse_link_preview_html("https://example.com/b", html_t)
+    assert p3.title == .Some("Only HTML Title")
+    assert p3.description == .Some("Only Desc")
+
+    // Early stop at </head>: meta tags only inside <body> are NOT parsed
+    let html_body_only = "<html><head></head><body><meta property=\"og:title\" content=\"Ignored After Head\"></body></html>"
+    let p4 = parse_link_preview_html("https://example.com/c", html_body_only)
+    assert p4.title is .None
+
+    // SSRF rejection on og:image, favicon, og:url, oembed
+    let html_ssrf = """
+    <html><head>
+        <meta property="og:url" content="http://127.0.0.1/admin">
+        <meta property="og:image" content="http://169.254.169.254/latest/meta-data/">
+        <meta property="og:image:url" content="http://10.0.0.1/secret.png">
+        <meta name="twitter:image" content="http://192.168.1.1/cam.jpg">
+        <meta name="twitter:image:src" content="http://100.64.0.1/ts.png">
+        <link rel="icon" href="http://user:pass@example.com/ico.png">
+        <link rel="alternate" type="application/json+oembed" href="javascript:alert(1)">
+    </head></html>
+    """
+    let p5 = parse_link_preview_html("https://example.com/d", html_ssrf)
+    assert p5.url == "https://example.com/d"
+    assert p5.image_url is .None
+    assert p5.favicon_url is .None
+    assert p5.oembed_url is .None
+
+    // Oversized title truncated cleanly to MAX_TITLE_CHARS (240)
+    let long_title = "ą".repeat(320u64)
+    let html_long = "<html><head><meta property=\"og:title\" content=\"${long_title}\"></head></html>"
+    let p6 = parse_link_preview_html("https://example.com/long", html_long)
+    assert p6.title is .Some(_)
+    if p6.title is .Some(t) {
+        let count = 0u64
+        for _ in t.chars() {
+            count = count + 1u64
+        }
+        assert count == MAX_TITLE_CHARS
+    }
+
+    // Oversized HTML bounded at MAX_HTML_SCAN_BYTES
+    let filler = " ".repeat(MAX_HTML_SCAN_BYTES + 256u64)
+    let html_huge = "<html><head>${filler}<meta property=\"og:title\" content=\"TooLate\"></head></html>"
+    let p7 = parse_link_preview_html("https://example.com/huge", html_huge)
+    assert p7.title is .None
+}
+
+test "link_preview: oEmbed JSON ignores html field, validates public URLs, and skips nested containers" {
+    let json_ok = "{\"type\":\"photo\",\"title\":\"Widok z Gdańska\",\"author_name\":\"Łukasz\",\"provider_name\":\"Galeria\",\"nested\":{\"a\":[1,2,true,null,-3.5e2]},\"html\":\"<script>alert(1)</script>\",\"url\":\"https://cdn.example.com/photo.jpg\"}"
+    let meta = parse_oembed_json("https://example.com/item", json_ok)
+    assert meta is .Some(_)
+    if meta is .Some(m) {
+        assert m.kind == .Some("photo")
+        assert m.title == .Some("Widok z Gdańska")
+        assert m.author_name == .Some("Łukasz")
+        assert m.provider_name == .Some("Galeria")
+        assert m.thumbnail_url == .Some("https://cdn.example.com/photo.jpg")
+    }
+
+    // Private SSRF thumbnail URL is dropped
+    let json_ssrf = "{\"type\":\"link\",\"title\":\"Ok\",\"thumbnail_url\":\"http://127.0.0.1:8080/internal.png\"}"
+    let meta2 = parse_oembed_json("https://example.com/item", json_ssrf)
+    assert meta2 is .Some(m) && m.thumbnail_url is .None
+
+    // Malformed JSON and HTML-only JSON return None
+    assert parse_oembed_json("https://example.com/", "{broken") is .None
+    assert parse_oembed_json("https://example.com/", "{\"html\":\"<iframe></iframe>\"}") is .None
+    assert resolve_public_url("https://example.com/a/b", "../c.png") == .Some("https://example.com/c.png")
+    assert resolve_public_url("https://example.com/a/b", "http://[::1]/x") is .None
+    assert resolve_public_url("https://example.com/a/b", "https://alice:pw@example.com/x") is .None
+}

@@ -2891,3 +2891,540 @@ priv fn canonical_tags_list_json(s: AppShell) -> str {
     out.push_str("]}")
     out.finish()
 }
+
+// =============================================================================
+// 12. `editor.headings` (canonical 1:1 with `spell_writing::list_vault_headings`)
+// =============================================================================
+
+@derive(Eq, Show)
+priv struct CanonHeadingEntry {
+    level: u64
+    text: str
+}
+
+@derive(Eq, Show)
+priv struct CanonNoteHeadings {
+    aliases: Vec<str>
+    headings: Vec<CanonHeadingEntry>
+}
+
+priv fn canon_strip_md_ext(path: str) -> str {
+    if path.len() >= 9u64 && canon_starts_with_ascii_ci(canon_slice(path, path.len() - 9u64, path.len()), ".markdown") {
+        return canon_slice(path, 0u64, path.len() - 9u64)
+    }
+    if path.len() >= 3u64 && canon_starts_with_ascii_ci(canon_slice(path, path.len() - 3u64, path.len()), ".md") {
+        return canon_slice(path, 0u64, path.len() - 3u64)
+    }
+    path.clone()
+}
+
+priv fn canon_page_title(path: str) -> str {
+    let stripped = canon_strip_md_ext(path)
+    let b: [u8] = stripped
+    let slash = 0u64
+    for i in 0..b.len() {
+        if b[i] == 47u8 {
+            slash = i + 1u64
+        }
+    }
+    canon_slice(stripped, slash, b.len())
+}
+
+priv fn canon_clean_alias_name(part: str) -> str {
+    let t = canon_trim(part)
+    if t.len() >= 2u64
+        && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'")))
+    {
+        t = canon_trim(canon_slice(t, 1u64, t.len() - 1u64))
+    }
+    if t.starts_with("#") {
+        t = canon_slice(t, 1u64, t.len())
+    }
+    if t.starts_with("[[") && t.ends_with("]]") && t.len() >= 4u64 {
+        t = canon_slice(t, 2u64, t.len() - 2u64)
+    }
+    canon_trim(t)
+}
+
+priv fn canon_push_alias_values(raw_val: str, mut dest: Vec<str>) {
+    let t = canon_trim(raw_val)
+    if t.is_empty() {
+        return
+    }
+    if t.starts_with("[") && t.ends_with("]") && t.len() >= 2u64 {
+        t = canon_trim(canon_slice(t, 1u64, t.len() - 1u64))
+    }
+    let b: [u8] = t
+    let n = b.len()
+    let start = 0u64
+    let in_quote = 0u8
+    let bracket_depth = 0u64
+    let i = 0u64
+    while i < n {
+        let c = b[i]
+        if in_quote != 0u8 {
+            if c == 92u8 && i + 1u64 < n {
+                i = i + 2u64
+                continue
+            }
+            if c == in_quote {
+                in_quote = 0u8
+            }
+            i = i + 1u64
+            continue
+        }
+        if c == 34u8 || c == 39u8 {
+            in_quote = c
+            i = i + 1u64
+            continue
+        }
+        if c == 91u8 {
+            bracket_depth = bracket_depth + 1u64
+            i = i + 1u64
+            continue
+        }
+        if c == 93u8 && bracket_depth > 0u64 {
+            bracket_depth = bracket_depth - 1u64
+            i = i + 1u64
+            continue
+        }
+        if c == 44u8 && bracket_depth == 0u64 {
+            let item = canon_clean_alias_name(canon_slice(t, start, i))
+            if !item.is_empty() {
+                dest.push(item)
+            }
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    let tail = canon_clean_alias_name(canon_slice(t, start, n))
+    if !tail.is_empty() {
+        dest.push(tail)
+    }
+}
+
+priv fn canon_strip_closing_hashes(line: str) -> str {
+    let b: [u8] = line
+    let end = b.len()
+    while end > 0u64 && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8) {
+        end = end - 1u64
+    }
+    let k = end
+    while k > 0u64 && b[k - 1u64] == 35u8 {
+        k = k - 1u64
+    }
+    if k == end {
+        return line.clone()
+    }
+    if k == 0u64 {
+        return ""
+    }
+    if b[k - 1u64] != 32u8 && b[k - 1u64] != 9u8 {
+        return line.clone()
+    }
+    while k > 0u64 && (b[k - 1u64] == 32u8 || b[k - 1u64] == 9u8) {
+        k = k - 1u64
+    }
+    canon_slice(line, 0u64, k)
+}
+
+priv fn canon_match_atx_heading(line: str) -> Option<CanonHeadingEntry> {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    let h0 = i
+    while i < n && b[i] == 35u8 {
+        i = i + 1u64
+    }
+    let level = i - h0
+    if level < 1u64 || level > 6u64 {
+        return .None
+    }
+    if i < n && b[i] != 32u8 && b[i] != 9u8 {
+        return .None
+    }
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    let body = canon_slice(line, i, n)
+    let stripped = canon_trim(canon_strip_closing_hashes(body))
+    if stripped.is_empty() {
+        return .None
+    }
+    .Some(CanonHeadingEntry { level, text: stripped })
+}
+
+priv fn canon_setext_level(line: str) -> u64 {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= n {
+        return 0u64
+    }
+    let ch = b[i]
+    if ch != 61u8 && ch != 45u8 {
+        return 0u64
+    }
+    while i < n && b[i] == ch {
+        i = i + 1u64
+    }
+    while i < n {
+        if b[i] != 32u8 && b[i] != 9u8 {
+            return 0u64
+        }
+        i = i + 1u64
+    }
+    if ch == 61u8 { 1u64 } else { 2u64 }
+}
+
+priv fn canon_is_plain_para_starter(line: str) -> bool {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && i < 3u64 && b[i] == 32u8 {
+        i = i + 1u64
+    }
+    if i >= n {
+        return false
+    }
+    if b[i] == 32u8 || b[i] == 9u8 {
+        return false
+    }
+    let c = b[i]
+    // Exclude blockquote, ATX heading, bullet markers, horizontal rules / thematic breaks.
+    if c == 62u8 || c == 35u8 {
+        return false
+    }
+    if (c == 45u8 || c == 42u8 || c == 43u8) && i + 1u64 < n && (b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8) {
+        return false
+    }
+    // Exclude ordered list markers like `1. ` or `1) `
+    let d = i
+    while d < n && canon_is_ascii_digit(b[d]) {
+        d = d + 1u64
+    }
+    if d > i && d + 1u64 < n && (b[d] == 46u8 || b[d] == 41u8) && (b[d + 1u64] == 32u8 || b[d + 1u64] == 9u8) {
+        return false
+    }
+    !canon_is_page_prop_line(canon_slice(line, i, n))
+}
+
+priv fn canon_leading_cols(line: str) -> u64 {
+    let b: [u8] = line
+    let cols = 0u64
+    let i = 0u64
+    while i < b.len() {
+        if b[i] == 32u8 {
+            cols = cols + 1u64
+        } else if b[i] == 9u8 {
+            cols = cols + 2u64
+        } else {
+            break
+        }
+        i = i + 1u64
+    }
+    cols
+}
+
+priv fn canon_is_list_item_line(line: str) -> bool {
+    let b: [u8] = line
+    let n = b.len()
+    let i = 0u64
+    while i < n && (b[i] == 32u8 || b[i] == 9u8) {
+        i = i + 1u64
+    }
+    if i >= n {
+        return false
+    }
+    let c = b[i]
+    if (c == 45u8 || c == 42u8 || c == 43u8) && (i + 1u64 == n || b[i + 1u64] == 32u8 || b[i + 1u64] == 9u8) {
+        return true
+    }
+    let d = i
+    while d < n && canon_is_ascii_digit(b[d]) {
+        d = d + 1u64
+    }
+    d > i && d + 1u64 < n && (b[d] == 46u8 || b[d] == 41u8) && (b[d + 1u64] == 32u8 || b[d + 1u64] == 9u8)
+}
+
+priv fn canon_extract_note_headings_and_aliases(content: str) -> CanonNoteHeadings {
+    let raw_aliases: Vec<str> = []
+    let headings: Vec<CanonHeadingEntry> = []
+    let normalized = canon_qr_with_line_feeds(content)
+    let lines = split_doc_lines(normalized)
+    let n = lines.len()
+    let i = 0u64
+
+    // 1. YAML frontmatter `aliases:` / `alias:` (inline or block list)
+    if canon_find_frontmatter_body_start(normalized) is .Some(body_start) {
+        let pos = 0u64
+        let fm_end_line = 0u64
+        while fm_end_line < n && pos < body_start {
+            pos = pos + lines[fm_end_line].len() + 1u64
+            fm_end_line = fm_end_line + 1u64
+        }
+        let in_alias_list = false
+        let j = 1u64
+        while j + 1u64 < fm_end_line {
+            let ln = lines[j]
+            let trimmed = canon_trim(ln)
+            if trimmed.is_empty() || trimmed.starts_with("#") {
+                j = j + 1u64
+                continue
+            }
+            if in_alias_list {
+                if trimmed.starts_with("- ") {
+                    let item = canon_trim(canon_slice(trimmed, 2u64, trimmed.len()))
+                    let cleaned = canon_clean_alias_name(item)
+                    if !cleaned.is_empty() {
+                        raw_aliases.push(cleaned)
+                    }
+                    j = j + 1u64
+                    continue
+                } else {
+                    in_alias_list = false
+                }
+            }
+            if (try ln.find(":")).ok() is .Some(colon) {
+                let k = canon_to_lower(canon_trim(canon_slice(ln, 0u64, colon)))
+                let v = canon_trim(canon_slice(ln, colon + 1u64, ln.len()))
+                if k == "aliases" || k == "alias" {
+                    if v.is_empty() {
+                        in_alias_list = true
+                    } else {
+                        canon_push_alias_values(v, mut raw_aliases)
+                    }
+                }
+            }
+            j = j + 1u64
+        }
+        i = fm_end_line
+    }
+
+    // 2. Top-level Logseq `alias::` / `aliases::` page properties
+    while i < n {
+        let ln = lines[i]
+        if canon_trim(ln).is_empty() {
+            i = i + 1u64
+            continue
+        }
+        if canon_is_page_prop_line(ln) {
+            if (try ln.find("::")).ok() is .Some(dc) {
+                let k = canon_to_lower(canon_trim(canon_slice(ln, 0u64, dc)))
+                if k == "alias" || k == "aliases" {
+                    let v = canon_trim(canon_slice(ln, dc + 2u64, ln.len()))
+                    canon_push_alias_values(v, mut raw_aliases)
+                }
+            }
+            i = i + 1u64
+            continue
+        }
+        break
+    }
+
+    // Deduplicate aliases case-insensitively preserving first occurrence
+    let aliases: Vec<str> = []
+    let seen_aliases = Set.new<str>()
+    for a in raw_aliases {
+        if seen_aliases.insert(canon_to_lower(a)) {
+            aliases.push(a.clone())
+        }
+    }
+
+    // 3. Body lines: top-level ATX and setext headings outside fences, math, doc comments, and list subtrees
+    let in_fence = false
+    let fence_marker = 0u8
+    let fence_length = 0u64
+    let in_display_math = false
+    let in_doc_comment = false
+    let in_list = false
+    let list_root_cols = 0u64
+    let prev_para = ""
+    while i < n {
+        let ln = lines[i]
+        let trimmed = canon_trim(ln)
+        if in_fence {
+            if canon_ir_closes_fence(ln, fence_marker, fence_length) {
+                in_fence = false
+            }
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if in_display_math {
+            if trimmed == "$$$$" {
+                in_display_math = false
+            }
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if in_doc_comment {
+            if (try ln.find("%%")).ok() is .Some(_) {
+                in_doc_comment = false
+            }
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if canon_ir_fence_of(ln) is .Some((m, l)) {
+            in_fence = true
+            fence_marker = m
+            fence_length = l
+            in_list = false
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if trimmed == "$$$$" {
+            in_display_math = true
+            in_list = false
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if trimmed.is_empty() {
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        let cols = canon_leading_cols(ln)
+        if in_list {
+            if cols > list_root_cols {
+                prev_para = ""
+                i = i + 1u64
+                continue
+            }
+            in_list = false
+        }
+        if canon_is_list_item_line(ln) && cols <= 3u64 {
+            in_list = true
+            list_root_cols = cols
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        let masked_line = canon_mask_inline_code(ln)
+        if (try masked_line.find("%%")).ok() is .Some(_) {
+            in_doc_comment = true
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if !prev_para.is_empty() {
+            let sl = canon_setext_level(ln)
+            if sl > 0u64 {
+                let ht = canon_trim(prev_para)
+                if !ht.is_empty() {
+                    headings.push(CanonHeadingEntry { level: sl, text: ht })
+                }
+                prev_para = ""
+                i = i + 1u64
+                continue
+            }
+        }
+        if canon_match_atx_heading(ln) is .Some(h) {
+            headings.push(h)
+            prev_para = ""
+            i = i + 1u64
+            continue
+        }
+        if canon_is_plain_para_starter(ln) {
+            prev_para = if prev_para.is_empty() {
+                trimmed
+            } else {
+                "${prev_para}\n${trimmed}"
+            }
+        } else {
+            prev_para = ""
+        }
+        i = i + 1u64
+    }
+
+    CanonNoteHeadings { aliases, headings }
+}
+
+priv fn canonical_editor_headings_json(s: AppShell, params_json: str) -> str {
+    let page_filter = canon_to_lower(canon_trim(param_str_or(params_json, ["pageTitle", "page_title"], "")))
+    let query = canon_to_lower(canon_trim(param_str_or(params_json, ["query", ""], "")))
+    let paths = sorted_page_paths(s.index)
+    paths.sort_by { (a: str, b: str) -> Ordering => canon_utf16_cmp(a, b) }
+
+    let out = std.text.Builder.with_capacity(512u64)
+    out.push_str("{\"items\":[")
+    let count = 0u64
+    for p in paths {
+        if count >= 40u64 {
+            break
+        }
+        let k = brulion_vault.fold_case(p)
+        if s.index.pages.get_view(k) is .Some(page) {
+            let page_title = canon_page_title(page.path)
+            let parsed = canon_extract_note_headings_and_aliases(page.content)
+            if !page_filter.is_empty() {
+                let title_l = canon_to_lower(page_title)
+                let matched_page = title_l == page_filter || title_l.contains(page_filter)
+                if !matched_page {
+                    for a in parsed.aliases {
+                        if canon_to_lower(a).contains(page_filter) {
+                            matched_page = true
+                            break
+                        }
+                    }
+                }
+                if !matched_page {
+                    continue
+                }
+            }
+            let first_alias: Option<str> = if parsed.aliases.is_empty() {
+                .None
+            } else {
+                .Some(parsed.aliases[0u64].clone())
+            }
+            for h in parsed.headings {
+                let text = canon_trim(h.text)
+                if text.is_empty() {
+                    continue
+                }
+                if !query.is_empty() && !canon_to_lower(text).contains(query) {
+                    continue
+                }
+                let lvl = if h.level < 1u64 {
+                    1u64
+                } else if h.level > 6u64 {
+                    6u64
+                } else {
+                    h.level
+                }
+                if count > 0u64 {
+                    out.push_str(",")
+                }
+                out.push_str("{\"pageId\":")
+                out.push_str(std.json.encode(page.path))
+                out.push_str(",\"pageTitle\":")
+                out.push_str(std.json.encode(page_title))
+                out.push_str(",\"heading\":")
+                out.push_str(std.json.encode(text))
+                out.push_str(",\"level\":${lvl}")
+                if first_alias is .Some(al) {
+                    out.push_str(",\"alias\":")
+                    out.push_str(std.json.encode(al))
+                }
+                out.push_str("}")
+                count = count + 1u64
+                if count >= 40u64 {
+                    break
+                }
+            }
+        }
+    }
+    out.push_str("]}")
+    out.finish()
+}
+

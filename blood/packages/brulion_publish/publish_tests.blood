@@ -1470,3 +1470,158 @@ test "PROVED Theorem 34F: 8/8 fail-first mutation gates caught by verify.breaks"
     ])
     let _ = dbg("PROOF[Theorem 34F - Mutation gates]: 8/8 caught (publish_xss_unescaped_script, publish_leaks_chat_or_mdenc, real_sut_publish_leaks_chat_or_mdenc, automation_unbounded_cycle, native_msg_allows_over_1mib, webhook_ssrf_allows_private_ip, semver_prerelease_order, secretdrop_accepts_plaintext_key)")
 }
+
+// =============================================================================
+// Unit Tests — Offline Web Archiver Domain Engine (`archive.blood`)
+// =============================================================================
+
+test "archive: SSRF-safe target URL validation, classification, and explicit HostTlsRequired boundary" {
+    let ok = classify_archive_url("https://example.com/articles/rust-notes")?
+    assert ok.kind is .WebPage
+    assert ok.provider == "web"
+    assert ok.is_webpage_html
+
+    let bsky = classify_archive_url("https://bsky.app/profile/janusz.bsky.social/post/3k2yihcrp6f2c")?
+    assert bsky.kind is .BlueskyPost
+    assert bsky.provider == "bluesky"
+    assert !bsky.is_webpage_html
+
+    let vimeo = classify_archive_url("https://vimeo.com/123456789")?
+    assert vimeo.kind is .Media
+    assert vimeo.provider == "vimeo"
+
+    // Hostile URLs rejected (SSRF, userinfo, non-http(s), traversal, binary)
+    let hostile: Vec<str> = [
+        "http://127.0.0.1/secret"
+        "http://10.0.0.1/admin"
+        "http://172.16.5.4/internal"
+        "http://192.168.1.1/router"
+        "http://169.254.169.254/latest/meta-data/"
+        "http://100.64.0.1/tailscale"
+        "http://[::1]/loopback"
+        "http://localhost/local"
+        "http://nas.lan/files"
+        "http://intranet/docs"
+        "https://user:pass@example.com/page"
+        "javascript:alert(1)"
+        "file:///etc/passwd"
+        "https://example.com/a/../secret"
+        "https://example.com/photo.png"
+    ]
+    for i in 0..hostile.len() {
+        let r = try classify_archive_url(hostile[i])
+        assert r.is_err()
+    }
+
+    // Explicit honest boundary error for network fetch (no fake stub)
+    let fetch_res = try require_host_tls_fetch("https://example.com/page")
+    assert fetch_res is .Err(.HostTlsRequired(_))
+}
+
+test "archive: Polish-aware safe filenames, slugs, deterministic uniqueness, and localized folders" {
+    assert clippings_folder_for_language("pl") == "Wycinki"
+    assert clippings_folder_for_language("DE") == "Ausschnitte"
+    assert clippings_folder_for_language("en") == "Clippings"
+
+    let t = sanitize_archive_title("  ../../Zażółć: gęślą? \"jaźń\" * #1  ", "example.com")
+    assert !t.contains("/") && !t.contains("\\") && !t.contains(":") && !t.contains("?")
+    assert t.contains("Zażółć") && t.contains("gęślą") && t.contains("jaźń")
+
+    let s1 = build_archive_slug("Zażółć gęślą jaźń", "https://example.com/a", "example.com")
+    let s2 = build_archive_slug("Zażółć gęślą jaźń", "https://example.com/b", "example.com")
+    assert s1.starts_with("zazolc-gesla-jazn-")
+    assert s1 != s2
+    assert !s1.contains("..") && !s1.contains("/") && !s1.contains("\\")
+    assert s1.len() <= MAX_ARCHIVE_SLUG_LEN
+
+    let fn1 = build_archive_filename("../../etc/passwd", "https://example.com/p", "example.com")
+    assert fn1.ends_with(".md")
+    assert !fn1.contains("/") && !fn1.contains("..")
+
+    let long_title = "Łódź ".repeat(40u64)
+    let s_long = build_archive_slug(long_title, "https://example.com/long", "example.com")
+    assert s_long.len() <= MAX_ARCHIVE_SLUG_LEN
+}
+
+test "archive: XSS-safe HTML sanitization strips boilerplate tags, on* handlers, and dangerous URLs" {
+    let raw = """
+    <html>
+      <head><script>evilHead()</script><style>body{color:red}</style></head>
+      <body>
+        <nav><a href="/home">Menu</a></nav>
+        <article>
+          <h1>Zażółć gęślą jaźń</h1>
+          <p onclick="alert(1)" onmouseover="x()" style="position:fixed">To jest bardzo długi artykuł testowy po polsku, zawierający wystarczającą liczbę widocznych znaków, aby ekstrakcja wybrała tag article zamiast całego body.</p>
+          <script>alert("xss")</script>
+          <style>.bad{display:none}</style>
+          <iframe src="https://evil.example/frame"></iframe>
+          <object data="https://evil.example/x.swf"></object>
+          <embed src="https://evil.example/y.swf" />
+          <a href="javascript:alert(2)">BadJS</a>
+          <a href="data:text/html,<script>alert(3)</script>">BadData</a>
+          <a href="vbscript:msgbox(1)">BadVbs</a>
+          <a href="https://brulion.app/docs">SafeDocs</a>
+        </article>
+        <footer>Stopka</footer>
+      </body>
+    </html>
+    """
+    let cleaned = extract_readable_archive_html(raw)
+    assert cleaned.contains("Zażółć gęślą jaźń")
+    assert cleaned.contains("https://brulion.app/docs")
+    assert !cleaned.contains("<script") && !cleaned.contains("alert(\"xss\")")
+    assert !cleaned.contains("<style") && !cleaned.contains("display:none")
+    assert !cleaned.contains("<iframe") && !cleaned.contains("<object") && !cleaned.contains("<embed")
+    assert !cleaned.contains("<nav") && !cleaned.contains("<footer")
+    assert !cleaned.contains("onclick") && !cleaned.contains("onmouseover") && !cleaned.contains("style=")
+    assert !cleaned.contains("javascript:") && !cleaned.contains("data:text/html") && !cleaned.contains("vbscript:")
+}
+
+test "archive: deterministic YAML frontmatter rendering with Polish UTF-8 and escaping" {
+    let req = ArchiveNoteRequest {
+        source_url: "https://example.com/artykul"
+        title: "Notatka \"Gdańsk\" \\ Łódź\nZażółć"
+        author: .Some("Jan \"Żółć\" Kowalski")
+        site_name: .Some("Brulion")
+        published: .Some("2027-01-02")
+        archived_date: "2027-01-02"
+        markdown_body: "Treść z polskimi znakami: ąćęłńóśźż."
+        extra_tags: ["offline-archive", "wiedza"]
+    }
+    let res = render_archive_note(req, "pl")?
+    assert res.folder == "Wycinki"
+    assert res.filename.ends_with(".md")
+    assert res.content.starts_with("---\n")
+    assert res.content.contains("title: \"Notatka \\\"Gdańsk\\\" \\\\ Łódź Zażółć\"\n")
+    assert res.content.contains("author: \"Jan \\\"Żółć\\\" Kowalski\"\n")
+    assert res.content.contains("source: \"https://example.com/artykul\"\n")
+    assert res.content.contains("  - offline-archive\n")
+    assert res.content.contains("  - \"wiedza\"\n")
+    assert res.content.contains("Treść z polskimi znakami: ąćęłńóśźż.")
+
+    // Deterministic output on repeated calls
+    let res2 = render_archive_note(req, "pl")?
+    assert res.content == res2.content
+    assert res.filename == res2.filename
+}
+
+test "archive: bounded asset manifest planner deduplicates, validates SSRF, and caps at MAX_PAGE_IMAGES" {
+    let candidates: Vec<str> = [
+        "https://cdn.example.com/1.png"
+        "https://cdn.example.com/1.png"
+        "http://127.0.0.1/secret.png"
+        "javascript:alert(1)"
+        "https://cdn.example.com/2.png"
+        "https://cdn.example.com/3.png"
+        "https://cdn.example.com/4.png"
+    ]
+    let m = plan_archive_assets("https://example.com/page", candidates.view_of(), 3u64)?
+    assert m.assets.len() == 3u64
+    assert m.skipped_duplicate == 1u64
+    assert m.skipped_invalid == 2u64
+    assert m.skipped_over_limit == 1u64
+    assert m.max_total_bytes == MAX_ARCHIVE_TOTAL_IMAGE_BYTES
+    assert m.assets[0u64].url == "https://cdn.example.com/1.png"
+    assert m.assets[0u64].index == 0u64
+    assert m.assets[0u64].max_bytes == MAX_ARCHIVE_IMAGE_BYTES
+}
