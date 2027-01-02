@@ -2235,7 +2235,7 @@ mod tests {
             let mut session = BloodSession::new_memory(PlatformKind::Linux)
                 .expect("linked libbrulion_blood must open in-memory session");
             assert_eq!(session.abi_version(), EXPECTED_ABI_VERSION);
-            assert_eq!(session.blood_version(), "0.60.0");
+            assert_eq!(session.blood_version(), env!("CARGO_PKG_VERSION"));
             assert_eq!(session.link_mode(), BloodLinkMode::CompileTimeFeature);
 
             let tokens_raw = session
@@ -3051,7 +3051,7 @@ mod tests {
         let mut session = BloodSession::from_shared_lib_memory(&candidate, PlatformKind::Linux)
             .expect("built libbrulion_blood.so must load dynamically via libloading");
         assert_eq!(session.abi_version(), EXPECTED_ABI_VERSION);
-        assert_eq!(session.blood_version(), "0.60.0");
+        assert_eq!(session.blood_version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(session.link_mode(), BloodLinkMode::DynamicRuntime);
         let diff = session
             .rpc_call(
